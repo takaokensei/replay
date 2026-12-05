@@ -1,0 +1,56 @@
+name: Windows native installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify frontend
+        run: |
+          npm run build
+          npm run lint
+
+      - name: Build Windows installers
+        run: npm run tauri:build -- --bundles msi,nsis
+
+      - name: Verify installer files
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi, src-tauri/target/release/bundle/nsis/*.exe -ErrorAction SilentlyContinue
+          if (-not ($files | Where-Object Extension -eq ".msi")) {
+            throw "No MSI installer was produced."
+          }
+          if (-not ($files | Where-Object Extension -eq ".exe")) {
+            throw "No NSIS installer was produced."
+          }
+          $files | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-windows-x64-installers
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
