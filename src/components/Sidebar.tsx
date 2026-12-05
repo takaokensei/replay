@@ -17,6 +17,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
+import { WindowTrafficLights } from '@/src/components/WindowTrafficLights';
+import {
+  detectAppPlatform,
+  shouldShowCustomTrafficLights,
+} from '@/src/lib/api';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -88,6 +93,9 @@ export function Sidebar({
   onOpenNewGameWithPreset,
 }: SidebarProps) {
   const [statusOpen, setStatusOpen] = useState(true);
+  const appPlatform = detectAppPlatform();
+  const hasCustomTrafficLights = shouldShowCustomTrafficLights(appPlatform);
+  const isTauriMacOs = appPlatform === 'tauri-macos';
 
   const renderNavItem = (item: {
     id: SidebarCollection;
@@ -199,8 +207,28 @@ export function Sidebar({
       {/* Floating Inset macOS Tahoe Liquid Glass Sidebar Sheet */}
       <div className="h-full w-[272px] p-3 pr-0">
         <div className="replay-glass-sidebar-panel flex h-full w-full flex-col overflow-hidden rounded-[22px]">
+          {/* Native Tauri Desktop Window Controls Row (Linux/Windows custom traffic lights, macOS native inset) */}
+          {hasCustomTrafficLights && (
+            <div
+              data-tauri-drag-region
+              className="flex h-[34px] shrink-0 items-center justify-between px-4 pt-1.5"
+            >
+              <WindowTrafficLights />
+            </div>
+          )}
+          {isTauriMacOs && (
+            <div
+              data-tauri-drag-region
+              aria-hidden="true"
+              className="h-[26px] shrink-0"
+            />
+          )}
+
           {/* Brand Header + Collapse Control */}
-          <div className="flex h-[58px] shrink-0 items-center justify-between gap-2 pl-4 pr-3">
+          <div
+            data-tauri-drag-region
+            className="flex h-[54px] shrink-0 items-center justify-between gap-2 pl-4 pr-3"
+          >
             <motion.button
               type="button"
               whileTap={{ scale: 0.97 }}

@@ -143,3 +143,77 @@ export async function openExternalUrl(url: string): Promise<void> {
     // Ignore invalid URLs
   }
 }
+
+export type AppPlatform =
+  | 'tauri-macos'
+  | 'tauri-windows'
+  | 'tauri-linux'
+  | 'tauri-mobile'
+  | 'web';
+
+export function detectAppPlatform(
+  opts?: { isTauri?: boolean; userAgent?: string; platform?: string }
+): AppPlatform {
+  const runningTauri = opts?.isTauri ?? isTauriRuntime();
+  if (!runningTauri) return 'web';
+
+  const ua = (
+    opts?.userAgent ??
+    (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  ).toLowerCase();
+  const plat = (
+    opts?.platform ??
+    (typeof navigator !== 'undefined' ? navigator.platform : '')
+  ).toLowerCase();
+
+  if (/android|iphone|ipad|ipod/.test(ua)) {
+    return 'tauri-mobile';
+  }
+  if (plat.includes('win') || ua.includes('windows')) {
+    return 'tauri-windows';
+  }
+  if (plat.includes('mac') || ua.includes('macintosh') || ua.includes('mac os')) {
+    return 'tauri-macos';
+  }
+  return 'tauri-linux';
+}
+
+export function shouldShowCustomTrafficLights(
+  platform: AppPlatform = detectAppPlatform()
+): boolean {
+  return platform === 'tauri-linux' || platform === 'tauri-windows';
+}
+
+export function shouldDefaultReducedTransparency(opts?: {
+  platform?: AppPlatform;
+  prefersReducedTransparency?: boolean;
+  deviceMemoryGb?: number;
+}): boolean {
+  const prefersReduced =
+    opts?.prefersReducedTransparency ??
+    (typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-transparency: reduce)').matches);
+  if (prefersReduced) return true;
+
+  const memory =
+    opts?.deviceMemoryGb ??
+    (typeof navigator !== 'undefined' &&
+    'deviceMemory' in navigator &&
+    typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory ===
+      'number'
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      : undefined);
+
+  if (typeof memory === 'number' && memory <= 4) {
+    return true;
+  }
+
+  const platform = opts?.platform ?? detectAppPlatform();
+  // WebKitGTK on Linux (especially WSL/software EGL) composites large blur layers on CPU
+  if (platform === 'tauri-linux') {
+    return true;
+  }
+
+  return false;
+}
+

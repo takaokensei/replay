@@ -24,6 +24,7 @@ import {
 import type { User } from 'firebase/auth';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
 import { UserAvatar } from '@/src/components/UserAvatar';
+import { WindowTrafficLights } from '@/src/components/WindowTrafficLights';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -211,21 +212,26 @@ export function Toolbar({
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             <AnimatePresence initial={false}>
               {sidebarCollapsed && (
-                <motion.button
+                <motion.div
                   key="expand-sidebar-detail"
-                  type="button"
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
                   transition={{ duration: 0.18, ease: APPLE_EASE }}
-                  whileTap={{ scale: 0.94 }}
-                  onClick={onToggleSidebar}
-                  aria-label="Expandir barra lateral"
-                  title="Expandir barra lateral (⌘\)"
-                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
+                  className="hidden lg:inline-flex items-center gap-2 shrink-0"
                 >
-                  <SidebarToggleIcon collapsed />
-                </motion.button>
+                  <WindowTrafficLights className="replay-glass-pill h-[38px] rounded-full px-3.5" />
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    onClick={onToggleSidebar}
+                    aria-label="Expandir barra lateral"
+                    title="Expandir barra lateral (⌘\)"
+                    className="replay-glass-pill-interactive inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
+                  >
+                    <SidebarToggleIcon collapsed />
+                  </motion.button>
+                </motion.div>
               )}
             </AnimatePresence>
 
@@ -347,15 +353,16 @@ export function Toolbar({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94 }}
                 transition={{ duration: 0.18, ease: APPLE_EASE }}
-                className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-1.5 rounded-full pl-1.5 pr-3 shrink-0"
+                className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-2 rounded-full pl-3 pr-3 shrink-0"
               >
+                <WindowTrafficLights className="mr-1" />
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.92 }}
                   onClick={onToggleSidebar}
                   aria-label="Expandir barra lateral"
                   title="Expandir barra lateral (⌘\)"
-                  className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  className="inline-flex h-[30px] w-[30px] -ml-1.5 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
                 </motion.button>

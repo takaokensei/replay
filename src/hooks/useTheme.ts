@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { shouldDefaultReducedTransparency } from '@/src/lib/api';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -33,7 +34,7 @@ function resolveInitialReduceTransparency(): boolean {
     const saved = window.localStorage.getItem(REDUCE_TRANSPARENCY_KEY);
     if (saved === 'true') return true;
     if (saved === 'false') return false;
-    return window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    return shouldDefaultReducedTransparency();
   } catch {
     return false;
   }

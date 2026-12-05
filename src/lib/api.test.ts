@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildApiUrl,
+  detectAppPlatform,
   isTauriRuntime,
   normalizeApiBaseUrl,
   parseAllowedCorsOrigins,
+  shouldDefaultReducedTransparency,
+  shouldShowCustomTrafficLights,
 } from './api';
 
 test('normalizeApiBaseUrl accepts https and loopback http, rejects unsafe schemes', () => {
@@ -67,4 +70,81 @@ test('parseAllowedCorsOrigins includes Tauri desktop/mobile origins and custom a
   assert.equal(origins.has('https://custom.run.app'), true);
   assert.equal(origins.has('https://replay-it.run.app'), true);
   assert.equal(origins.has('*'), false);
+});
+
+test('detectAppPlatform and shouldShowCustomTrafficLights enable traffic lights only on Tauri Linux/Windows', () => {
+  assert.equal(detectAppPlatform({ isTauri: false }), 'web');
+  assert.equal(
+    detectAppPlatform({
+      isTauri: true,
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15',
+      platform: 'Linux x86_64',
+    }),
+    'tauri-linux'
+  );
+  assert.equal(
+    detectAppPlatform({
+      isTauri: true,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      platform: 'Win32',
+    }),
+    'tauri-windows'
+  );
+  assert.equal(
+    detectAppPlatform({
+      isTauri: true,
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)',
+      platform: 'MacIntel',
+    }),
+    'tauri-macos'
+  );
+  assert.equal(
+    detectAppPlatform({
+      isTauri: true,
+      userAgent: 'Mozilla/5.0 (Linux; Android 14)',
+      platform: 'Linux armv8l',
+    }),
+    'tauri-mobile'
+  );
+
+  assert.equal(shouldShowCustomTrafficLights('tauri-linux'), true);
+  assert.equal(shouldShowCustomTrafficLights('tauri-windows'), true);
+  assert.equal(shouldShowCustomTrafficLights('tauri-macos'), false);
+  assert.equal(shouldShowCustomTrafficLights('tauri-mobile'), false);
+  assert.equal(shouldShowCustomTrafficLights('web'), false);
+});
+
+test('shouldDefaultReducedTransparency activates on <=4GB RAM devices and Linux Tauri WebKitGTK', () => {
+  assert.equal(
+    shouldDefaultReducedTransparency({
+      platform: 'web',
+      prefersReducedTransparency: false,
+      deviceMemoryGb: 8,
+    }),
+    false
+  );
+  assert.equal(
+    shouldDefaultReducedTransparency({
+      platform: 'tauri-mobile',
+      prefersReducedTransparency: false,
+      deviceMemoryGb: 4,
+    }),
+    true
+  );
+  assert.equal(
+    shouldDefaultReducedTransparency({
+      platform: 'tauri-linux',
+      prefersReducedTransparency: false,
+      deviceMemoryGb: 16,
+    }),
+    true
+  );
+  assert.equal(
+    shouldDefaultReducedTransparency({
+      platform: 'tauri-macos',
+      prefersReducedTransparency: false,
+      deviceMemoryGb: 16,
+    }),
+    false
+  );
 });
