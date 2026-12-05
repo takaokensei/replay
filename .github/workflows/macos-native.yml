@@ -1,0 +1,60 @@
+name: macOS native installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - name: Record runner architecture
+        id: platform
+        run: echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify frontend
+        run: |
+          npm run build
+          npm run lint
+
+      - name: Build macOS disk image
+        run: npm run tauri:build -- --bundles dmg
+
+      - name: Verify disk image
+        run: |
+          shopt -s nullglob
+          files=(src-tauri/target/release/bundle/dmg/*.dmg)
+          if (( ${#files[@]} == 0 )); then
+            echo "No macOS DMG was produced." >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            hdiutil verify "$file"
+            file "$file"
+            shasum -a 256 "$file"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-macos-${{ steps.platform.outputs.arch }}-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
