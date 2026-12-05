@@ -13,7 +13,7 @@ capítulo da sua coleção.
 
 <br />
 
-![REPLAY — biblioteca pessoal de jogos](./Captura%20de%20tela%202026-12-05%20174426.png)
+![REPLAY — biblioteca pessoal de jogos](./docs/images/replay-library.png)
 
 <br />
 
