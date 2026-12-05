@@ -50,18 +50,19 @@ Os instaladores disponíveis estão na página da
 | Plataforma | Arquivo | Observação |
 | --- | --- | --- |
 | Linux x86_64 | `.deb` | Pacote Debian para sistemas `amd64`. |
+| macOS ARM64 | `.dmg` | Imagem de disco para Macs Apple Silicon; sem assinatura/notarização Apple. |
+| Windows x64 | `.msi` ou `.exe` | Instalador MSI ou NSIS, sem assinatura de código. |
 | Android ARM64 | `.apk` | Build **debug** para testes e instalação manual (sideload). |
 
 > **Android:** o APK atual é assinado com chave de debug e destina-se a testes.
-> Não é um pacote de publicação na Google Play. Windows ainda não faz parte dos
-> downloads desta versão.
+> Não é um pacote de publicação na Google Play.
 
 ### Instalar no Linux
 
 Baixe o arquivo `.deb` da Release e instale-o com:
 
 ```bash
-sudo apt install ./REPLAY_1.0.0_amd64.deb
+sudo apt install ./REPLAY_1.1.0_amd64.deb
 ```
 
 ### Instalar o APK

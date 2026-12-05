@@ -1,6 +1,6 @@
 [package]
 name = "replay"
-version = "1.0.0"
+version = "1.1.0"
 description = "REPLAY — Biblioteca Pessoal de Jogos"
 authors = ["REPLAY"]
 edition = "2021"
