@@ -29,6 +29,58 @@ export interface GameGoal {
   completed: boolean;
 }
 
+export type AchievementSource =
+  | 'steam'
+  | 'psn'
+  | 'xbox'
+  | 'gog'
+  | 'retroachievements'
+  | 'playnite';
+
+export type AchievementTier =
+  | 'platinum'
+  | 'gold'
+  | 'silver'
+  | 'bronze'
+  | 'standard';
+
+export interface GameAchievement {
+  id: string;
+  title: string;
+  description?: string;
+  source: AchievementSource;
+  tier?: AchievementTier;
+  unlockedAt?: string;
+  rarityPercent?: number;
+  iconUrl?: string | null;
+}
+
+export const ACHIEVEMENT_SOURCES: readonly AchievementSource[] = [
+  'steam',
+  'psn',
+  'xbox',
+  'gog',
+  'retroachievements',
+  'playnite',
+] as const;
+
+export const ACHIEVEMENT_TIERS: readonly AchievementTier[] = [
+  'platinum',
+  'gold',
+  'silver',
+  'bronze',
+  'standard',
+] as const;
+
+export const ACHIEVEMENT_SOURCE_LABELS: Record<AchievementSource, string> = {
+  steam: 'Steam',
+  psn: 'PlayStation Network',
+  xbox: 'Xbox Live',
+  gog: 'GOG Galaxy',
+  retroachievements: 'RetroAchievements',
+  playnite: 'Playnite',
+};
+
 export interface GameItem {
   id: number;
   title: string;
@@ -46,6 +98,7 @@ export interface GameItem {
   notes: string;
   sessions: GameSession[];
   goals: GameGoal[];
+  achievements: GameAchievement[];
   createdAt: string;
   updatedAt: string;
 }
@@ -66,6 +119,7 @@ export interface GameFormInput {
   notes: string;
   sessions?: GameSession[];
   goals?: GameGoal[];
+  achievements?: GameAchievement[];
 }
 
 export interface GameFilterState {
@@ -253,6 +307,141 @@ export function sanitizeGoals(raw: unknown): GameGoal[] {
   return result;
 }
 
+export function isSafeAchievementIconUrl(
+  url: string | null | undefined
+): boolean {
+  if (!url || !url.trim()) return true;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function inferAchievementSource(
+  rawSource: unknown
+): AchievementSource | null {
+  if (typeof rawSource !== 'string' || !rawSource.trim()) return null;
+  const norm = rawSource.trim().toLowerCase();
+  if (ACHIEVEMENT_SOURCES.includes(norm as AchievementSource)) {
+    return norm as AchievementSource;
+  }
+  if (norm.includes('steam')) return 'steam';
+  if (norm.includes('psn') || norm.includes('playstation') || norm.includes('ps5') || norm.includes('ps4')) {
+    return 'psn';
+  }
+  if (norm.includes('xbox')) return 'xbox';
+  if (norm.includes('gog')) return 'gog';
+  if (norm.includes('retro')) return 'retroachievements';
+  if (norm.includes('playnite')) return 'playnite';
+  return null;
+}
+
+export function sanitizeAchievements(
+  raw: unknown,
+  fallbackSource?: AchievementSource | null
+): GameAchievement[] {
+  if (!Array.isArray(raw)) return [];
+  const result: GameAchievement[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of raw.slice(0, 200)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+
+    const rawTitle =
+      typeof obj.title === 'string'
+        ? obj.title
+        : typeof obj.name === 'string'
+          ? obj.name
+          : typeof obj.Name === 'string'
+            ? obj.Name
+            : '';
+    const title = rawTitle.trim().slice(0, 140);
+    if (!title) continue;
+
+    // Achievements are strictly allowed only when tied to a supported external platform source
+    const source =
+      inferAchievementSource(obj.source ?? obj.platform ?? obj.store) ??
+      fallbackSource ??
+      null;
+    if (!source) continue;
+
+    const rawId =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().slice(0, 80)
+        : typeof obj.apiname === 'string' && obj.apiname.trim()
+          ? obj.apiname.trim().slice(0, 80)
+          : `${source}-${result.length + 1}`;
+    if (seenIds.has(rawId)) continue;
+    seenIds.add(rawId);
+
+    const rawDesc =
+      typeof obj.description === 'string'
+        ? obj.description
+        : typeof obj.Description === 'string'
+          ? obj.Description
+          : '';
+    const description = rawDesc.trim().slice(0, 300) || undefined;
+
+    const rawTier =
+      typeof obj.tier === 'string'
+        ? obj.tier.trim().toLowerCase()
+        : typeof obj.trophyType === 'string'
+          ? obj.trophyType.trim().toLowerCase()
+          : '';
+    const tier: AchievementTier | undefined = ACHIEVEMENT_TIERS.includes(
+      rawTier as AchievementTier
+    )
+      ? (rawTier as AchievementTier)
+      : source === 'psn'
+        ? 'bronze'
+        : 'standard';
+
+    const rawDate = obj.unlockedAt ?? obj.DateUnlocked ?? obj.unlocktime;
+    let unlockedAt: string | undefined;
+    if (typeof rawDate === 'string' && !Number.isNaN(Date.parse(rawDate))) {
+      unlockedAt = new Date(rawDate).toISOString();
+    } else if (
+      typeof rawDate === 'number' &&
+      Number.isFinite(rawDate) &&
+      rawDate > 946684800
+    ) {
+      const ms = rawDate > 1e12 ? rawDate : rawDate * 1000;
+      unlockedAt = new Date(ms).toISOString();
+    }
+
+    const rawRarity = obj.rarityPercent ?? obj.rarity ?? obj.percent;
+    let rarityPercent: number | undefined;
+    if (typeof rawRarity === 'number' && Number.isFinite(rawRarity)) {
+      rarityPercent = Math.max(0, Math.min(100, Math.round(rawRarity * 10) / 10));
+    }
+
+    const rawIcon =
+      typeof obj.iconUrl === 'string'
+        ? obj.iconUrl.trim()
+        : typeof obj.icon === 'string'
+          ? obj.icon.trim()
+          : null;
+    const iconUrl =
+      rawIcon && isSafeAchievementIconUrl(rawIcon) ? rawIcon.slice(0, 500) : null;
+
+    result.push({
+      id: rawId,
+      title,
+      description,
+      source,
+      tier,
+      unlockedAt,
+      rarityPercent,
+      iconUrl,
+    });
+  }
+
+  return result;
+}
+
 export function parseJsonArraySafe<T>(
   raw: string | null | undefined,
   sanitizer: (value: unknown) => T[]
@@ -333,6 +522,44 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'er-g2', text: 'Derrotar todos os chefes de lembrança', completed: true },
       { id: 'er-g3', text: 'Concluir Shadow of the Erdtree', completed: false },
     ],
+    achievements: [
+      {
+        id: 'psn-er-plat',
+        title: 'Elden Ring',
+        description: 'Obtained all trophies.',
+        source: 'psn',
+        tier: 'platinum',
+        unlockedAt: '2026-11-22T22:15:00.000Z',
+        rarityPercent: 9.8,
+      },
+      {
+        id: 'psn-er-malenia',
+        title: 'Shardbearer Malenia',
+        description: 'Defeated Shardbearer Malenia.',
+        source: 'psn',
+        tier: 'gold',
+        unlockedAt: '2026-11-22T22:08:00.000Z',
+        rarityPercent: 34.6,
+      },
+      {
+        id: 'psn-er-morgott',
+        title: 'Shardbearer Morgott',
+        description: 'Defeated Shardbearer Morgott, the Omen King.',
+        source: 'psn',
+        tier: 'silver',
+        unlockedAt: '2026-10-18T20:40:00.000Z',
+        rarityPercent: 52.1,
+      },
+      {
+        id: 'psn-er-roundtable',
+        title: 'Roundtable Hold',
+        description: 'Arrived at Roundtable Hold.',
+        source: 'psn',
+        tier: 'bronze',
+        unlockedAt: '2026-09-02T19:10:00.000Z',
+        rarityPercent: 78.4,
+      },
+    ],
   },
   {
     title: 'Hades II',
@@ -369,6 +596,35 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'h2-g2', text: 'Desbloquear aspecto oculto do cajado', completed: false },
       { id: 'h2-g3', text: 'Completar run com Medo 16', completed: false },
     ],
+    achievements: [
+      {
+        id: 'steam-h2-chronos',
+        title: 'Death to Chronos',
+        description: 'Vanquish the Titan of Time in the depths of Tartarus.',
+        source: 'steam',
+        tier: 'gold',
+        unlockedAt: '2026-11-27T22:55:00.000Z',
+        rarityPercent: 18.4,
+      },
+      {
+        id: 'steam-h2-arcana',
+        title: 'Master of Arcana',
+        description: 'Upgrade all Arcana Cards at the Altar of Ashes.',
+        source: 'steam',
+        tier: 'silver',
+        unlockedAt: '2026-11-24T21:10:00.000Z',
+        rarityPercent: 27.2,
+      },
+      {
+        id: 'steam-h2-surface',
+        title: 'Beyond the Rift',
+        description: 'Complete a clean surface run with Olympian Boons.',
+        source: 'steam',
+        tier: 'standard',
+        unlockedAt: '2026-11-20T20:05:00.000Z',
+        rarityPercent: 41.9,
+      },
+    ],
   },
   {
     title: 'Hollow Knight: Silksong',
@@ -398,6 +654,7 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'hk-g1', text: 'Voltar à porta selada nos Campos Musgosos', completed: false },
       { id: 'hk-g2', text: 'Forjar todas as ferramentas de seda', completed: false },
     ],
+    achievements: [],
   },
   {
     title: 'Celeste',
@@ -426,6 +683,35 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
     goals: [
       { id: 'cel-g1', text: 'Finalizar todos os Lados B', completed: true },
       { id: 'cel-g2', text: 'Pegar o Morango da Lua no capítulo Adeus', completed: false },
+    ],
+    achievements: [
+      {
+        id: 'steam-cel-heart',
+        title: 'Heart of the Mountain',
+        description: 'Complete Chapter 8 B-Side.',
+        source: 'steam',
+        tier: 'gold',
+        unlockedAt: '2026-11-18T17:58:00.000Z',
+        rarityPercent: 8.6,
+      },
+      {
+        id: 'steam-cel-berries',
+        title: 'Impress Your Friends',
+        description: 'Collect 175 Strawberries.',
+        source: 'steam',
+        tier: 'silver',
+        unlockedAt: '2026-11-12T16:30:00.000Z',
+        rarityPercent: 14.3,
+      },
+      {
+        id: 'steam-cel-summit',
+        title: 'Celeste',
+        description: 'Climb Celeste Mountain.',
+        source: 'steam',
+        tier: 'standard',
+        unlockedAt: '2026-10-03T19:45:00.000Z',
+        rarityPercent: 46.7,
+      },
     ],
   },
   {
@@ -456,6 +742,7 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'de-g1', text: 'Finalizar primeira run (Psique / Empatia)', completed: true },
       { id: 'de-g2', text: 'Rejogar com arquétipo Físico', completed: false },
     ],
+    achievements: [],
   },
   {
     title: 'Outer Wilds',
@@ -478,6 +765,7 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'ow-g1', text: 'Completar o registro de bordo da nave', completed: false },
       { id: 'ow-g2', text: 'Explorar o núcleo de Abrolho Sombrio', completed: false },
     ],
+    achievements: [],
   },
   {
     title: 'Balatro',
@@ -499,6 +787,7 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
     goals: [
       { id: 'bal-g1', text: 'Vencer Aposta Dourada no Baralho Xadrez', completed: false },
     ],
+    achievements: [],
   },
   {
     title: 'Return of the Obra Dinn',
@@ -520,6 +809,7 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
     goals: [
       { id: 'od-g1', text: 'Identificar todos os 60 tripulantes sem dicas', completed: false },
     ],
+    achievements: [],
   },
 ];
 
@@ -541,12 +831,16 @@ export function migrateLegacyGameCovers(items: GameItem[]): GameItem[] {
     const nextGoals = Array.isArray(item.goals)
       ? item.goals
       : seed?.goals ?? [];
+    const nextAchievements = Array.isArray(item.achievements)
+      ? sanitizeAchievements(item.achievements)
+      : seed?.achievements ?? [];
 
     return {
       ...item,
       coverUrl: nextCover,
       sessions: nextSessions,
       goals: nextGoals,
+      achievements: nextAchievements,
     };
   });
 }
@@ -740,4 +1034,53 @@ export function getDistinctValues(
     if (game[field]) set.add(game[field]);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+export interface PlatformHoursDatum {
+  platform: string;
+  shortLabel: string;
+  hours: number;
+  gameCount: number;
+  isCurrentPlatform: boolean;
+}
+
+export function shortenPlatformLabel(platform: string): string {
+  const map: Record<string, string> = {
+    'PlayStation 5': 'PS5',
+    'Nintendo Switch': 'Switch',
+    'Xbox Series X': 'Xbox',
+    'Steam Deck': 'Steam Deck',
+    macOS: 'macOS',
+    PC: 'PC',
+  };
+  return map[platform] ?? (platform.length > 12 ? `${platform.slice(0, 11)}…` : platform);
+}
+
+export function computeHoursByPlatform(
+  games: GameItem[],
+  highlightPlatform?: string
+): PlatformHoursDatum[] {
+  const buckets = new Map<string, { hours: number; gameCount: number }>();
+
+  for (const game of games) {
+    const key = game.platform?.trim() || 'PC';
+    const current = buckets.get(key) ?? { hours: 0, gameCount: 0 };
+    current.hours += Math.max(0, Number.isFinite(game.hoursPlayed) ? game.hoursPlayed : 0);
+    current.gameCount += 1;
+    buckets.set(key, current);
+  }
+
+  return Array.from(buckets.entries())
+    .map(([platform, stats]) => ({
+      platform,
+      shortLabel: shortenPlatformLabel(platform),
+      hours: Math.round(stats.hours),
+      gameCount: stats.gameCount,
+      isCurrentPlatform: Boolean(highlightPlatform && platform === highlightPlatform),
+    }))
+    .filter((entry) => entry.hours > 0 || entry.isCurrentPlatform)
+    .sort((a, b) => {
+      if (b.hours !== a.hours) return b.hours - a.hours;
+      return a.platform.localeCompare(b.platform);
+    });
 }

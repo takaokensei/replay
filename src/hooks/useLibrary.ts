@@ -141,6 +141,7 @@ export function useLibrary() {
           notes: input.notes.trim(),
           sessions: input.sessions ?? [],
           goals: input.goals ?? [],
+          achievements: input.achievements ?? [],
           createdAt: now,
           updatedAt: now,
         };
@@ -266,9 +267,19 @@ export function useLibrary() {
 
         if (duplicateStrategy === 'update-hours') {
           for (const pair of duplicates) {
-            if (pair.incoming.hoursPlayed > pair.existing.hoursPlayed) {
+            const hasMoreHours =
+              pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
+            const hasImportedAchievements =
+              (pair.incoming.achievements?.length ?? 0) > 0 &&
+              pair.existing.achievements.length === 0;
+            if (hasMoreHours || hasImportedAchievements) {
               await updateGame(pair.existing.id, {
-                hoursPlayed: pair.incoming.hoursPlayed,
+                ...(hasMoreHours
+                  ? { hoursPlayed: pair.incoming.hoursPlayed }
+                  : {}),
+                ...(hasImportedAchievements
+                  ? { achievements: pair.incoming.achievements }
+                  : {}),
               });
               updatedCount += 1;
             }
@@ -301,30 +312,46 @@ export function useLibrary() {
             notes: input.notes.trim(),
             sessions: input.sessions ?? [],
             goals: input.goals ?? [],
+            achievements: input.achievements ?? [],
             createdAt: now,
             updatedAt: now,
           };
         });
 
-        const updatedIds = new Map<number, number>();
+        const updatedPatches = new Map<
+          number,
+          { hoursPlayed?: number; achievements?: GameItem['achievements'] }
+        >();
         if (duplicateStrategy === 'update-hours') {
           for (const pair of duplicates) {
-            if (pair.incoming.hoursPlayed > pair.existing.hoursPlayed) {
-              updatedIds.set(pair.existing.id, pair.incoming.hoursPlayed);
+            const hasMoreHours =
+              pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
+            const hasImportedAchievements =
+              (pair.incoming.achievements?.length ?? 0) > 0 &&
+              pair.existing.achievements.length === 0;
+            if (hasMoreHours || hasImportedAchievements) {
+              updatedPatches.set(pair.existing.id, {
+                ...(hasMoreHours
+                  ? { hoursPlayed: pair.incoming.hoursPlayed }
+                  : {}),
+                ...(hasImportedAchievements
+                  ? { achievements: pair.incoming.achievements }
+                  : {}),
+              });
             }
           }
         }
 
         const mergedExisting = prev.map((item) => {
-          const nextHours = updatedIds.get(item.id);
-          if (nextHours !== undefined) {
-            return { ...item, hoursPlayed: nextHours, updatedAt: now };
+          const patch = updatedPatches.get(item.id);
+          if (patch) {
+            return { ...item, ...patch, updatedAt: now };
           }
           return item;
         });
 
         addedCount = created.length;
-        updatedCount = updatedIds.size;
+        updatedCount = updatedPatches.size;
 
         const next = [...created, ...mergedExisting];
         saveLocalLibrary(next);

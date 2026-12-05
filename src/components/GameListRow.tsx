@@ -39,6 +39,7 @@ import {
   type GameItem,
   type GameStatus,
 } from '@/src/lib/games-logic';
+import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
@@ -68,7 +69,10 @@ export function GameListRow({
   onFilterPlatform,
   onFilterGenre,
 }: GameListRowProps) {
+  const { t, format, translateGenre } = useI18n();
   const statusInfo = STATUS_META[game.status];
+  const localizedStatus = t.statuses[game.status];
+  const localizedGenre = translateGenre(game.genre);
 
   const handleCopyTitle = () => {
     try {
@@ -97,7 +101,7 @@ export function GameListRow({
           <button
             type="button"
             onClick={() => onSelect(game)}
-            aria-label={`Abrir detalhes de ${game.title}`}
+            aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
             className="flex min-w-0 items-center gap-3.5 text-left cursor-pointer"
           >
             <div className="w-[38px] shrink-0">
@@ -131,7 +135,7 @@ export function GameListRow({
               {game.platform}
             </p>
             <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
-              {game.genre}
+              {localizedGenre}
             </p>
           </div>
 
@@ -141,12 +145,14 @@ export function GameListRow({
               aria-hidden="true"
               className={cn('h-1.5 w-1.5 rounded-full shrink-0', statusInfo.dotClass)}
             />
-            <span className="truncate">{statusInfo.shortLabel}</span>
+            <span className="truncate">{localizedStatus.shortLabel}</span>
           </div>
 
           {/* Hours */}
           <div className="hidden sm:block text-right text-[12.5px] text-[var(--text-secondary)] tabular-nums">
-            {game.hoursPlayed > 0 ? `${game.hoursPlayed} h` : '—'}
+            {game.hoursPlayed > 0
+              ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
+              : '—'}
           </div>
 
           {/* Rating */}
@@ -175,8 +181,8 @@ export function GameListRow({
               onClick={() => onToggleFavorite(game)}
               aria-label={
                 game.isFavorite
-                  ? `Remover ${game.title} dos favoritos`
-                  : `Favoritar ${game.title}`
+                  ? format(t.gameActions.unfavoriteGame, { title: game.title })
+                  : format(t.gameActions.favoriteGame, { title: game.title })
               }
               aria-pressed={game.isFavorite}
               className={cn(
@@ -201,7 +207,9 @@ export function GameListRow({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  aria-label={`Mais ações para ${game.title}`}
+                  aria-label={format(t.gameActions.moreActionsFor, {
+                    title: game.title,
+                  })}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
                 >
                   <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
@@ -210,12 +218,12 @@ export function GameListRow({
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => onSelect(game)}>
                   <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-                  <span>Abrir detalhes</span>
+                  <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
                 </DropdownMenuItem>
                 {onEdit && (
                   <DropdownMenuItem onSelect={() => onEdit(game)}>
                     <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-                    <span>Editar jogo</span>
+                    <span>{t.toolbar.editDetails}</span>
                   </DropdownMenuItem>
                 )}
                 {onUpdate && (
@@ -227,7 +235,7 @@ export function GameListRow({
                     }
                   >
                     <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-                    <span>Registrar +1 hora</span>
+                    <span>{t.gameActions.addOneHour}</span>
                   </DropdownMenuItem>
                 )}
                 {onRequestDelete && (
@@ -238,7 +246,7 @@ export function GameListRow({
                       onSelect={() => onRequestDelete(game)}
                     >
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                      <span>Excluir jogo</span>
+                      <span>{t.toolbar.deleteGame}</span>
                     </DropdownMenuItem>
                   </>
                 )}
@@ -248,15 +256,17 @@ export function GameListRow({
         </motion.div>
       </ContextMenuTrigger>
 
-      <ContextMenuContent aria-label={`Opções de ${game.title}`}>
+      <ContextMenuContent
+        aria-label={format(t.sidebar.optionsFor, { label: game.title })}
+      >
         <ContextMenuItem onSelect={() => onSelect(game)}>
           <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-          <span>Abrir detalhes</span>
+          <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
         </ContextMenuItem>
         {onEdit && (
           <ContextMenuItem onSelect={() => onEdit(game)}>
             <Pencil className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-            <span>Editar jogo</span>
+            <span>{t.toolbar.editDetails}</span>
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -269,7 +279,9 @@ export function GameListRow({
             strokeWidth={1.85}
           />
           <span>
-            {game.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+            {game.isFavorite
+              ? t.toolbar.removeFromFavorites
+              : t.toolbar.addToFavorites}
           </span>
         </ContextMenuItem>
         {onUpdate && (
@@ -277,7 +289,7 @@ export function GameListRow({
             <ContextMenuSub>
               <ContextMenuSubTrigger>
                 <Sparkles className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-                <span>Alterar status</span>
+                <span>{t.gameActions.changeStatus}</span>
               </ContextMenuSubTrigger>
               <ContextMenuSubContent>
                 <ContextMenuRadioGroup
@@ -295,7 +307,7 @@ export function GameListRow({
                           STATUS_META[status].dotClass
                         )}
                       />
-                      <span>{STATUS_META[status].label}</span>
+                      <span>{t.statuses[status].label}</span>
                     </ContextMenuRadioItem>
                   ))}
                 </ContextMenuRadioGroup>
@@ -310,7 +322,7 @@ export function GameListRow({
               }
             >
               <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-              <span>Registrar +1 hora</span>
+              <span>{t.gameActions.addOneHour}</span>
             </ContextMenuItem>
           </>
         )}
@@ -318,18 +330,18 @@ export function GameListRow({
         {onFilterPlatform && (
           <ContextMenuItem onSelect={() => onFilterPlatform(game.platform)}>
             <Filter className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-            <span className="truncate">Filtrar por “{game.platform}”</span>
+            <span className="truncate">{game.platform}</span>
           </ContextMenuItem>
         )}
         {onFilterGenre && (
           <ContextMenuItem onSelect={() => onFilterGenre(game.genre)}>
             <Tag className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-            <span className="truncate">Filtrar por “{game.genre}”</span>
+            <span className="truncate">{localizedGenre}</span>
           </ContextMenuItem>
         )}
         <ContextMenuItem onSelect={handleCopyTitle}>
           <Copy className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-          <span>Copiar título</span>
+          <span>{t.gameActions.copyTitle}</span>
         </ContextMenuItem>
         {onRequestDelete && (
           <>
@@ -339,7 +351,7 @@ export function GameListRow({
               onSelect={() => onRequestDelete(game)}
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-              <span>Excluir jogo</span>
+              <span>{t.toolbar.deleteGame}</span>
             </ContextMenuItem>
           </>
         )}

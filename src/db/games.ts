@@ -3,6 +3,7 @@ import { db } from './index.ts';
 import { games, type DbGame } from './schema.ts';
 import {
   parseJsonArraySafe,
+  sanitizeAchievements,
   sanitizeGoals,
   sanitizeSessions,
   SEED_GAMES,
@@ -29,6 +30,7 @@ function mapDbGameToItem(row: DbGame): GameItem {
     notes: row.notes,
     sessions: parseJsonArraySafe(row.sessionsJson, sanitizeSessions),
     goals: parseJsonArraySafe(row.goalsJson, sanitizeGoals),
+    achievements: parseJsonArraySafe(row.achievementsJson, sanitizeAchievements),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -63,6 +65,7 @@ export async function listGamesForUser(userId: number): Promise<GameItem[]> {
             notes: seed.notes,
             sessionsJson: JSON.stringify(seed.sessions ?? []),
             goalsJson: JSON.stringify(seed.goals ?? []),
+            achievementsJson: JSON.stringify(seed.achievements ?? []),
           }))
         )
         .returning();
@@ -103,6 +106,9 @@ export async function createGameForUser(
         notes: input.notes.trim(),
         sessionsJson: JSON.stringify(sanitizeSessions(input.sessions ?? [])),
         goalsJson: JSON.stringify(sanitizeGoals(input.goals ?? [])),
+        achievementsJson: JSON.stringify(
+          sanitizeAchievements(input.achievements ?? [])
+        ),
         createdAt: now,
         updatedAt: now,
       })
@@ -139,6 +145,9 @@ export async function createGamesBulkForUser(
       notes: input.notes.trim(),
       sessionsJson: JSON.stringify(sanitizeSessions(input.sessions ?? [])),
       goalsJson: JSON.stringify(sanitizeGoals(input.goals ?? [])),
+      achievementsJson: JSON.stringify(
+        sanitizeAchievements(input.achievements ?? [])
+      ),
       createdAt: now,
       updatedAt: now,
     }));
@@ -188,6 +197,10 @@ export async function updateGameForUser(
       );
     if (patch.goals !== undefined)
       updatePayload.goalsJson = JSON.stringify(sanitizeGoals(patch.goals));
+    if (patch.achievements !== undefined)
+      updatePayload.achievementsJson = JSON.stringify(
+        sanitizeAchievements(patch.achievements)
+      );
 
     const [updated] = await db
       .update(games)

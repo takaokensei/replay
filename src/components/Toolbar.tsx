@@ -1,10 +1,12 @@
 import type { RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDownCircle,
   ArrowLeftRight,
   Check,
   ChevronLeft,
   EyeOff,
+  Globe,
   Heart,
   LayoutGrid,
   List,
@@ -24,30 +26,26 @@ import {
 import type { User } from 'firebase/auth';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
 import { UserAvatar } from '@/src/components/UserAvatar';
-import { WindowTrafficLights } from '@/src/components/WindowTrafficLights';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/src/components/ui/dropdown-menu';
 import type { GameItem, SidebarCollection } from '@/src/lib/games-logic';
+import type { AppLocale } from '@/src/lib/i18n';
+import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE, APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
 
 export type LibraryViewMode = 'grid' | 'list';
-
-export const COLLECTION_TITLES: Record<SidebarCollection, string> = {
-  all: 'Todos os jogos',
-  favorites: 'Favoritos',
-  playing: 'Jogando',
-  completed: 'Zerado',
-  wishlist: 'Quero jogar',
-  paused: 'Pausado',
-  dropped: 'Abandonado',
-};
 
 interface ToolbarProps {
   sidebarCollapsed: boolean;
@@ -75,6 +73,8 @@ interface ToolbarProps {
   onToggleFavoriteSelected?: () => void;
   onEditSelected?: () => void;
   onRequestDeleteSelected?: () => void;
+  updateAvailableVersion?: string | null;
+  onCheckForUpdates?: () => void;
 }
 
 export function Toolbar({
@@ -103,30 +103,85 @@ export function Toolbar({
   onToggleFavoriteSelected,
   onEditSelected,
   onRequestDeleteSelected,
+  updateAvailableVersion,
+  onCheckForUpdates,
 }: ToolbarProps) {
+  const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
+    useI18n();
+
+  const renderLanguagePicker = (className?: string) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-testid="language-switcher-trigger"
+          aria-label={`${t.toolbar.language}: ${localeDescriptor.nativeName}`}
+          title={`${t.toolbar.language}: ${localeDescriptor.nativeName}`}
+          className={cn(
+            'replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer shrink-0',
+            className
+          )}
+        >
+          <Globe className="h-[14.5px] w-[14.5px] text-[var(--text-secondary)]" strokeWidth={1.85} />
+          <span className="tabular-nums tracking-[0.02em]">
+            {localeDescriptor.shortCode}
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-[208px] max-h-[300px] overflow-y-auto"
+      >
+        <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
+          {t.toolbar.language}
+        </div>
+        <DropdownMenuRadioGroup
+          value={locale}
+          onValueChange={(value) => setLocale(value as AppLocale)}
+        >
+          {supportedLocales.map((item) => (
+            <DropdownMenuRadioItem
+              key={item.code}
+              value={item.code}
+              data-testid={`locale-option-${item.code}`}
+            >
+              <span className="flex-1 truncate">{item.nativeName}</span>
+              <span className="text-[11px] opacity-60 tabular-nums">
+                {item.shortCode}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const renderAccountMenu = () => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          data-testid="account-menu-trigger"
           aria-label={
             user
-              ? `Conta de ${user.displayName || user.email || 'usuário'}`
-              : 'Menu da conta e preferências'
+              ? format(t.toolbar.accountOf, {
+                  name: user.displayName || user.email || 'user',
+                })
+              : t.toolbar.accountMenu
           }
           className="replay-glass-pill-interactive inline-flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
         >
           <UserAvatar user={user} size="sm" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[236px]">
+      <DropdownMenuContent align="end" className="min-w-[244px]">
         {!authLoading && user && (
           <>
             <div className="flex items-center gap-2.5 px-2.5 py-2">
               <UserAvatar user={user} size="sm" />
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {user.displayName || 'Minha conta'}
+                  {user.displayName || user.email}
                 </p>
                 <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
                   {user.email}
@@ -141,19 +196,44 @@ export function Toolbar({
         <div className="lg:hidden">
           <DropdownMenuItem onSelect={() => onSelectCollection('paused')}>
             <PauseCircle className="h-4 w-4" />
-            <span>Pausado</span>
+            <span>{t.collections.paused}</span>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => onSelectCollection('dropped')}>
             <XCircle className="h-4 w-4" />
-            <span>Abandonado</span>
+            <span>{t.collections.dropped}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
         </div>
 
         <DropdownMenuItem onSelect={onOpenImportExport}>
           <ArrowLeftRight className="h-4 w-4" />
-          <span>Importar / Exportar</span>
+          <span>{t.sidebar.importExport}</span>
         </DropdownMenuItem>
+
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger data-testid="account-language-submenu">
+            <Globe className="h-4 w-4" />
+            <span className="flex-1">{t.toolbar.language}</span>
+            <span className="text-[11.5px] opacity-65 tabular-nums">
+              {localeDescriptor.shortCode}
+            </span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={locale}
+              onValueChange={(value) => setLocale(value as AppLocale)}
+            >
+              {supportedLocales.map((item) => (
+                <DropdownMenuRadioItem
+                  key={item.code}
+                  value={item.code}
+                >
+                  <span className="flex-1 truncate">{item.nativeName}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
 
         <DropdownMenuItem
           onSelect={(e) => {
@@ -166,12 +246,14 @@ export function Toolbar({
           ) : (
             <Moon className="h-4 w-4" />
           )}
-          <span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
+          <span>
+            {theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode}
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={onToggleReduceTransparency}>
           <EyeOff className="h-4 w-4" />
-          <span className="flex-1">Reduzir transparência</span>
+          <span className="flex-1">{t.toolbar.reduceTransparency}</span>
           {reduceTransparency && (
             <Check
               aria-hidden="true"
@@ -181,18 +263,37 @@ export function Toolbar({
           )}
         </DropdownMenuItem>
 
+        {onCheckForUpdates && (
+          <DropdownMenuItem onSelect={onCheckForUpdates}>
+            <ArrowDownCircle className="h-4 w-4" />
+            <span className="flex-1">
+              {updateAvailableVersion
+                ? format(t.titlebar.updateVersionPill, {
+                    version: updateAvailableVersion,
+                  })
+                : t.toolbar.checkForUpdates}
+            </span>
+            {updateAvailableVersion && (
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-[var(--accent)] shrink-0"
+              />
+            )}
+          </DropdownMenuItem>
+        )}
+
         {!authLoading && (
           <>
             <DropdownMenuSeparator />
             {user ? (
               <DropdownMenuItem onSelect={onSignOut}>
                 <LogOut className="h-4 w-4" />
-                <span>Sair da conta</span>
+                <span>{t.toolbar.signOut}</span>
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onSelect={onSignIn}>
                 <LogIn className="h-4 w-4" />
-                <span>Entrar com Google</span>
+                <span>{t.toolbar.signInGoogle}</span>
               </DropdownMenuItem>
             )}
           </>
@@ -212,26 +313,21 @@ export function Toolbar({
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             <AnimatePresence initial={false}>
               {sidebarCollapsed && (
-                <motion.div
+                <motion.button
                   key="expand-sidebar-detail"
+                  type="button"
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
                   transition={{ duration: 0.18, ease: APPLE_EASE }}
-                  className="hidden lg:inline-flex items-center gap-2 shrink-0"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={onToggleSidebar}
+                  aria-label={t.sidebar.expandSidebar}
+                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
                 >
-                  <WindowTrafficLights className="replay-glass-pill h-[38px] rounded-full px-3.5" />
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.94 }}
-                    onClick={onToggleSidebar}
-                    aria-label="Expandir barra lateral"
-                    title="Expandir barra lateral (⌘\)"
-                    className="replay-glass-pill-interactive inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
-                  >
-                    <SidebarToggleIcon collapsed />
-                  </motion.button>
-                </motion.div>
+                  <SidebarToggleIcon collapsed />
+                </motion.button>
               )}
             </AnimatePresence>
 
@@ -242,94 +338,102 @@ export function Toolbar({
               className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1 rounded-full pl-2.5 pr-4 text-[13.5px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.3} />
-              <span>Biblioteca</span>
+              <span>{t.toolbar.backToLibrary}</span>
             </motion.button>
           </div>
 
-          {/* Floating Liquid Glass Action Group */}
-          <div className="pointer-events-auto replay-glass-pill flex h-[38px] items-center gap-0.5 rounded-full p-1 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleFavoriteSelected}
-              aria-label={
-                selectedGame.isFavorite
-                  ? `Remover ${selectedGame.title} dos favoritos`
-                  : `Favoritar ${selectedGame.title}`
-              }
-              aria-pressed={selectedGame.isFavorite}
-              className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              <motion.span
-                key={selectedGame.isFavorite ? 'tb-fav-on' : 'tb-fav-off'}
-                initial={selectedGame.isFavorite ? { scale: 0.7 } : false}
-                animate={{ scale: 1 }}
-                transition={APPLE_SPRING_SNAPPY}
-                className="inline-flex"
+          {/* Floating Liquid Glass Action Group + Language Switcher */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            {renderLanguagePicker('hidden sm:inline-flex')}
+
+            <div className="replay-glass-pill flex h-[38px] items-center gap-0.5 rounded-full p-1 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleFavoriteSelected}
+                aria-label={
+                  selectedGame.isFavorite
+                    ? format(t.gameActions.unfavoriteGame, {
+                        title: selectedGame.title,
+                      })
+                    : format(t.gameActions.favoriteGame, {
+                        title: selectedGame.title,
+                      })
+                }
+                aria-pressed={selectedGame.isFavorite}
+                className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
-                <Heart
-                  className={cn(
-                    'h-[16px] w-[16px] transition-colors',
-                    selectedGame.isFavorite
-                      ? 'fill-[var(--danger)] text-[var(--danger)]'
-                      : 'text-[var(--text-primary)]/80'
-                  )}
-                  strokeWidth={1.9}
-                />
-              </motion.span>
-            </button>
-
-            <span
-              aria-hidden="true"
-              className="h-4 w-px bg-[var(--border-hairline)]"
-            />
-
-            <button
-              type="button"
-              onClick={onEditSelected}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-              <span>Editar</span>
-            </button>
-
-            <span
-              aria-hidden="true"
-              className="h-4 w-px bg-[var(--border-hairline)]"
-            />
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Mais opções do jogo"
-                  className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-primary)]/85 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                <motion.span
+                  key={selectedGame.isFavorite ? 'tb-fav-on' : 'tb-fav-off'}
+                  initial={selectedGame.isFavorite ? { scale: 0.7 } : false}
+                  animate={{ scale: 1 }}
+                  transition={APPLE_SPRING_SNAPPY}
+                  className="inline-flex"
                 >
-                  <MoreHorizontal className="h-4 w-4" strokeWidth={2} />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={onEditSelected}>
-                  <Pencil className="h-3.5 w-3.5" />
-                  <span>Editar detalhes</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onToggleFavoriteSelected}>
-                  <Heart className="h-3.5 w-3.5" />
-                  <span>
-                    {selectedGame.isFavorite
-                      ? 'Remover dos favoritos'
-                      : 'Marcar como favorito'}
-                  </span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  destructive
-                  onSelect={onRequestDeleteSelected}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Excluir jogo</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <Heart
+                    className={cn(
+                      'h-[16px] w-[16px] transition-colors',
+                      selectedGame.isFavorite
+                        ? 'fill-[var(--danger)] text-[var(--danger)]'
+                        : 'text-[var(--text-primary)]/80'
+                    )}
+                    strokeWidth={1.9}
+                  />
+                </motion.span>
+              </button>
+
+              <span
+                aria-hidden="true"
+                className="h-4 w-px bg-[var(--border-hairline)]"
+              />
+
+              <button
+                type="button"
+                onClick={onEditSelected}
+                className="inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                <span>{t.toolbar.edit}</span>
+              </button>
+
+              <span
+                aria-hidden="true"
+                className="h-4 w-px bg-[var(--border-hairline)]"
+              />
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t.toolbar.moreGameOptions}
+                    className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-primary)]/85 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <MoreHorizontal className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onEditSelected}>
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>{t.toolbar.editDetails}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={onToggleFavoriteSelected}>
+                    <Heart className="h-3.5 w-3.5" />
+                    <span>
+                      {selectedGame.isFavorite
+                        ? t.toolbar.removeFromFavorites
+                        : t.toolbar.addToFavorites}
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    destructive
+                    onSelect={onRequestDeleteSelected}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t.toolbar.deleteGame}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </div>
       </header>
@@ -353,16 +457,15 @@ export function Toolbar({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94 }}
                 transition={{ duration: 0.18, ease: APPLE_EASE }}
-                className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-2 rounded-full pl-3 pr-3 shrink-0"
+                className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-1.5 rounded-full pl-1.5 pr-3 shrink-0"
               >
-                <WindowTrafficLights className="mr-1" />
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.92 }}
                   onClick={onToggleSidebar}
-                  aria-label="Expandir barra lateral"
-                  title="Expandir barra lateral (⌘\)"
-                  className="inline-flex h-[30px] w-[30px] -ml-1.5 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  aria-label={t.sidebar.expandSidebar}
+                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
                 </motion.button>
@@ -378,7 +481,7 @@ export function Toolbar({
           <div className="flex items-center gap-2 lg:hidden min-w-0">
             <ReplayLogo size={26} />
             <span className="apple-display truncate text-[17px] font-semibold text-[var(--text-primary)]">
-              {COLLECTION_TITLES[activeCollection]}
+              {t.collections[activeCollection]}
             </span>
             <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums shrink-0">
               {resultCount}
@@ -386,20 +489,20 @@ export function Toolbar({
           </div>
         </div>
 
-        {/* Right: Floating Glass Control Clusters (Finder View Switcher + Search + CTA + Avatar) */}
+        {/* Right: Floating Glass Control Clusters (View Switcher + Search + CTA + Language + Avatar) */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           {/* Finder-style Liquid Glass View Mode Switcher */}
           <div
             role="group"
-            aria-label="Modo de exibição"
+            aria-label={t.toolbar.viewModeGroup}
             className="replay-glass-pill hidden sm:inline-flex h-[38px] items-center rounded-full p-1"
           >
             <button
               type="button"
               onClick={() => onViewModeChange('grid')}
-              aria-label="Visualização em grade"
+              aria-label={t.toolbar.gridView}
               aria-pressed={viewMode === 'grid'}
-              title="Visualização em grade"
+              title={t.toolbar.gridView}
               className={cn(
                 'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors cursor-pointer',
                 viewMode === 'grid'
@@ -421,9 +524,9 @@ export function Toolbar({
             <button
               type="button"
               onClick={() => onViewModeChange('list')}
-              aria-label="Visualização em lista"
+              aria-label={t.toolbar.listView}
               aria-pressed={viewMode === 'list'}
-              title="Visualização em lista"
+              title={t.toolbar.listView}
               className={cn(
                 'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors cursor-pointer',
                 viewMode === 'list'
@@ -444,7 +547,7 @@ export function Toolbar({
           </div>
 
           {/* Floating Liquid Glass Search Capsule */}
-          <div className="relative hidden md:block md:w-[220px] lg:w-[260px] xl:w-[300px]">
+          <div className="relative hidden md:block md:w-[210px] lg:w-[248px] xl:w-[290px]">
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-tertiary)]"
               strokeWidth={1.9}
@@ -454,15 +557,15 @@ export function Toolbar({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Buscar jogos, estúdios ou notas"
-              aria-label="Buscar na biblioteca"
+              placeholder={t.toolbar.searchPlaceholder}
+              aria-label={t.toolbar.searchAria}
               className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                aria-label="Limpar busca"
+                aria-label={t.toolbar.clearSearch}
                 className="absolute right-2.5 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={2.3} />
@@ -485,9 +588,12 @@ export function Toolbar({
             className="replay-primary-pill inline-flex h-[38px] items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-4 w-4" strokeWidth={2.25} />
-            <span className="hidden sm:inline">Novo jogo</span>
-            <span className="sm:hidden">Novo</span>
+            <span className="hidden sm:inline">{t.toolbar.newGame}</span>
+            <span className="sm:hidden">{t.toolbar.newGameShort}</span>
           </motion.button>
+
+          {/* Compact Liquid Glass Language Switcher (Desktop/Tablet) */}
+          {renderLanguagePicker('hidden sm:inline-flex')}
 
           {/* Circular Liquid Glass Account & Preferences Avatar */}
           {renderAccountMenu()}

@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
+  TRANSLATIONS,
+  getLocaleDescriptor,
+  interpolate,
+  resolveLocale,
+  translateGenre,
+} from './i18n.ts';
+
+function collectLeafKeys(obj: Record<string, unknown>, prefix = ''): string[] {
+  const keys: string[] = [];
+  for (const [key, value] of Object.entries(obj)) {
+    const full = prefix ? `${prefix}.${key}` : key;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      keys.push(...collectLeafKeys(value as Record<string, unknown>, full));
+    } else {
+      keys.push(full);
+    }
+  }
+  return keys.sort();
+}
+
+test('DEFAULT_LOCALE is English and SUPPORTED_LOCALES ships EN, JA, and PT-BR', () => {
+  assert.equal(DEFAULT_LOCALE, 'en');
+  assert.deepEqual(
+    SUPPORTED_LOCALES.map((item) => item.code),
+    ['en', 'ja', 'pt-BR']
+  );
+  assert.equal(getLocaleDescriptor('ja').nativeName, '日本語');
+  assert.equal(getLocaleDescriptor('pt-BR').shortCode, 'PT');
+});
+
+test('resolveLocale handles BCP-47 tags and falls back safely to English', () => {
+  assert.equal(resolveLocale('en'), 'en');
+  assert.equal(resolveLocale('en-GB'), 'en');
+  assert.equal(resolveLocale('ja'), 'ja');
+  assert.equal(resolveLocale('ja-JP'), 'ja');
+  assert.equal(resolveLocale('pt'), 'pt-BR');
+  assert.equal(resolveLocale('pt-BR'), 'pt-BR');
+  assert.equal(resolveLocale('pt-PT'), 'pt-BR');
+  assert.equal(resolveLocale('fr-FR'), 'en');
+  assert.equal(resolveLocale(undefined), 'en');
+  assert.equal(resolveLocale(''), 'en');
+});
+
+test('all locale dictionaries have exact recursive key parity and non-empty strings', () => {
+  const enKeys = collectLeafKeys(
+    TRANSLATIONS.en as unknown as Record<string, unknown>
+  );
+  assert.ok(enKeys.length > 80);
+
+  for (const descriptor of SUPPORTED_LOCALES) {
+    const dict = TRANSLATIONS[descriptor.code] as unknown as Record<
+      string,
+      unknown
+    >;
+    const keys = collectLeafKeys(dict);
+    assert.deepEqual(
+      keys,
+      enKeys,
+      `Translation keys mismatch for locale ${descriptor.code}`
+    );
+  }
+});
+
+test('interpolate and translateGenre produce expected localized outputs', () => {
+  assert.equal(
+    interpolate('Imported from {source}', { source: 'Steam' }),
+    'Imported from Steam'
+  );
+  assert.equal(translateGenre('Ação', 'en'), 'Action');
+  assert.equal(translateGenre('Ação', 'ja'), 'アクション');
+  assert.equal(translateGenre('Ação', 'pt-BR'), 'Ação');
+  assert.equal(translateGenre('Soulslike', 'en'), 'Soulslike');
+});

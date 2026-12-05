@@ -36,6 +36,7 @@ export const games = pgTable('games', {
   notes: text('notes').notNull().default(''),
   sessionsJson: text('sessions_json').notNull().default('[]'),
   goalsJson: text('goals_json').notNull().default('[]'),
+  achievementsJson: text('achievements_json').notNull().default('[]'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

@@ -17,7 +17,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
-import { WindowTrafficLights } from '@/src/components/WindowTrafficLights';
 import {
   detectAppPlatform,
   shouldShowCustomTrafficLights,
@@ -36,6 +35,7 @@ import {
   type GameStatus,
   type SidebarCollection,
 } from '@/src/lib/games-logic';
+import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE, APPLE_SPRING } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
@@ -54,25 +54,23 @@ interface SidebarProps {
 
 const LIBRARY_ITEMS: Array<{
   id: SidebarCollection;
-  label: string;
   icon: typeof LayoutGrid;
   fillWhenActive?: boolean;
 }> = [
-  { id: 'all', label: 'Todos os jogos', icon: LayoutGrid },
-  { id: 'favorites', label: 'Favoritos', icon: Heart, fillWhenActive: true },
+  { id: 'all', icon: LayoutGrid },
+  { id: 'favorites', icon: Heart, fillWhenActive: true },
 ];
 
 const STATUS_ITEMS: Array<{
   id: SidebarCollection;
-  label: string;
   icon: typeof CirclePlay;
   fillWhenActive?: boolean;
 }> = [
-  { id: 'playing', label: 'Jogando', icon: CirclePlay },
-  { id: 'completed', label: 'Zerado', icon: CheckCircle2 },
-  { id: 'wishlist', label: 'Quero jogar', icon: Bookmark, fillWhenActive: true },
-  { id: 'paused', label: 'Pausado', icon: PauseCircle },
-  { id: 'dropped', label: 'Abandonado', icon: XCircle },
+  { id: 'playing', icon: CirclePlay },
+  { id: 'completed', icon: CheckCircle2 },
+  { id: 'wishlist', icon: Bookmark, fillWhenActive: true },
+  { id: 'paused', icon: PauseCircle },
+  { id: 'dropped', icon: XCircle },
 ];
 
 function getPresetForCollection(id: SidebarCollection): Partial<GameFormInput> {
@@ -92,6 +90,7 @@ export function Sidebar({
   onOpenImportExport,
   onOpenNewGameWithPreset,
 }: SidebarProps) {
+  const { t, format } = useI18n();
   const [statusOpen, setStatusOpen] = useState(true);
   const appPlatform = detectAppPlatform();
   const hasCustomTrafficLights = shouldShowCustomTrafficLights(appPlatform);
@@ -99,11 +98,11 @@ export function Sidebar({
 
   const renderNavItem = (item: {
     id: SidebarCollection;
-    label: string;
     icon: typeof LayoutGrid;
     fillWhenActive?: boolean;
   }) => {
     const Icon = item.icon;
+    const label = t.collections[item.id];
     const isActive = activeCollection === item.id;
     return (
       <li key={item.id}>
@@ -141,7 +140,7 @@ export function Sidebar({
                   )}
                   strokeWidth={isActive ? 2.05 : 1.75}
                 />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{label}</span>
               </span>
               <span
                 className={cn(
@@ -154,13 +153,15 @@ export function Sidebar({
             </motion.button>
           </ContextMenuTrigger>
 
-          <ContextMenuContent aria-label={`Opções de ${item.label}`}>
+          <ContextMenuContent aria-label={format(t.sidebar.optionsFor, { label })}>
             <ContextMenuItem onSelect={() => onSelectCollection(item.id)}>
               <FolderOpen
                 className="h-3.5 w-3.5 shrink-0 opacity-80"
                 strokeWidth={1.85}
               />
-              <span className="truncate">Abrir “{item.label}”</span>
+              <span className="truncate">
+                {format(t.sidebar.openCollection, { label })}
+              </span>
             </ContextMenuItem>
             <ContextMenuItem
               onSelect={() =>
@@ -173,8 +174,8 @@ export function Sidebar({
               />
               <span className="truncate">
                 {item.id === 'all'
-                  ? 'Adicionar novo jogo'
-                  : `Novo jogo em “${item.label}”`}
+                  ? t.sidebar.addNewGame
+                  : format(t.sidebar.newGameInCollection, { label })}
               </span>
             </ContextMenuItem>
             <ContextMenuSeparator />
@@ -183,7 +184,7 @@ export function Sidebar({
                 className="h-3.5 w-3.5 shrink-0 opacity-80"
                 strokeWidth={1.85}
               />
-              <span>Recolher barra lateral</span>
+              <span>{t.sidebar.collapseSidebar}</span>
               <ContextMenuShortcut>⌘\</ContextMenuShortcut>
             </ContextMenuItem>
           </ContextMenuContent>
@@ -194,7 +195,7 @@ export function Sidebar({
 
   return (
     <motion.aside
-      aria-label="Navegação da biblioteca"
+      aria-label={t.sidebar.navLabel}
       aria-hidden={collapsed}
       initial={false}
       animate={{
@@ -202,20 +203,15 @@ export function Sidebar({
         opacity: collapsed ? 0 : 1,
       }}
       transition={{ duration: 0.24, ease: APPLE_EASE }}
-      className="hidden lg:block lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh overflow-hidden select-none z-20"
+      className={cn(
+        'hidden lg:block lg:shrink-0 lg:sticky lg:top-0 overflow-hidden select-none z-20',
+        hasCustomTrafficLights ? 'lg:h-[calc(100dvh-38px)]' : 'lg:h-dvh'
+      )}
     >
       {/* Floating Inset macOS Tahoe Liquid Glass Sidebar Sheet */}
       <div className="h-full w-[272px] p-3 pr-0">
         <div className="replay-glass-sidebar-panel flex h-full w-full flex-col overflow-hidden rounded-[22px]">
-          {/* Native Tauri Desktop Window Controls Row (Linux/Windows custom traffic lights, macOS native inset) */}
-          {hasCustomTrafficLights && (
-            <div
-              data-tauri-drag-region
-              className="flex h-[34px] shrink-0 items-center justify-between px-4 pt-1.5"
-            >
-              <WindowTrafficLights />
-            </div>
-          )}
+          {/* macOS native overlay traffic-light clearance */}
           {isTauriMacOs && (
             <div
               data-tauri-drag-region
@@ -227,7 +223,7 @@ export function Sidebar({
           {/* Brand Header + Collapse Control */}
           <div
             data-tauri-drag-region
-            className="flex h-[54px] shrink-0 items-center justify-between gap-2 pl-4 pr-3"
+            className="flex h-[56px] shrink-0 items-center justify-between gap-2 pl-4 pr-3"
           >
             <motion.button
               type="button"
@@ -247,8 +243,8 @@ export function Sidebar({
               whileTap={{ scale: 0.92 }}
               onClick={onToggleCollapse}
               tabIndex={collapsed ? -1 : 0}
-              aria-label="Recolher barra lateral"
-              title="Recolher barra lateral (⌘\)"
+              aria-label={t.sidebar.collapseSidebar}
+              title={`${t.sidebar.collapseSidebar} (⌘\\)`}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <SidebarToggleIcon collapsed={false} />
@@ -259,7 +255,7 @@ export function Sidebar({
           <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-5">
             <div>
               <p className="px-3 pb-1.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
-                Biblioteca
+                {t.sidebar.librarySection}
               </p>
               <ul className="space-y-0.5">{LIBRARY_ITEMS.map(renderNavItem)}</ul>
             </div>
@@ -272,7 +268,7 @@ export function Sidebar({
                 aria-expanded={statusOpen}
                 className="group flex w-full items-center justify-between rounded-lg px-3 pb-1.5 pt-0.5 text-[11px] font-semibold text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
               >
-                <span>Status</span>
+                <span>{t.sidebar.statusSection}</span>
                 <ChevronDown
                   className={cn(
                     'h-3.5 w-3.5 opacity-60 group-hover:opacity-100 transition-transform duration-200',
@@ -300,8 +296,11 @@ export function Sidebar({
           {/* Serene Bottom Utility Strip */}
           <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4">
             <span className="truncate text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-              {counts.all} {counts.all === 1 ? 'jogo' : 'jogos'} ·{' '}
-              {counts.totalHours} h
+              {counts.all}{' '}
+              {counts.all === 1
+                ? t.sidebar.gamesUnitSingular
+                : t.sidebar.gamesUnitPlural}{' '}
+              · {counts.totalHours} {t.sidebar.hoursShort}
             </span>
 
             <div className="flex items-center gap-0.5 shrink-0">
@@ -310,8 +309,8 @@ export function Sidebar({
                 whileTap={{ scale: 0.9 }}
                 onClick={onOpenImportExport}
                 tabIndex={collapsed ? -1 : 0}
-                aria-label="Importar ou exportar biblioteca"
-                title="Importar / Exportar"
+                aria-label={t.sidebar.importExport}
+                title={t.sidebar.importExport}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <ArrowLeftRight className="h-[14.5px] w-[14.5px]" strokeWidth={1.85} />
@@ -328,8 +327,12 @@ export function Sidebar({
                     currentTarget: e.currentTarget,
                   })
                 }
-                aria-label={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
-                title={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
+                aria-label={
+                  theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode
+                }
+                title={
+                  theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode
+                }
                 className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 {theme === 'dark' ? (

@@ -4,10 +4,13 @@ import {
   buildSteamHeaderFallbackUrl,
   buildSteamLibraryCoverUrl,
   computeCollectionCounts,
+  computeHoursByPlatform,
   createInitialSeedGames,
   filterAndSortGames,
+  isSafeAchievementIconUrl,
   isSafeCoverUrl,
   migrateLegacyGameCovers,
+  sanitizeAchievements,
   validateGameInput,
   type GameFormInput,
 } from './games-logic';
@@ -154,4 +157,81 @@ test('validateGameInput catches invalid fields and blocks unsafe URL schemes', (
   };
 
   assert.deepEqual(validateGameInput(valid), {});
+});
+
+test('sanitizeAchievements strictly requires allowlisted external platform sources and HTTPS icon URLs', () => {
+  const result = sanitizeAchievements([
+    {
+      id: 'psn-plat',
+      title: 'Elden Ring',
+      description: 'Obtained all trophies.',
+      source: 'psn',
+      tier: 'platinum',
+      rarityPercent: 10.4,
+      iconUrl: 'https://cdn.example.com/trophy.png',
+    },
+    {
+      id: 'manual-attempt',
+      title: 'Manual Trophy',
+      source: 'manual',
+    },
+    {
+      id: 'missing-source',
+      title: 'No Source',
+    },
+    {
+      id: 'xss-icon',
+      title: 'Steam Master',
+      source: 'steam',
+      iconUrl: 'javascript:alert(1)',
+    },
+    {
+      id: 'http-icon',
+      title: 'Xbox Hero',
+      source: 'xbox',
+      iconUrl: 'http://insecure.example.com/icon.png',
+    },
+  ]);
+
+  assert.equal(result.length, 3);
+  assert.equal(result[0].source, 'psn');
+  assert.equal(result[0].tier, 'platinum');
+  assert.equal(result[0].iconUrl, 'https://cdn.example.com/trophy.png');
+  assert.equal(result[1].source, 'steam');
+  assert.equal(result[1].iconUrl, null);
+  assert.equal(result[2].source, 'xbox');
+  assert.equal(result[2].iconUrl, null);
+
+  assert.equal(isSafeAchievementIconUrl('https://steamcdn-a.akamaihd.net/x.jpg'), true);
+  assert.equal(isSafeAchievementIconUrl('http://example.com/x.jpg'), false);
+  assert.equal(isSafeAchievementIconUrl('javascript:alert(1)'), false);
+
+  // Seed data only populates achievements on imported showcase games, not all games
+  const seed = createInitialSeedGames();
+  const elden = seed.find((g) => g.title === 'Elden Ring');
+  const outerWilds = seed.find((g) => g.title === 'Outer Wilds');
+  assert.ok((elden?.achievements.length ?? 0) > 0);
+  assert.equal(outerWilds?.achievements.length, 0);
+});
+
+test('computeHoursByPlatform aggregates library hours descending and highlights current platform', () => {
+  const seed = createInitialSeedGames();
+  const chartData = computeHoursByPlatform(seed, 'PlayStation 5');
+
+  assert.ok(chartData.length >= 4);
+  assert.equal(chartData[0].platform, 'PlayStation 5');
+  assert.equal(chartData[0].hours, 118);
+  assert.equal(chartData[0].isCurrentPlatform, true);
+
+  // Steam Deck has Celeste (28h) + Balatro (51h) = 79h
+  const steamDeck = chartData.find((d) => d.platform === 'Steam Deck');
+  assert.ok(steamDeck);
+  assert.equal(steamDeck.hours, 79);
+  assert.equal(steamDeck.gameCount, 2);
+  assert.equal(steamDeck.isCurrentPlatform, false);
+
+  // Descending order check
+  for (let i = 1; i < chartData.length; i += 1) {
+    assert.ok(chartData[i - 1].hours >= chartData[i].hours);
+  }
 });

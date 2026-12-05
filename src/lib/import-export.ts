@@ -2,9 +2,11 @@ import {
   buildSteamLibraryCoverUrl,
   GAME_STATUS_LIST,
   GENRES,
+  inferAchievementSource,
   isSafeCoverUrl,
   normalizeText,
   PLATFORMS,
+  sanitizeAchievements,
   sanitizeGoals,
   sanitizeSessions,
   type GameFormInput,
@@ -297,6 +299,15 @@ function normalizeRecordToGameInput(
     .slice(0, 260);
   const notes = extractStringField(raw, ['notes', 'Notes']).slice(0, 2000);
 
+  const rawAchievements =
+    raw.achievements ?? raw.Achievements ?? raw.trophies ?? raw.Trophies;
+  const inferredAchievementSource =
+    inferAchievementSource(
+      raw.achievementSource ??
+        platformRaw ??
+        (format === 'playnite-json' ? 'playnite' : null)
+    ) ?? null;
+
   return {
     title: title.slice(0, 120),
     developer: developer.slice(0, 100),
@@ -316,6 +327,10 @@ function normalizeRecordToGameInput(
     notes,
     sessions: sanitizeSessions(raw.sessions),
     goals: sanitizeGoals(raw.goals),
+    achievements: sanitizeAchievements(
+      rawAchievements,
+      inferredAchievementSource
+    ),
   };
 }
 

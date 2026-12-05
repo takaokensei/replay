@@ -7,6 +7,7 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import type { SidebarCollection } from '@/src/lib/games-logic';
+import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
@@ -17,24 +18,26 @@ interface MobileTabBarProps {
 
 const MOBILE_TABS: Array<{
   id: SidebarCollection;
-  label: string;
+  labelKey: 'tabLibrary' | 'tabPlaying' | 'tabCompleted' | 'tabFavorites' | 'tabWishlist';
   icon: typeof LayoutGrid;
   fillWhenActive?: boolean;
 }> = [
-  { id: 'all', label: 'Biblioteca', icon: LayoutGrid },
-  { id: 'playing', label: 'Jogando', icon: CirclePlay },
-  { id: 'completed', label: 'Zerados', icon: CheckCircle2 },
-  { id: 'favorites', label: 'Favoritos', icon: Heart, fillWhenActive: true },
-  { id: 'wishlist', label: 'Na fila', icon: Bookmark, fillWhenActive: true },
+  { id: 'all', labelKey: 'tabLibrary', icon: LayoutGrid },
+  { id: 'playing', labelKey: 'tabPlaying', icon: CirclePlay },
+  { id: 'completed', labelKey: 'tabCompleted', icon: CheckCircle2 },
+  { id: 'favorites', labelKey: 'tabFavorites', icon: Heart, fillWhenActive: true },
+  { id: 'wishlist', labelKey: 'tabWishlist', icon: Bookmark, fillWhenActive: true },
 ];
 
 export function MobileTabBar({
   activeCollection,
   onSelectCollection,
 }: MobileTabBarProps) {
+  const { t } = useI18n();
+
   return (
     <nav
-      aria-label="Navegação inferior"
+      aria-label={t.sidebar.navLabel}
       className="replay-glass-tabbar fixed bottom-0 left-0 right-0 z-40 lg:hidden pb-[env(safe-area-inset-bottom,0px)]"
     >
       <div className="grid h-[58px] grid-cols-5 items-center px-1">
@@ -77,7 +80,7 @@ export function MobileTabBar({
                 />
               </motion.span>
               <span className="text-[10px] font-medium leading-none tracking-[-0.01em] whitespace-nowrap">
-                {tab.label}
+                {t.mobile[tab.labelKey]}
               </span>
             </motion.button>
           );

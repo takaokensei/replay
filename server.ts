@@ -17,11 +17,13 @@ import {
   GAME_STATUS_LIST,
   GENRES,
   isSafeCoverUrl,
+  sanitizeAchievements,
   sanitizeGoals,
   sanitizeSessions,
   validateGameInput,
   type CatalogGameDetails,
   type CatalogSearchResult,
+  type GameAchievement,
   type GameFormInput,
   type GameStatus,
 } from './src/lib/games-logic.ts';
@@ -166,6 +168,7 @@ function sanitizeIncomingGameBody(
     notes: String(body.notes ?? ''),
     sessions: sanitizeSessions(body.sessions ?? []),
     goals: sanitizeGoals(body.goals ?? []),
+    achievements: sanitizeAchievements(body.achievements ?? []),
   };
 
   const errors = validateGameInput(input);
@@ -509,28 +512,80 @@ app.post('/api/import/steam', async (req, res) => {
     }
 
     const currentYear = new Date().getFullYear();
-    const sorted = parsedGames
-      .sort((a, b) => b.hours - a.hours)
-      .slice(0, 120)
-      .map(
-        (g): GameFormInput => ({
-          title: g.name.slice(0, 120),
-          developer: 'Biblioteca Steam',
-          platform: 'PC',
-          genre: 'Ação',
-          releaseYear: currentYear,
-          status: g.hours >= 2 ? 'playing' : 'wishlist',
-          rating: null,
-          hoursPlayed: Math.max(0, Math.min(99999, g.hours)),
-          isFavorite: false,
-          coverUrl: buildSteamLibraryCoverUrl(g.appid),
-          accentTone: 'slate',
-          summary: '',
-          notes: '',
-          sessions: [],
-          goals: [],
+    const topGames = parsedGames.sort((a, b) => b.hours - a.hours).slice(0, 120);
+
+    // Best-effort Steam unlocked achievements fetch when STEAM_API_KEY + steamid64 are available
+    const achievementsByAppId = new Map<number, GameAchievement[]>();
+    if (steamApiKey && identifier.kind === 'steamid64') {
+      const topPlayedForAchievements = topGames.filter((g) => g.hours > 0).slice(0, 8);
+      await Promise.allSettled(
+        topPlayedForAchievements.map(async (g) => {
+          try {
+            const achUrl = new URL(
+              'https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/'
+            );
+            achUrl.searchParams.set('appid', String(g.appid));
+            achUrl.searchParams.set('key', steamApiKey);
+            achUrl.searchParams.set('steamid', identifier.value);
+            achUrl.searchParams.set('l', 'english');
+            const achRes = await fetch(achUrl.toString(), {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!achRes.ok) return;
+            const achJson = (await achRes.json()) as {
+              playerstats?: {
+                success?: boolean;
+                achievements?: Array<{
+                  apiname?: string;
+                  achieved?: number;
+                  unlocktime?: number;
+                  name?: string;
+                  description?: string;
+                }>;
+              };
+            };
+            const unlocked = (achJson.playerstats?.achievements ?? [])
+              .filter((a) => a.achieved === 1)
+              .slice(0, 60)
+              .map((a) => ({
+                id: a.apiname || '',
+                title: a.name || a.apiname || '',
+                description: a.description || '',
+                source: 'steam' as const,
+                tier: 'standard' as const,
+                unlockedAt: a.unlocktime,
+              }));
+            const sanitized = sanitizeAchievements(unlocked, 'steam');
+            if (sanitized.length > 0) {
+              achievementsByAppId.set(g.appid, sanitized);
+            }
+          } catch {
+            // Gracefully ignore games without public achievements
+          }
         })
       );
+    }
+
+    const sorted = topGames.map(
+      (g): GameFormInput => ({
+        title: g.name.slice(0, 120),
+        developer: 'Steam Library',
+        platform: 'PC',
+        genre: 'Ação',
+        releaseYear: currentYear,
+        status: g.hours >= 2 ? 'playing' : 'wishlist',
+        rating: null,
+        hoursPlayed: Math.max(0, Math.min(99999, g.hours)),
+        isFavorite: false,
+        coverUrl: buildSteamLibraryCoverUrl(g.appid),
+        accentTone: 'slate',
+        summary: '',
+        notes: '',
+        sessions: [],
+        goals: [],
+        achievements: achievementsByAppId.get(g.appid) ?? [],
+      })
+    );
 
     res.json({ games: sorted, totalFound: parsedGames.length });
   } catch (error) {
@@ -722,6 +777,9 @@ app.patch('/api/games/:id', requireAuth, async (req: AuthRequest, res) => {
     }
     if (body.goals !== undefined) {
       patch.goals = sanitizeGoals(body.goals);
+    }
+    if (body.achievements !== undefined) {
+      patch.achievements = sanitizeAchievements(body.achievements);
     }
 
     const dbUser = await resolveDbUser(req);

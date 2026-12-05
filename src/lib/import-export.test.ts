@@ -19,9 +19,11 @@ test('REPLAY JSON export roundtrips cleanly through import parser', () => {
   assert.equal(parsed.games[0].title, 'Elden Ring');
   assert.ok((parsed.games[0].sessions?.length ?? 0) >= 1);
   assert.ok((parsed.games[0].goals?.length ?? 0) >= 1);
+  assert.ok((parsed.games[0].achievements?.length ?? 0) >= 1);
+  assert.equal(parsed.games[0].achievements?.[0].source, 'psn');
 });
 
-test('Playnite JSON converts seconds to hours, CompletionStatus, and 0-100 UserScore', () => {
+test('Playnite JSON converts seconds to hours, CompletionStatus, UserScore, and external achievements', () => {
   const playniteExport = JSON.stringify([
     {
       Name: 'Red Dead Redemption 2',
@@ -33,6 +35,13 @@ test('Playnite JSON converts seconds to hours, CompletionStatus, and 0-100 UserS
       Genres: [{ Name: 'Action-Adventure' }],
       ReleaseYear: 2019,
       UserScore: 95,
+      Achievements: [
+        {
+          title: 'Legend of the West',
+          description: 'Unlock all other achievements.',
+          tier: 'gold',
+        },
+      ],
     },
   ]);
 
@@ -46,6 +55,9 @@ test('Playnite JSON converts seconds to hours, CompletionStatus, and 0-100 UserS
   assert.equal(game.status, 'completed');
   assert.equal(game.rating, 5);
   assert.ok(game.coverUrl?.includes('/1174180/library_600x900_2x.jpg'));
+  assert.equal(game.achievements?.length, 1);
+  assert.equal(game.achievements?.[0].source, 'steam');
+  assert.equal(game.achievements?.[0].title, 'Legend of the West');
 });
 
 test('CSV export and import preserve quotes, commas, and partition duplicates accurately', () => {

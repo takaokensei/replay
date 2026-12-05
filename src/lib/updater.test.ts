@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  compareSemver,
+  computeDownloadPercent,
+  formatBytesPt,
+  mapUpdaterErrorToPt,
+  parseReleaseNotes,
+} from './updater';
+
+test('compareSemver compares versions with or without v prefix', () => {
+  assert.equal(compareSemver('1.0.0', '1.1.0'), 1);
+  assert.equal(compareSemver('v1.2.3', '1.2.3'), 0);
+  assert.equal(compareSemver('2.0.0', '1.9.9'), -1);
+  assert.equal(compareSemver('1.0.0', '1.0.1-beta.1'), 1);
+  assert.equal(compareSemver('invalid', '1.0.0'), 0);
+});
+
+test('computeDownloadPercent and formatBytesPt handle edge cases safely', () => {
+  assert.equal(computeDownloadPercent(50, 100), 50);
+  assert.equal(computeDownloadPercent(150, 100), 100);
+  assert.equal(computeDownloadPercent(10, 0), 0);
+  assert.equal(computeDownloadPercent(-5, 100), 0);
+
+  assert.equal(formatBytesPt(0), '0 KB');
+  assert.equal(formatBytesPt(256 * 1024), '256 KB');
+  assert.equal(formatBytesPt(12.5 * 1024 * 1024), '12,5 MB');
+});
+
+test('parseReleaseNotes extracts summary and plain-text markdown bullets cleanly', () => {
+  const parsed = parseReleaseNotes(`
+## Novidades da versão 1.1.0
+Melhorias de desempenho e visual macOS Tahoe.
+- **Barra de título nativa** no Linux e Windows
+- Novo fluxo de \`atualização automática\` via GitHub Releases
+* Correção de contraste no modo escuro
+  `);
+
+  assert.equal(parsed.summary, 'Melhorias de desempenho e visual macOS Tahoe.');
+  assert.deepEqual(parsed.highlights, [
+    'Barra de título nativa no Linux e Windows',
+    'Novo fluxo de atualização automática via GitHub Releases',
+    'Correção de contraste no modo escuro',
+  ]);
+});
+
+test('mapUpdaterErrorToPt maps common updater setup and network errors clearly', () => {
+  assert.match(
+    mapUpdaterErrorToPt(new Error('invalid pubkey base64')),
+    /chave pública/i
+  );
+  assert.match(
+    mapUpdaterErrorToPt(new Error('Could not fetch a valid release JSON (404)')),
+    /latest\.json/i
+  );
+  assert.match(
+    mapUpdaterErrorToPt(new Error('network request timed out')),
+    /conexão/i
+  );
+});

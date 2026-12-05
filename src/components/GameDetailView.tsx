@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { GameCover } from '@/src/components/GameCover';
+import { GameAchievementsSection } from '@/src/components/GameAchievementsSection';
+import { PlatformPlaytimeChart } from '@/src/components/PlatformPlaytimeChart';
 import { Button } from '@/src/components/ui/button';
 import {
   ContextMenu,
@@ -68,39 +70,22 @@ import {
   APPLE_TRANSITION_VIEW,
 } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
+import {
+  formatLocalizedDate,
+  interpolate,
+  translateGenre,
+} from '@/src/lib/i18n';
+import { useI18n } from '@/src/hooks/useI18n';
 
 interface GameDetailViewProps {
   game: GameItem;
+  allGames: GameItem[];
   onUpdate: (
     gameId: number,
     patch: Partial<GameFormInput>
   ) => Promise<GameItem | null>;
   onEdit?: () => void;
   onRequestDelete?: () => void;
-}
-
-function formatDateLong(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('pt-BR', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    }).format(new Date(iso));
-  } catch {
-    return '';
-  }
-}
-
-function formatDateShort(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('pt-BR', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    }).format(new Date(iso));
-  } catch {
-    return '';
-  }
 }
 
 function copyToClipboard(text: string) {
@@ -113,10 +98,12 @@ function copyToClipboard(text: string) {
 
 export function GameDetailView({
   game,
+  allGames,
   onUpdate,
   onEdit,
   onRequestDelete,
 }: GameDetailViewProps) {
+  const { locale, t } = useI18n();
   const [notesDraft, setNotesDraft] = useState(game.notes);
   const [hoursDraft, setHoursDraft] = useState(String(game.hoursPlayed));
   const [hoverStar, setHoverStar] = useState<number | null>(null);
@@ -309,7 +296,7 @@ export function GameDetailView({
         id: `s-${Date.now()}`,
         date: new Date().toISOString(),
         hours: parsedHours,
-        note: cleanedNote || 'Sessão registrada na biblioteca.',
+        note: cleanedNote || t.detail.defaultSessionNote,
       };
       const nextSessions = [nextSession, ...sessions];
       const nextTotalHours =
@@ -432,14 +419,18 @@ export function GameDetailView({
                 </div>
               </ContextMenuTrigger>
 
-              <ContextMenuContent aria-label={`Opções da capa de ${game.title}`}>
+              <ContextMenuContent
+                aria-label={interpolate(t.detail.coverOptionsAria, {
+                  title: game.title,
+                })}
+              >
                 {onEdit && (
                   <ContextMenuItem onSelect={onEdit}>
                     <Pencil
                       className="h-3.5 w-3.5 shrink-0 opacity-80"
                       strokeWidth={1.85}
                     />
-                    <span>Editar detalhes</span>
+                    <span>{t.toolbar.editDetails}</span>
                   </ContextMenuItem>
                 )}
 
@@ -456,7 +447,9 @@ export function GameDetailView({
                     strokeWidth={1.85}
                   />
                   <span>
-                    {game.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+                    {game.isFavorite
+                      ? t.toolbar.removeFromFavorites
+                      : t.toolbar.addToFavorites}
                   </span>
                 </ContextMenuItem>
 
@@ -466,7 +459,7 @@ export function GameDetailView({
                       className="h-3.5 w-3.5 shrink-0 opacity-80"
                       strokeWidth={1.85}
                     />
-                    <span>Alterar status</span>
+                    <span>{t.gameActions.changeStatus}</span>
                   </ContextMenuSubTrigger>
                   <ContextMenuSubContent>
                     <ContextMenuRadioGroup
@@ -482,7 +475,7 @@ export function GameDetailView({
                               STATUS_META[status].dotClass
                             )}
                           />
-                          <span>{STATUS_META[status].label}</span>
+                          <span>{t.statuses[status].label}</span>
                         </ContextMenuRadioItem>
                       ))}
                     </ContextMenuRadioGroup>
@@ -496,7 +489,7 @@ export function GameDetailView({
                     className="h-3.5 w-3.5 shrink-0 opacity-80"
                     strokeWidth={1.85}
                   />
-                  <span>Registrar +1 hora</span>
+                  <span>{t.gameActions.addOneHour}</span>
                 </ContextMenuItem>
 
                 <ContextMenuSeparator />
@@ -506,7 +499,7 @@ export function GameDetailView({
                     className="h-3.5 w-3.5 shrink-0 opacity-80"
                     strokeWidth={1.85}
                   />
-                  <span>Copiar título</span>
+                  <span>{t.gameActions.copyTitle}</span>
                 </ContextMenuItem>
 
                 {onRequestDelete && (
@@ -517,7 +510,7 @@ export function GameDetailView({
                         className="h-3.5 w-3.5 shrink-0"
                         strokeWidth={1.85}
                       />
-                      <span>Excluir jogo</span>
+                      <span>{t.toolbar.deleteGame}</span>
                     </ContextMenuItem>
                   </>
                 )}
@@ -568,7 +561,7 @@ export function GameDetailView({
                 >
                   ·
                 </span>
-                <span>{game.genre}</span>
+                <span>{translateGenre(game.genre, locale)}</span>
                 <span
                   aria-hidden="true"
                   className="mx-2 text-[var(--text-tertiary)]"
@@ -576,7 +569,7 @@ export function GameDetailView({
                   ·
                 </span>
                 <span className={cn('font-medium', statusInfo.textClass)}>
-                  {statusInfo.label}
+                  {t.statuses[game.status].label}
                 </span>
               </p>
             </div>
@@ -597,19 +590,19 @@ export function GameDetailView({
                   htmlFor="detail-status-select"
                   className="block text-[12px] font-medium text-[var(--text-secondary)]"
                 >
-                  Status na biblioteca
+                  {t.detail.libraryStatus}
                 </label>
                 <Select value={game.status} onValueChange={handleStatusChange}>
                   <SelectTrigger
                     id="detail-status-select"
-                    aria-label="Status do jogo"
+                    aria-label={t.detail.gameStatusAria}
                   >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {GAME_STATUS_LIST.map((status) => (
                       <SelectItem key={status} value={status}>
-                        {STATUS_META[status].label}
+                        {t.statuses[status].label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -619,12 +612,12 @@ export function GameDetailView({
               {/* Rating */}
               <div className="space-y-2">
                 <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
-                  Sua avaliação
+                  {t.detail.yourRating}
                 </span>
                 <div
                   className="flex h-9 items-center gap-0.5"
                   role="group"
-                  aria-label="Avaliação de 1 a 5 estrelas"
+                  aria-label={t.detail.ratingGroupAria}
                   onMouseLeave={() => setHoverStar(null)}
                 >
                   {[1, 2, 3, 4, 5].map((star) => {
@@ -639,7 +632,13 @@ export function GameDetailView({
                         transition={APPLE_SPRING_SNAPPY}
                         onMouseEnter={() => setHoverStar(star)}
                         onClick={() => handleRatingSelect(star)}
-                        aria-label={`Avaliar com ${star} ${star === 1 ? 'estrela' : 'estrelas'}`}
+                        aria-label={interpolate(t.detail.rateWith, {
+                          count: star,
+                          unit:
+                            star === 1
+                              ? t.gameActions.starsSingular
+                              : t.gameActions.starsPlural,
+                        })}
                         aria-pressed={game.rating === star}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                       >
@@ -669,14 +668,14 @@ export function GameDetailView({
                   htmlFor="detail-hours-input"
                   className="block text-[12px] font-medium text-[var(--text-secondary)]"
                 >
-                  Tempo jogado (horas)
+                  {t.detail.playtimeHours}
                 </label>
                 <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.86 }}
                     onClick={() => handleHoursCommit(game.hoursPlayed - 1)}
-                    aria-label="Diminuir uma hora"
+                    aria-label={t.detail.decreaseHour}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Minus className="h-3.5 w-3.5" />
@@ -707,7 +706,7 @@ export function GameDetailView({
                     type="button"
                     whileTap={{ scale: 0.86 }}
                     onClick={() => handleHoursCommit(game.hoursPlayed + 1)}
-                    aria-label="Adicionar uma hora"
+                    aria-label={t.detail.increaseHour}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -729,7 +728,16 @@ export function GameDetailView({
         >
           {/* Left Main Column: Personal Diary, Notes & Official Media */}
           <div className="min-w-0 space-y-10">
-            {/* 1. Diário de Sessões / Memórias Pessoais */}
+            {/* 1. Imported Achievements & Trophies (Only shown when imported from Steam, PSN, Xbox, etc.) */}
+            <GameAchievementsSection achievements={game.achievements ?? []} />
+
+            {/* 2. Playtime by Platform (Recharts Bar Chart) */}
+            <PlatformPlaytimeChart
+              games={allGames}
+              currentPlatform={game.platform}
+            />
+
+            {/* 3. Personal Play Diary (Sessions) */}
             <section aria-labelledby="diary-heading" className="space-y-4">
               <div className="flex items-baseline justify-between gap-4">
                 <div className="flex items-center gap-2">
@@ -741,13 +749,15 @@ export function GameDetailView({
                     id="diary-heading"
                     className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
                   >
-                    Diário de sessões
+                    {t.detail.playDiaryTitle}
                   </h2>
                 </div>
                 {sessions.length > 0 && (
                   <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
                     {sessions.length}{' '}
-                    {sessions.length === 1 ? 'registro' : 'registros'}
+                    {sessions.length === 1
+                      ? t.detail.recordSingular
+                      : t.detail.recordPlural}
                   </span>
                 )}
               </div>
@@ -761,8 +771,8 @@ export function GameDetailView({
                   type="text"
                   value={sessionNote}
                   onChange={(e) => setSessionNote(e.target.value)}
-                  placeholder="Registre uma memória, chefe derrotado ou progresso da sessão..."
-                  aria-label="Registrar nova sessão"
+                  placeholder={t.detail.diaryPlaceholder}
+                  aria-label={t.detail.diaryInputAria}
                   maxLength={400}
                   className="w-full bg-transparent text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
                 />
@@ -770,7 +780,7 @@ export function GameDetailView({
                   <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
                     <Clock className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
                     <label htmlFor="session-hours-input" className="sr-only">
-                      Duração da sessão em horas
+                      {t.detail.sessionDurationAria}
                     </label>
                     <input
                       id="session-hours-input"
@@ -783,7 +793,7 @@ export function GameDetailView({
                       className="h-7 w-14 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-center text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums"
                     />
                     <span className="text-[12px] text-[var(--text-tertiary)]">
-                      h somadas ao tempo total
+                      {t.detail.hoursAddedHint}
                     </span>
                   </div>
                   <Button
@@ -797,14 +807,14 @@ export function GameDetailView({
                     className="h-8 px-3"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Registrar</span>
+                    <span>{t.detail.logSession}</span>
                   </Button>
                 </div>
               </form>
 
               {sessions.length === 0 ? (
                 <p className="text-[13.5px] text-[var(--text-tertiary)] px-1">
-                  Nenhuma sessão registrada ainda. Guarde aqui momentos marcantes da sua jornada.
+                  {t.detail.noSessionsYet}
                 </p>
               ) : (
                 <ol className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
@@ -822,7 +832,9 @@ export function GameDetailView({
                             <div className="group flex items-start justify-between gap-4 py-3.5">
                               <div className="min-w-0 space-y-1">
                                 <div className="flex items-center gap-2 text-[12px] text-[var(--text-tertiary)] tabular-nums">
-                                  <span>{formatDateShort(entry.date)}</span>
+                                  <span>
+                                    {formatLocalizedDate(entry.date, locale, 'short')}
+                                  </span>
                                   {entry.hours > 0 && (
                                     <>
                                       <span aria-hidden="true">·</span>
@@ -839,7 +851,7 @@ export function GameDetailView({
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteSession(entry.id)}
-                                aria-label="Remover registro de sessão"
+                                aria-label={t.detail.removeSessionAria}
                                 className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-all cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -847,7 +859,7 @@ export function GameDetailView({
                             </div>
                           </ContextMenuTrigger>
 
-                          <ContextMenuContent aria-label="Opções do registro de sessão">
+                          <ContextMenuContent aria-label={t.detail.sessionOptionsAria}>
                             <ContextMenuItem
                               onSelect={() => copyToClipboard(entry.note)}
                             >
@@ -855,7 +867,7 @@ export function GameDetailView({
                                 className="h-3.5 w-3.5 shrink-0 opacity-80"
                                 strokeWidth={1.85}
                               />
-                              <span>Copiar registro</span>
+                              <span>{t.detail.copyEntry}</span>
                             </ContextMenuItem>
                             <ContextMenuSeparator />
                             <ContextMenuItem
@@ -866,7 +878,7 @@ export function GameDetailView({
                                 className="h-3.5 w-3.5 shrink-0"
                                 strokeWidth={1.85}
                               />
-                              <span>Remover registro</span>
+                              <span>{t.detail.removeEntry}</span>
                             </ContextMenuItem>
                           </ContextMenuContent>
                         </ContextMenu>
@@ -877,7 +889,7 @@ export function GameDetailView({
               )}
             </section>
 
-            {/* 2. Notas Pessoais */}
+            {/* 4. Personal Notes */}
             <section
               aria-labelledby="personal-notes-heading"
               className="space-y-3"
@@ -887,7 +899,7 @@ export function GameDetailView({
                   id="personal-notes-heading"
                   className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
                 >
-                  Notas pessoais
+                  {t.detail.personalNotesTitle}
                 </h2>
 
                 <div className="flex items-center gap-2">
@@ -902,7 +914,7 @@ export function GameDetailView({
                         className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#248A3D] dark:text-[#30D158]"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        Notas salvas
+                        {t.detail.notesSaved}
                       </motion.span>
                     )}
                     {notesDirty && (
@@ -920,7 +932,7 @@ export function GameDetailView({
                           onClick={handleSaveNotes}
                           disabled={savingNotes}
                         >
-                          {savingNotes ? 'Salvando...' : 'Salvar notas'}
+                          {savingNotes ? t.detail.saving : t.detail.saveNotes}
                         </Button>
                       </motion.div>
                     )}
@@ -930,16 +942,16 @@ export function GameDetailView({
 
               <textarea
                 id="detail-notes-textarea"
-                aria-label="Notas pessoais sobre o jogo"
+                aria-label={t.detail.notesTextareaAria}
                 value={notesDraft}
                 onChange={(e) => setNotesDraft(e.target.value)}
                 rows={5}
-                placeholder="Registre impressões, builds, segredos encontrados ou lembretes para quando voltar a jogar..."
+                placeholder={t.detail.notesPlaceholder}
                 className="w-full resize-y rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 text-[16px] sm:text-[14.5px] leading-[1.65] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
               />
             </section>
 
-            {/* 3. Galeria Oficial (Steam Screenshots) */}
+            {/* 5. Official Gallery (Steam Screenshots) */}
             {(loadingMedia || (steamDetails?.screenshots?.length ?? 0) > 0) && (
               <section aria-labelledby="gallery-heading" className="space-y-3.5">
                 <div className="flex items-center gap-2">
@@ -951,7 +963,7 @@ export function GameDetailView({
                     id="gallery-heading"
                     className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
                   >
-                    Galeria oficial
+                    {t.detail.officialGalleryTitle}
                   </h2>
                 </div>
 
@@ -975,21 +987,19 @@ export function GameDetailView({
                             whileTap={{ scale: 0.985 }}
                             transition={APPLE_SPRING_SNAPPY}
                             onClick={() => setLightboxIndex(idx)}
-                            aria-label={`Ampliar captura ${idx + 1} de ${game.title}`}
+                            aria-label={`${t.detail.enlargeShot} ${idx + 1}`}
                             className="group relative aspect-video overflow-hidden rounded-xl bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] cursor-pointer"
                           >
                             <img
                               src={shot.thumbnail}
-                              alt={`Captura oficial ${idx + 1} de ${game.title}`}
+                              alt={`${game.title} screenshot ${idx + 1}`}
                               loading="lazy"
                               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             />
                           </motion.button>
                         </ContextMenuTrigger>
 
-                        <ContextMenuContent
-                          aria-label={`Opções da captura ${idx + 1}`}
-                        >
+                        <ContextMenuContent aria-label={t.detail.officialGalleryTitle}>
                           <ContextMenuItem
                             onSelect={() => setLightboxIndex(idx)}
                           >
@@ -997,7 +1007,7 @@ export function GameDetailView({
                               className="h-3.5 w-3.5 shrink-0 opacity-80"
                               strokeWidth={1.85}
                             />
-                            <span>Ampliar captura</span>
+                            <span>{t.detail.enlargeShot}</span>
                           </ContextMenuItem>
                           <ContextMenuItem
                             onSelect={() => copyToClipboard(shot.full)}
@@ -1006,7 +1016,7 @@ export function GameDetailView({
                               className="h-3.5 w-3.5 shrink-0 opacity-80"
                               strokeWidth={1.85}
                             />
-                            <span>Copiar link da captura</span>
+                            <span>{t.detail.copyShotLink}</span>
                           </ContextMenuItem>
                         </ContextMenuContent>
                       </ContextMenu>
@@ -1019,7 +1029,7 @@ export function GameDetailView({
 
           {/* Right Quiet Sidebar Column: Personal Goals + Apple Technical Info Table */}
           <aside className="space-y-8">
-            {/* Objetivos Pessoais (Playthrough Checklist) */}
+            {/* Personal Goals (Playthrough Checklist) */}
             <section aria-labelledby="goals-heading" className="space-y-3.5">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1031,7 +1041,7 @@ export function GameDetailView({
                     id="goals-heading"
                     className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
                   >
-                    Objetivos pessoais
+                    {t.detail.personalGoalsTitle}
                   </h2>
                 </div>
                 {goals.length > 0 && (
@@ -1063,8 +1073,8 @@ export function GameDetailView({
                                   aria-pressed={goal.completed}
                                   aria-label={
                                     goal.completed
-                                      ? `Desmarcar objetivo: ${goal.text}`
-                                      : `Concluir objetivo: ${goal.text}`
+                                      ? `${t.detail.uncheckGoal}: ${goal.text}`
+                                      : `${t.detail.completeGoal}: ${goal.text}`
                                   }
                                   className={cn(
                                     'mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer',
@@ -1090,7 +1100,7 @@ export function GameDetailView({
                                 <button
                                   type="button"
                                   onClick={() => void handleDeleteGoal(goal.id)}
-                                  aria-label={`Remover objetivo: ${goal.text}`}
+                                  aria-label={`${t.detail.removeGoal}: ${goal.text}`}
                                   className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-7 w-7 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:text-[var(--danger)] transition-opacity cursor-pointer"
                                 >
                                   <X className="h-3.5 w-3.5" />
@@ -1098,7 +1108,7 @@ export function GameDetailView({
                               </div>
                             </ContextMenuTrigger>
 
-                            <ContextMenuContent aria-label="Opções do objetivo">
+                            <ContextMenuContent aria-label={t.detail.goalOptionsAria}>
                               <ContextMenuItem
                                 onSelect={() => void handleToggleGoal(goal.id)}
                               >
@@ -1115,8 +1125,8 @@ export function GameDetailView({
                                 )}
                                 <span>
                                   {goal.completed
-                                    ? 'Reabrir objetivo'
-                                    : 'Concluir objetivo'}
+                                    ? t.detail.reopenGoal
+                                    : t.detail.completeGoal}
                                 </span>
                               </ContextMenuItem>
                               <ContextMenuItem
@@ -1126,7 +1136,7 @@ export function GameDetailView({
                                   className="h-3.5 w-3.5 shrink-0 opacity-80"
                                   strokeWidth={1.85}
                                 />
-                                <span>Copiar objetivo</span>
+                                <span>{t.detail.copyGoal}</span>
                               </ContextMenuItem>
                               <ContextMenuSeparator />
                               <ContextMenuItem
@@ -1137,7 +1147,7 @@ export function GameDetailView({
                                   className="h-3.5 w-3.5 shrink-0"
                                   strokeWidth={1.85}
                                 />
-                                <span>Remover objetivo</span>
+                                <span>{t.detail.removeGoal}</span>
                               </ContextMenuItem>
                             </ContextMenuContent>
                           </ContextMenu>
@@ -1153,8 +1163,8 @@ export function GameDetailView({
                     type="text"
                     value={goalDraft}
                     onChange={(e) => setGoalDraft(e.target.value)}
-                    placeholder="Adicionar objetivo pessoal..."
-                    aria-label="Adicionar objetivo pessoal"
+                    placeholder={t.detail.addGoalPlaceholder}
+                    aria-label={t.detail.addGoalAria}
                     maxLength={160}
                     className="h-9 sm:h-8 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
                   />
@@ -1163,7 +1173,7 @@ export function GameDetailView({
                     variant="secondary"
                     size="icon"
                     disabled={addingGoal || !goalDraft.trim()}
-                    aria-label="Salvar objetivo"
+                    aria-label={t.detail.saveGoalAria}
                     className="h-8 w-8 shrink-0"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1172,18 +1182,20 @@ export function GameDetailView({
               </div>
             </section>
 
-            {/* Ficha Técnica (Apple Information List) */}
+            {/* Technical Information Table */}
             <section aria-labelledby="specs-heading" className="space-y-3">
               <h2
                 id="specs-heading"
                 className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
               >
-                Informações
+                {t.detail.informationTitle}
               </h2>
 
               <dl className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)] text-[13px]">
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
-                  <dt className="text-[var(--text-tertiary)]">Estúdio</dt>
+                  <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                    {t.detail.developer}
+                  </dt>
                   <dd className="text-right font-medium text-[var(--text-primary)]">
                     {game.developer}
                   </dd>
@@ -1191,7 +1203,9 @@ export function GameDetailView({
 
                 {steamDetails?.publishers?.length ? (
                   <div className="flex items-baseline justify-between gap-4 py-2.5">
-                    <dt className="text-[var(--text-tertiary)]">Publicadora</dt>
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.detail.publisher}
+                    </dt>
                     <dd className="text-right text-[var(--text-primary)]">
                       {steamDetails.publishers.join(', ')}
                     </dd>
@@ -1199,29 +1213,37 @@ export function GameDetailView({
                 ) : null}
 
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
-                  <dt className="text-[var(--text-tertiary)]">Lançamento</dt>
+                  <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                    {t.detail.release}
+                  </dt>
                   <dd className="text-right tabular-nums text-[var(--text-primary)]">
                     {steamDetails?.releaseDate || game.releaseYear}
                   </dd>
                 </div>
 
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
-                  <dt className="text-[var(--text-tertiary)]">Plataforma</dt>
+                  <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                    {t.detail.platform}
+                  </dt>
                   <dd className="text-right text-[var(--text-primary)]">
                     {game.platform}
                   </dd>
                 </div>
 
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
-                  <dt className="text-[var(--text-tertiary)]">Gênero</dt>
+                  <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                    {t.detail.genre}
+                  </dt>
                   <dd className="text-right text-[var(--text-primary)]">
-                    {game.genre}
+                    {translateGenre(game.genre, locale)}
                   </dd>
                 </div>
 
                 {steamDetails?.categories?.length ? (
                   <div className="flex items-baseline justify-between gap-4 py-2.5">
-                    <dt className="shrink-0 text-[var(--text-tertiary)]">Modos</dt>
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.detail.modes}
+                    </dt>
                     <dd className="text-right text-[var(--text-primary)]">
                       {steamDetails.categories.slice(0, 3).join(' · ')}
                     </dd>
@@ -1230,17 +1252,21 @@ export function GameDetailView({
 
                 {steamDetails?.achievementsTotal ? (
                   <div className="flex items-baseline justify-between gap-4 py-2.5">
-                    <dt className="text-[var(--text-tertiary)]">Conquistas</dt>
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.detail.achievementsLabel}
+                    </dt>
                     <dd className="text-right tabular-nums text-[var(--text-primary)]">
-                      {steamDetails.achievementsTotal} na Steam
+                      {steamDetails.achievementsTotal} {t.detail.onSteam}
                     </dd>
                   </div>
                 ) : null}
 
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
-                  <dt className="text-[var(--text-tertiary)]">Atualizado</dt>
+                  <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                    {t.detail.updated}
+                  </dt>
                   <dd className="text-right text-[var(--text-secondary)]">
-                    {formatDateLong(game.updatedAt)}
+                    {formatLocalizedDate(game.updatedAt, locale, 'long')}
                   </dd>
                 </div>
               </dl>
@@ -1258,7 +1284,7 @@ export function GameDetailView({
                   }}
                   className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] hover:underline"
                 >
-                  <span>Ver página oficial na Steam</span>
+                  <span>{t.detail.viewOnSteam}</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}
@@ -1273,7 +1299,7 @@ export function GameDetailView({
           <motion.div
             role="dialog"
             aria-modal="true"
-            aria-label={`Captura ${lightboxIndex + 1} de ${game.title}`}
+            aria-label={`${game.title} ${lightboxIndex + 1}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -1284,7 +1310,7 @@ export function GameDetailView({
             <button
               type="button"
               onClick={() => setLightboxIndex(null)}
-              aria-label="Fechar visualização"
+              aria-label={t.detail.closeLightbox}
               className="absolute right-5 top-5 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
             >
               <X className="h-5 w-5" />
@@ -1301,7 +1327,7 @@ export function GameDetailView({
                         steamDetails.screenshots.length
                     );
                   }}
-                  aria-label="Captura anterior"
+                  aria-label={t.detail.prevShot}
                   className="absolute left-4 sm:left-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="h-5 w-5" />
@@ -1314,7 +1340,7 @@ export function GameDetailView({
                       (lightboxIndex + 1) % steamDetails.screenshots.length
                     );
                   }}
-                  aria-label="Próxima captura"
+                  aria-label={t.detail.nextShot}
                   className="absolute right-4 sm:right-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
                 >
                   <ChevronRight className="h-5 w-5" />
@@ -1329,13 +1355,13 @@ export function GameDetailView({
               exit={{ opacity: 0, scale: 0.97 }}
               transition={{ duration: 0.2, ease: APPLE_EASE }}
               src={steamDetails.screenshots[lightboxIndex].full}
-              alt={`Captura oficial ${lightboxIndex + 1} de ${game.title}`}
+              alt={`${game.title} screenshot ${lightboxIndex + 1}`}
               onClick={(e) => e.stopPropagation()}
               className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
             />
 
             <p className="absolute bottom-5 text-[12.5px] font-medium text-white/80 tabular-nums">
-              {lightboxIndex + 1} de {steamDetails.screenshots.length}
+              {lightboxIndex + 1} {t.detail.ofWord} {steamDetails.screenshots.length}
             </p>
           </motion.div>
         )}

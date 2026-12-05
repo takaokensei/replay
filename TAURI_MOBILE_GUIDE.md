@@ -70,3 +70,21 @@ npm run tauri:build
 O Google bloqueia OAuth web tradicional dentro de WebViews embarcadas no Android/iOS. O modo **biblioteca local offline** funciona imediatamente sem login; para sincronizar com conta Google no app nativo das lojas:
 1. Adicione o plugin nativo de Google Sign-In no projeto Android/iOS (ou `tauri-plugin-google-auth`) e configure o **SHA-1** (Android) / **URL Scheme** (iOS) no Console do Firebase.
 2. Envie o `idToken` retornado pelo login nativo para `signInWithCredential(auth, GoogleAuthProvider.credential(idToken))`.
+
+---
+
+## 5. Atualização automática via GitHub Releases (`tauri-plugin-updater`)
+
+O aplicativo desktop já verifica automaticamente novas versões ao iniciar usando o endpoint `releases/latest/download/latest.json` do GitHub. Para ativar as assinaturas criptográficas:
+
+1. Gere o par de chaves de assinatura uma única vez:
+   ```bash
+   npx tauri signer generate -w ~/.tauri/replay.key
+   ```
+2. Cole o conteúdo da **chave pública** (`replay.key.pub`) no campo `plugins.updater.pubkey` em `src-tauri/tauri.conf.json` e ajuste a URL do repositório em `plugins.updater.endpoints` caso o slug do seu repositório no GitHub seja diferente.
+3. No GitHub (**Settings → Secrets and variables → Actions**), adicione:
+   - Secret `TAURI_SIGNING_PRIVATE_KEY` (conteúdo de `~/.tauri/replay.key`)
+   - Secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (senha criada na etapa 1)
+   - Variable `VITE_API_BASE_URL` (URL do backend Cloud Run)
+4. Ao atualizar a versão em `src-tauri/tauri.conf.json` e subir uma tag (ex.: `git tag v1.1.0 && git push origin v1.1.0`), o workflow `.github/workflows/release-updater.yml` gera e publica os instaladores assinados + `latest.json` automaticamente.
+

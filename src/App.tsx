@@ -18,20 +18,20 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import { AuthProvider, useAuth } from '@/src/hooks/useAuth';
+import { I18nProvider, useI18n } from '@/src/hooks/useI18n';
 import { useTheme } from '@/src/hooks/useTheme';
 import { useLibrary } from '@/src/hooks/useLibrary';
+import { useAppUpdater } from '@/src/hooks/useAppUpdater';
 import { Sidebar } from '@/src/components/Sidebar';
 import { MobileTabBar } from '@/src/components/MobileTabBar';
-import {
-  COLLECTION_TITLES,
-  Toolbar,
-  type LibraryViewMode,
-} from '@/src/components/Toolbar';
+import { WindowTitlebar } from '@/src/components/WindowTitlebar';
+import { Toolbar, type LibraryViewMode } from '@/src/components/Toolbar';
 import { GameCard } from '@/src/components/GameCard';
 import { GameListRow } from '@/src/components/GameListRow';
 import { GameDetailView } from '@/src/components/GameDetailView';
 import { GameFormDialog } from '@/src/components/GameFormDialog';
 import { ImportExportDialog } from '@/src/components/ImportExportDialog';
+import { UpdateDialog } from '@/src/components/UpdateDialog';
 import { Button } from '@/src/components/ui/button';
 import {
   ContextMenu,
@@ -69,15 +69,18 @@ import {
   type SidebarCollection,
   type SortOption,
 } from '@/src/lib/games-logic';
+import { shouldShowCustomTrafficLights } from '@/src/lib/api';
 import { APPLE_EASE, APPLE_TRANSITION_FAST } from '@/src/lib/motion';
 
 function ReplayShell() {
+  const { t, format, translateGenre } = useI18n();
   const {
     theme,
     toggleTheme,
     reduceTransparency,
     toggleReduceTransparency,
   } = useTheme();
+  const updater = useAppUpdater();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const {
     user,
@@ -267,60 +270,87 @@ function ReplayShell() {
     }
   };
 
+  const hasCustomTitlebar = shouldShowCustomTrafficLights();
+
   return (
     <LayoutGroup>
-      <div className="flex min-h-dvh w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
-          activeCollection={activeCollection}
-          onSelectCollection={handleSelectCollection}
-          counts={counts}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onOpenImportExport={() => setImportExportOpen(true)}
-          onOpenNewGameWithPreset={handleOpenNewGameWithPreset}
+      <div
+        className={
+          hasCustomTitlebar
+            ? 'flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+            : 'flex min-h-dvh w-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+        }
+      >
+        <WindowTitlebar
+          subtitle={selectedGame?.title ?? null}
+          updateAvailableVersion={updater.availableUpdate?.version ?? null}
+          updateDownloading={
+            updater.status === 'downloading' || updater.status === 'ready'
+          }
+          updateDownloadPercent={updater.downloadProgress.percent}
+          onOpenUpdateDialog={() => updater.setDialogOpen(true)}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Toolbar
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+        <div
+          className={
+            hasCustomTitlebar
+              ? 'flex flex-1 min-h-0 min-w-0 w-full overflow-y-auto items-start'
+              : 'flex flex-1 min-w-0 w-full'
+          }
+        >
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
             activeCollection={activeCollection}
-            resultCount={visibleGames.length}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            searchInputRef={searchInputRef}
-            onOpenNewGame={handleOpenNewGame}
-            onOpenImportExport={() => setImportExportOpen(true)}
+            onSelectCollection={handleSelectCollection}
+            counts={counts}
             theme={theme}
             onToggleTheme={toggleTheme}
-            reduceTransparency={reduceTransparency}
-            onToggleReduceTransparency={toggleReduceTransparency}
-            user={user}
-            authLoading={authLoading}
-            onSignIn={signInWithGoogle}
-            onSignOut={signOut}
-            onSelectCollection={handleSelectCollection}
-            selectedGame={selectedGame}
-            onBackToLibrary={() => setSelectedGameId(null)}
-            onToggleFavoriteSelected={
-              selectedGame
-                ? () =>
-                    void updateGame(selectedGame.id, {
-                      isFavorite: !selectedGame.isFavorite,
-                    })
-                : undefined
-            }
-            onEditSelected={
-              selectedGame ? () => handleOpenEditGame(selectedGame) : undefined
-            }
-            onRequestDeleteSelected={
-              selectedGame ? () => setDeleteTarget(selectedGame) : undefined
-            }
+            onOpenImportExport={() => setImportExportOpen(true)}
+            onOpenNewGameWithPreset={handleOpenNewGameWithPreset}
           />
+
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Toolbar
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+              activeCollection={activeCollection}
+              resultCount={visibleGames.length}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchInputRef={searchInputRef}
+              onOpenNewGame={handleOpenNewGame}
+              onOpenImportExport={() => setImportExportOpen(true)}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              reduceTransparency={reduceTransparency}
+              onToggleReduceTransparency={toggleReduceTransparency}
+              user={user}
+              authLoading={authLoading}
+              onSignIn={signInWithGoogle}
+              onSignOut={signOut}
+              onSelectCollection={handleSelectCollection}
+              selectedGame={selectedGame}
+              onBackToLibrary={() => setSelectedGameId(null)}
+              onToggleFavoriteSelected={
+                selectedGame
+                  ? () =>
+                      void updateGame(selectedGame.id, {
+                        isFavorite: !selectedGame.isFavorite,
+                      })
+                  : undefined
+              }
+              onEditSelected={
+                selectedGame ? () => handleOpenEditGame(selectedGame) : undefined
+              }
+              onRequestDeleteSelected={
+                selectedGame ? () => setDeleteTarget(selectedGame) : undefined
+              }
+              updateAvailableVersion={updater.availableUpdate?.version ?? null}
+              onCheckForUpdates={() => void updater.checkForUpdates({ manual: true })}
+            />
 
           <main className="flex-1">
             {(error || authError) && (
@@ -334,7 +364,7 @@ function ReplayShell() {
                     <button
                       type="button"
                       onClick={clearAuthError}
-                      aria-label="Fechar aviso"
+                      aria-label={t.library.closeNotice}
                       className="rounded-md p-1 hover:bg-[var(--danger)]/10 cursor-pointer"
                     >
                       <X className="h-4 w-4" />
@@ -349,6 +379,7 @@ function ReplayShell() {
                 <GameDetailView
                   key={`detail-${selectedGame.id}`}
                   game={selectedGame}
+                  allGames={games}
                   onUpdate={updateGame}
                   onEdit={() => handleOpenEditGame(selectedGame)}
                   onRequestDelete={() => setDeleteTarget(selectedGame)}
@@ -374,15 +405,15 @@ function ReplayShell() {
                             type="search"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Buscar jogos, estúdios ou notas"
-                            aria-label="Buscar na biblioteca"
+                            placeholder={t.toolbar.searchPlaceholder}
+                            aria-label={t.toolbar.searchAria}
                             className="h-10 w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
                           />
                           {searchQuery && (
                             <button
                               type="button"
                               onClick={() => setSearchQuery('')}
-                              aria-label="Limpar busca"
+                              aria-label={t.toolbar.clearSearch}
                               className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)]"
                             >
                               <X className="h-3.5 w-3.5" strokeWidth={2.3} />
@@ -402,7 +433,7 @@ function ReplayShell() {
                                 transition={{ duration: 0.16, ease: APPLE_EASE }}
                                 className="apple-display truncate text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
                               >
-                                {COLLECTION_TITLES[activeCollection]}
+                                {t.collections[activeCollection]}
                               </motion.h1>
                             </AnimatePresence>
                             <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
@@ -417,17 +448,21 @@ function ReplayShell() {
                                 onValueChange={setPlatformFilter}
                               >
                                 <SelectTrigger
-                                  aria-label="Filtrar por plataforma"
+                                  aria-label={t.library.filterPlatform}
                                   className={
                                     platformFilter !== 'all'
                                       ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
                                       : undefined
                                   }
                                 >
-                                  <SelectValue placeholder="Plataforma" />
+                                  <SelectValue
+                                    placeholder={t.library.platformPlaceholder}
+                                  />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="all">Plataforma</SelectItem>
+                                  <SelectItem value="all">
+                                    {t.library.platformPlaceholder}
+                                  </SelectItem>
                                   {platforms.map((platform) => (
                                     <SelectItem key={platform} value={platform}>
                                       {platform}
@@ -443,20 +478,24 @@ function ReplayShell() {
                                 onValueChange={setGenreFilter}
                               >
                                 <SelectTrigger
-                                  aria-label="Filtrar por gênero"
+                                  aria-label={t.library.filterGenre}
                                   className={
                                     genreFilter !== 'all'
                                       ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
                                       : undefined
                                   }
                                 >
-                                  <SelectValue placeholder="Gênero" />
+                                  <SelectValue
+                                    placeholder={t.library.genrePlaceholder}
+                                  />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="all">Gênero</SelectItem>
+                                  <SelectItem value="all">
+                                    {t.library.genrePlaceholder}
+                                  </SelectItem>
                                   {genres.map((genre) => (
                                     <SelectItem key={genre} value={genre}>
-                                      {genre}
+                                      {translateGenre(genre)}
                                     </SelectItem>
                                   ))}
                                 </SelectContent>
@@ -468,31 +507,31 @@ function ReplayShell() {
                                 aria-hidden="true"
                                 className="hidden sm:block h-3.5 w-3.5 text-[var(--text-tertiary)]"
                               />
-                              <div className="sm:w-[154px]">
+                              <div className="sm:w-[164px]">
                                 <Select
                                   value={sortBy}
                                   onValueChange={(value) =>
                                     setSortBy(value as SortOption)
                                   }
                                 >
-                                  <SelectTrigger aria-label="Ordenar jogos">
+                                  <SelectTrigger aria-label={t.library.sortGames}>
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
                                     <SelectItem value="updated">
-                                      Recentes
+                                      {t.sort.updated}
                                     </SelectItem>
                                     <SelectItem value="title">
-                                      Título (A–Z)
+                                      {t.sort.title}
                                     </SelectItem>
                                     <SelectItem value="rating">
-                                      Melhor avaliação
+                                      {t.sort.rating}
                                     </SelectItem>
                                     <SelectItem value="hours">
-                                      Mais horas jogadas
+                                      {t.sort.hours}
                                     </SelectItem>
                                     <SelectItem value="year">
-                                      Ano de lançamento
+                                      {t.sort.year}
                                     </SelectItem>
                                   </SelectContent>
                                 </Select>
@@ -516,7 +555,7 @@ function ReplayShell() {
                                     className="h-8.5 rounded-full px-3 text-[12.5px] whitespace-nowrap"
                                   >
                                     <RotateCcw className="h-3.5 w-3.5" />
-                                    <span>Limpar</span>
+                                    <span>{t.library.clearFilters}</span>
                                   </Button>
                                 </motion.div>
                               )}
@@ -527,7 +566,7 @@ function ReplayShell() {
                   {/* Library Grid / Loading / Empty State */}
                   {loading ? (
                     <div
-                      aria-label="Carregando biblioteca"
+                      aria-label={t.library.loadingAria}
                       className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3.5 gap-y-6 sm:gap-x-5 sm:gap-y-8"
                     >
                       {Array.from({ length: 8 }).map((_, idx) => (
@@ -546,12 +585,12 @@ function ReplayShell() {
                       className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 px-6 py-20 text-center"
                     >
                       <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-                        Nenhum jogo encontrado
+                        {t.library.emptyTitle}
                       </h2>
                       <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
                         {hasActiveFilters
-                          ? 'Nenhum título corresponde aos filtros ou busca atual.'
-                          : 'Adicione seu primeiro título para começar a organizar sua coleção pessoal.'}
+                          ? t.library.emptyFilteredDescription
+                          : t.library.emptyDefaultDescription}
                       </p>
                       <div className="mt-5 flex items-center gap-2.5">
                         {hasActiveFilters && (
@@ -560,7 +599,7 @@ function ReplayShell() {
                             variant="secondary"
                             onClick={handleClearFilters}
                           >
-                            Limpar filtros
+                            {t.library.contextClearFilters}
                           </Button>
                         )}
                         <Button
@@ -568,23 +607,23 @@ function ReplayShell() {
                           variant="primary"
                           onClick={handleOpenNewGame}
                         >
-                          Adicionar jogo
+                          {t.library.addGame}
                         </Button>
                       </div>
                     </motion.div>
                   ) : viewMode === 'list' ? (
                     <section
-                      aria-label="Lista de jogos"
+                      aria-label={t.library.gamesListAria}
                       data-testid="game-list"
                       className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]"
                     >
                       <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_72px] items-center gap-4 px-2.5 py-2 text-[11.5px] font-medium text-[var(--text-tertiary)]">
-                        <span>Título</span>
-                        <span>Plataforma</span>
-                        <span>Status</span>
-                        <span className="text-right">Horas</span>
-                        <span className="text-right">Nota</span>
-                        <span className="sr-only">Ações</span>
+                        <span>{t.library.tableTitle}</span>
+                        <span>{t.library.tablePlatform}</span>
+                        <span>{t.library.tableStatus}</span>
+                        <span className="text-right">{t.library.tableTime}</span>
+                        <span className="text-right">{t.library.tableRating}</span>
+                        <span className="sr-only">{t.library.tableActions}</span>
                       </div>
                       <AnimatePresence mode="popLayout">
                         {visibleGames.map((game, idx) => (
@@ -611,7 +650,7 @@ function ReplayShell() {
                     </section>
                   ) : (
                     <section
-                      aria-label="Lista de jogos"
+                      aria-label={t.library.gamesListAria}
                       data-testid="game-grid"
                       className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7 sm:gap-x-6 sm:gap-y-9 ${
                         sidebarCollapsed
@@ -646,13 +685,13 @@ function ReplayShell() {
                       </div>
                     </ContextMenuTrigger>
 
-                    <ContextMenuContent aria-label="Opções da biblioteca">
+                    <ContextMenuContent aria-label={t.sidebar.librarySection}>
                       <ContextMenuItem onSelect={handleOpenNewGame}>
                         <Plus
                           className="h-3.5 w-3.5 shrink-0 opacity-80"
                           strokeWidth={1.85}
                         />
-                        <span>Adicionar novo jogo</span>
+                        <span>{t.library.contextAddNew}</span>
                       </ContextMenuItem>
 
                       <ContextMenuItem
@@ -675,8 +714,8 @@ function ReplayShell() {
                         )}
                         <span>
                           {viewMode === 'grid'
-                            ? 'Exibir como lista'
-                            : 'Exibir como grade'}
+                            ? t.toolbar.listView
+                            : t.toolbar.gridView}
                         </span>
                       </ContextMenuItem>
 
@@ -686,7 +725,7 @@ function ReplayShell() {
                             className="h-3.5 w-3.5 shrink-0 opacity-80"
                             strokeWidth={1.85}
                           />
-                          <span>Ordenar por</span>
+                          <span>{t.library.contextSortBy}</span>
                         </ContextMenuSubTrigger>
                         <ContextMenuSubContent>
                           <ContextMenuRadioGroup
@@ -696,19 +735,19 @@ function ReplayShell() {
                             }
                           >
                             <ContextMenuRadioItem value="updated">
-                              Recentes
+                              {t.sort.updated}
                             </ContextMenuRadioItem>
                             <ContextMenuRadioItem value="title">
-                              Título (A–Z)
+                              {t.sort.title}
                             </ContextMenuRadioItem>
                             <ContextMenuRadioItem value="rating">
-                              Melhor avaliação
+                              {t.sort.rating}
                             </ContextMenuRadioItem>
                             <ContextMenuRadioItem value="hours">
-                              Mais horas jogadas
+                              {t.sort.hours}
                             </ContextMenuRadioItem>
                             <ContextMenuRadioItem value="year">
-                              Ano de lançamento
+                              {t.sort.year}
                             </ContextMenuRadioItem>
                           </ContextMenuRadioGroup>
                         </ContextMenuSubContent>
@@ -720,7 +759,7 @@ function ReplayShell() {
                             className="h-3.5 w-3.5 shrink-0 opacity-80"
                             strokeWidth={1.85}
                           />
-                          <span>Limpar filtros</span>
+                          <span>{t.library.contextClearFilters}</span>
                         </ContextMenuItem>
                       )}
 
@@ -733,7 +772,7 @@ function ReplayShell() {
                           className="h-3.5 w-3.5 shrink-0 opacity-80"
                           strokeWidth={1.85}
                         />
-                        <span>Importar / Exportar</span>
+                        <span>{t.library.contextImportExport}</span>
                       </ContextMenuItem>
 
                       <ContextMenuItem onSelect={() => toggleTheme()}>
@@ -749,7 +788,9 @@ function ReplayShell() {
                           />
                         )}
                         <span>
-                          {theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
+                          {theme === 'dark'
+                            ? t.library.contextSwitchThemeLight
+                            : t.library.contextSwitchThemeDark}
                         </span>
                       </ContextMenuItem>
 
@@ -758,7 +799,9 @@ function ReplayShell() {
                           className="h-3.5 w-3.5 shrink-0 opacity-80"
                           strokeWidth={1.85}
                         />
-                        <span className="flex-1">Reduzir transparência</span>
+                        <span className="flex-1">
+                          {t.toolbar.reduceTransparency}
+                        </span>
                         {reduceTransparency && (
                           <Check
                             aria-hidden="true"
@@ -784,8 +827,8 @@ function ReplayShell() {
                         )}
                         <span>
                           {sidebarCollapsed
-                            ? 'Mostrar barra lateral'
-                            : 'Recolher barra lateral'}
+                            ? t.sidebar.expandSidebar
+                            : t.sidebar.collapseSidebar}
                         </span>
                         <ContextMenuShortcut>⌘\</ContextMenuShortcut>
                       </ContextMenuItem>
@@ -795,11 +838,68 @@ function ReplayShell() {
               )}
             </AnimatePresence>
           </main>
+          </div>
         </div>
 
         <MobileTabBar
           activeCollection={activeCollection}
           onSelectCollection={handleSelectCollection}
+        />
+
+        {/* Subtle Apple-style floating update pill on macOS Desktop (Linux/Windows show it in WindowTitlebar) */}
+        <AnimatePresence>
+          {updater.platform === 'tauri-macos' &&
+            updater.availableUpdate &&
+            !updater.bannerDismissed &&
+            !updater.dialogOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 14, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.96 }}
+                transition={{ duration: 0.22, ease: APPLE_EASE }}
+                className="replay-glass-popover fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-2xl px-4 py-2.5"
+              >
+                <div className="text-left">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    {format(t.updater.titleAvailable, {
+                      version: updater.availableUpdate.version,
+                    })}
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    {t.updater.titleReady}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => updater.setDialogOpen(true)}
+                >
+                  {t.updater.updateAndRestart}
+                </Button>
+                <button
+                  type="button"
+                  aria-label={t.library.closeNotice}
+                  onClick={updater.dismissBanner}
+                  className="rounded-full p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </motion.div>
+            )}
+        </AnimatePresence>
+
+        <UpdateDialog
+          open={updater.dialogOpen}
+          onOpenChange={updater.setDialogOpen}
+          isDesktopTauri={updater.isDesktopTauri}
+          currentVersion={updater.currentVersion}
+          status={updater.status}
+          availableUpdate={updater.availableUpdate}
+          downloadProgress={updater.downloadProgress}
+          errorMessage={updater.errorMessage}
+          onCheckAgain={() => void updater.checkForUpdates({ manual: true })}
+          onInstallUpdate={() => void updater.installUpdate()}
         />
 
         <GameFormDialog
@@ -829,10 +929,12 @@ function ReplayShell() {
         >
           <DialogContent className="max-w-[400px]">
             <DialogHeader>
-              <DialogTitle>Excluir da biblioteca?</DialogTitle>
+              <DialogTitle>{t.library.deleteDialogTitle}</DialogTitle>
               <DialogDescription>
                 {deleteTarget
-                  ? `“${deleteTarget.title}” e suas notas pessoais serão removidos permanentemente.`
+                  ? format(t.library.deleteDialogDescription, {
+                      title: deleteTarget.title,
+                    })
                   : ''}
               </DialogDescription>
             </DialogHeader>
@@ -842,14 +944,14 @@ function ReplayShell() {
                 variant="secondary"
                 onClick={() => setDeleteTarget(null)}
               >
-                Cancelar
+                {t.library.cancel}
               </Button>
               <Button
                 type="button"
                 variant="destructive"
                 onClick={handleConfirmDelete}
               >
-                Excluir jogo
+                {t.library.deleteConfirm}
               </Button>
             </div>
           </DialogContent>
@@ -862,9 +964,11 @@ function ReplayShell() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <AuthProvider>
-        <ReplayShell />
-      </AuthProvider>
+      <I18nProvider>
+        <AuthProvider>
+          <ReplayShell />
+        </AuthProvider>
+      </I18nProvider>
     </MotionConfig>
   );
 }

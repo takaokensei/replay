@@ -1,36 +1,60 @@
 import { useEffect, useState } from 'react';
 import { shouldShowCustomTrafficLights } from '@/src/lib/api';
+import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
 interface WindowTrafficLightsProps {
   className?: string;
+  windowFocused?: boolean;
 }
 
 /**
- * Functional macOS-style window traffic-light controls (Close, Minimize, Zoom).
+ * Authentic macOS-style window traffic-light controls (Close, Minimize, Zoom)
+ * powered by Tauri 2.0's Window API (@tauri-apps/api/window).
  *
- * Strictly rendered ONLY inside Tauri 2.0 Desktop builds on Linux and Windows
- * where native OS decorations are disabled. Never rendered in web browsers,
- * mobile apps, or macOS (which uses genuine OS-level overlay traffic lights).
+ * Rendered ONLY inside Tauri 2.0 Desktop builds on Linux and Windows where
+ * native OS decorations are disabled. Never rendered in browsers, mobile apps,
+ * or macOS (which displays genuine OS-level overlay traffic lights).
  */
-export function WindowTrafficLights({ className }: WindowTrafficLightsProps) {
+export function WindowTrafficLights({
+  className,
+  windowFocused: controlledFocus,
+}: WindowTrafficLightsProps) {
+  const { t } = useI18n();
   const [visible] = useState(() => shouldShowCustomTrafficLights());
-  const [windowFocused, setWindowFocused] = useState(true);
+  const [internalFocused, setInternalFocused] = useState(true);
   const [hovered, setHovered] = useState(false);
 
   useEffect(() => {
-    if (!visible) return;
-    const onFocus = () => setWindowFocused(true);
-    const onBlur = () => setWindowFocused(false);
+    if (!visible || controlledFocus !== undefined) return;
+    let unlisten: (() => void) | undefined;
+
+    const onFocus = () => setInternalFocused(true);
+    const onBlur = () => setInternalFocused(false);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
+
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        unlisten = await getCurrentWindow().onFocusChanged(({ payload }) => {
+          setInternalFocused(payload);
+        });
+      } catch {
+        // Fallback to standard DOM focus/blur events
+      }
+    })();
+
     return () => {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
+      unlisten?.();
     };
-  }, [visible]);
+  }, [visible, controlledFocus]);
 
   if (!visible) return null;
+
+  const isFocused = controlledFocus ?? internalFocused;
 
   const runWindowAction = async (
     action: 'close' | 'minimize' | 'toggleMaximize'
@@ -46,21 +70,23 @@ export function WindowTrafficLights({ className }: WindowTrafficLightsProps) {
     }
   };
 
-  const activeColors = windowFocused || hovered;
+  const activeColors = isFocused || hovered;
 
   return (
     <div
       role="group"
-      aria-label="Controles da janela"
+      aria-label={t.titlebar.windowTitlebarAria}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onMouseDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       className={cn('inline-flex items-center gap-[8px] shrink-0', className)}
     >
       {/* Close */}
       <button
         type="button"
-        aria-label="Fechar janela"
-        title="Fechar"
+        aria-label={t.titlebar.closeWindow}
+        title={t.titlebar.closeWindow}
         onClick={() => void runWindowAction('close')}
         className={cn(
           'relative flex h-[12px] w-[12px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-offset-1',
@@ -89,8 +115,8 @@ export function WindowTrafficLights({ className }: WindowTrafficLightsProps) {
       {/* Minimize */}
       <button
         type="button"
-        aria-label="Minimizar janela"
-        title="Minimizar"
+        aria-label={t.titlebar.minimizeWindow}
+        title={t.titlebar.minimizeWindow}
         onClick={() => void runWindowAction('minimize')}
         className={cn(
           'relative flex h-[12px] w-[12px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-offset-1',
@@ -119,8 +145,8 @@ export function WindowTrafficLights({ className }: WindowTrafficLightsProps) {
       {/* Maximize / Restore */}
       <button
         type="button"
-        aria-label="Maximizar ou restaurar janela"
-        title="Maximizar"
+        aria-label={t.titlebar.maximizeWindow}
+        title={t.titlebar.maximizeWindow}
         onClick={() => void runWindowAction('toggleMaximize')}
         className={cn(
           'relative flex h-[12px] w-[12px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-offset-1',
