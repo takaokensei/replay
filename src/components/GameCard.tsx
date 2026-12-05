@@ -1,0 +1,419 @@
+import {
+  Clock,
+  Copy,
+  Eye,
+  Filter,
+  Heart,
+  MoreHorizontal,
+  Pencil,
+  Sparkles,
+  Star,
+  Tag,
+  Trash2,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { GameCover } from '@/src/components/GameCover';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from '@/src/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/src/components/ui/dropdown-menu';
+import {
+  GAME_STATUS_LIST,
+  STATUS_META,
+  type GameFormInput,
+  type GameItem,
+  type GameStatus,
+} from '@/src/lib/games-logic';
+import {
+  APPLE_EASE,
+  APPLE_SPRING,
+  APPLE_SPRING_SNAPPY,
+} from '@/src/lib/motion';
+import { cn } from '@/src/lib/utils';
+
+interface GameCardProps {
+  game: GameItem;
+  index?: number;
+  onSelect: (game: GameItem) => void;
+  onToggleFavorite: (game: GameItem) => void;
+  onEdit?: (game: GameItem) => void;
+  onUpdate?: (gameId: number, patch: Partial<GameFormInput>) => Promise<GameItem | null> | void;
+  onRequestDelete?: (game: GameItem) => void;
+  onFilterPlatform?: (platform: string) => void;
+  onFilterGenre?: (genre: string) => void;
+}
+
+export function GameCard({
+  game,
+  index = 0,
+  onSelect,
+  onToggleFavorite,
+  onEdit,
+  onUpdate,
+  onRequestDelete,
+  onFilterPlatform,
+  onFilterGenre,
+}: GameCardProps) {
+  const statusInfo = STATUS_META[game.status];
+  const staggerDelay = Math.min(index, 7) * 0.028;
+
+  const handleCopyTitle = () => {
+    try {
+      void navigator.clipboard?.writeText(game.title);
+    } catch {
+      // Ignore clipboard failures in restricted contexts
+    }
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <motion.article
+          layout="position"
+          initial={{ opacity: 0, y: 10, scale: 0.975 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{
+            opacity: 0,
+            scale: 0.96,
+            transition: { duration: 0.14, ease: APPLE_EASE },
+          }}
+          transition={{
+            layout: APPLE_SPRING,
+            opacity: { duration: 0.22, delay: staggerDelay, ease: APPLE_EASE },
+            y: { duration: 0.24, delay: staggerDelay, ease: APPLE_EASE },
+            scale: { duration: 0.22, delay: staggerDelay, ease: APPLE_EASE },
+          }}
+          className="group relative flex flex-col"
+        >
+          <div className="relative">
+            <motion.button
+              type="button"
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.985 }}
+              transition={{ duration: 0.18, ease: APPLE_EASE }}
+              onClick={() => onSelect(game)}
+              aria-label={`Abrir detalhes de ${game.title}`}
+              className="block w-full text-left rounded-[16px] cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+            >
+              <GameCover
+                layoutId={`game-cover-${game.id}`}
+                title={game.title}
+                developer={game.developer}
+                releaseYear={game.releaseYear}
+                coverUrl={game.coverUrl}
+                accentTone={game.accentTone}
+                className="rounded-[16px] transition-shadow duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.16)] dark:group-hover:shadow-[0_18px_38px_rgba(0,0,0,0.48)]"
+              />
+            </motion.button>
+
+            {/* Quiet favorite button with tactile Apple spring pop */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.84 }}
+              transition={APPLE_SPRING_SNAPPY}
+              onClick={() => onToggleFavorite(game)}
+              aria-label={
+                game.isFavorite
+                  ? `Remover ${game.title} dos favoritos`
+                  : `Favoritar ${game.title}`
+              }
+              aria-pressed={game.isFavorite}
+              className={cn(
+                'absolute right-2 top-2 sm:right-2.5 sm:top-2.5 inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full backdrop-blur-md transition-opacity duration-150 cursor-pointer',
+                game.isFavorite
+                  ? 'bg-black/55 text-white opacity-100'
+                  : 'bg-black/40 text-white/85 opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/65'
+              )}
+            >
+              <motion.span
+                key={game.isFavorite ? 'fav-on' : 'fav-off'}
+                initial={game.isFavorite ? { scale: 0.65 } : false}
+                animate={{ scale: 1 }}
+                transition={APPLE_SPRING_SNAPPY}
+                className="inline-flex"
+              >
+                <Heart
+                  className={cn(
+                    'h-4 w-4 transition-colors duration-150',
+                    game.isFavorite && 'fill-[#FF453A] text-[#FF453A]'
+                  )}
+                  strokeWidth={1.9}
+                />
+              </motion.span>
+            </motion.button>
+          </div>
+
+          {/* Unboxed editorial metadata below artwork */}
+          <div className="mt-2.5 sm:mt-3 space-y-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSelect(game)}
+                aria-label={`Ver ${game.title}`}
+                className="block min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <h2 className="truncate text-[14.5px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
+                  {game.title}
+                </h2>
+              </button>
+
+              {(onEdit || onUpdate || onRequestDelete) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Mais ações para ${game.title}`}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-all duration-150 cursor-pointer"
+                    >
+                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => onSelect(game)}>
+                      <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                      <span>Abrir detalhes</span>
+                    </DropdownMenuItem>
+                    {onEdit && (
+                      <DropdownMenuItem onSelect={() => onEdit(game)}>
+                        <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                        <span>Editar jogo</span>
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onSelect={() => onToggleFavorite(game)}>
+                      <Heart
+                        className={cn(
+                          'h-3.5 w-3.5 opacity-80',
+                          game.isFavorite && 'fill-current'
+                        )}
+                        strokeWidth={1.85}
+                      />
+                      <span>
+                        {game.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+                      </span>
+                    </DropdownMenuItem>
+                    {onUpdate && (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          void onUpdate(game.id, {
+                            hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                          })
+                        }
+                      >
+                        <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                        <span>Registrar +1 hora</span>
+                      </DropdownMenuItem>
+                    )}
+                    {onRequestDelete && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          destructive
+                          onSelect={() => onRequestDelete(game)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                          <span>Excluir jogo</span>
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+
+            <p className="truncate text-[12.5px] text-[var(--text-secondary)]">
+              <span>{game.platform}</span>
+              <span aria-hidden="true" className="mx-1.5 text-[var(--text-tertiary)]">
+                ·
+              </span>
+              <span>{game.genre}</span>
+            </p>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] truncate">
+                <span
+                  aria-hidden="true"
+                  className={cn('h-1.5 w-1.5 rounded-full shrink-0', statusInfo.dotClass)}
+                />
+                <span className="truncate">{statusInfo.shortLabel}</span>
+              </span>
+
+              <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] tabular-nums shrink-0">
+                {game.rating !== null ? (
+                  <>
+                    <Star
+                      className="h-3 w-3 fill-[var(--favorite)] text-[var(--favorite)]"
+                      strokeWidth={1.5}
+                    />
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {game.rating}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[var(--text-tertiary)]">
+                    {game.hoursPlayed > 0 ? `${game.hoursPlayed} h` : `${game.releaseYear}`}
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
+        </motion.article>
+      </ContextMenuTrigger>
+
+      <ContextMenuContent aria-label={`Opções de ${game.title}`}>
+        <ContextMenuItem onSelect={() => onSelect(game)}>
+          <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+          <span>Abrir detalhes</span>
+        </ContextMenuItem>
+
+        {onEdit && (
+          <ContextMenuItem onSelect={() => onEdit(game)}>
+            <Pencil className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span>Editar jogo</span>
+          </ContextMenuItem>
+        )}
+
+        <ContextMenuSeparator />
+
+        <ContextMenuItem onSelect={() => onToggleFavorite(game)}>
+          <Heart
+            className={cn(
+              'h-3.5 w-3.5 shrink-0 opacity-80',
+              game.isFavorite && 'fill-current'
+            )}
+            strokeWidth={1.85}
+          />
+          <span>
+            {game.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+          </span>
+        </ContextMenuItem>
+
+        {onUpdate && (
+          <>
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>
+                <Sparkles className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+                <span>Alterar status</span>
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuRadioGroup
+                  value={game.status}
+                  onValueChange={(value) =>
+                    void onUpdate(game.id, { status: value as GameStatus })
+                  }
+                >
+                  {GAME_STATUS_LIST.map((status) => (
+                    <ContextMenuRadioItem key={status} value={status}>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'h-1.5 w-1.5 rounded-full shrink-0',
+                          STATUS_META[status].dotClass
+                        )}
+                      />
+                      <span>{STATUS_META[status].label}</span>
+                    </ContextMenuRadioItem>
+                  ))}
+                </ContextMenuRadioGroup>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>
+                <Star className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+                <span>Avaliar</span>
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuRadioGroup
+                  value={game.rating !== null ? String(game.rating) : ''}
+                  onValueChange={(value) =>
+                    void onUpdate(game.id, {
+                      rating: value ? Number(value) : null,
+                    })
+                  }
+                >
+                  {[5, 4, 3, 2, 1].map((stars) => (
+                    <ContextMenuRadioItem key={stars} value={String(stars)}>
+                      <span className="tabular-nums">
+                        {stars} {stars === 1 ? 'estrela' : 'estrelas'}
+                      </span>
+                    </ContextMenuRadioItem>
+                  ))}
+                </ContextMenuRadioGroup>
+                {game.rating !== null && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem
+                      onSelect={() => void onUpdate(game.id, { rating: null })}
+                    >
+                      <span>Remover avaliação</span>
+                    </ContextMenuItem>
+                  </>
+                )}
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+
+            <ContextMenuItem
+              onSelect={() =>
+                void onUpdate(game.id, {
+                  hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                })
+              }
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+              <span>Registrar +1 hora</span>
+            </ContextMenuItem>
+          </>
+        )}
+
+        <ContextMenuSeparator />
+
+        {onFilterPlatform && (
+          <ContextMenuItem onSelect={() => onFilterPlatform(game.platform)}>
+            <Filter className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span className="truncate">Filtrar por “{game.platform}”</span>
+          </ContextMenuItem>
+        )}
+
+        {onFilterGenre && (
+          <ContextMenuItem onSelect={() => onFilterGenre(game.genre)}>
+            <Tag className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span className="truncate">Filtrar por “{game.genre}”</span>
+          </ContextMenuItem>
+        )}
+
+        <ContextMenuItem onSelect={handleCopyTitle}>
+          <Copy className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+          <span>Copiar título</span>
+        </ContextMenuItem>
+
+        {onRequestDelete && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              destructive
+              onSelect={() => onRequestDelete(game)}
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+              <span>Excluir jogo</span>
+            </ContextMenuItem>
+          </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "REPLAY",
+  "description": "Biblioteca pessoal de jogos com design inspirado no ecossistema Apple, busca instantânea, filtros, favoritos, notas e sincronização com PostgreSQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

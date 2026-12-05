@@ -1,0 +1,378 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  createInitialSeedGames,
+  migrateLegacyGameCovers,
+  type GameFormInput,
+  type GameItem,
+} from '@/src/lib/games-logic';
+import {
+  buildReplayExportPayload,
+  partitionImportCandidates,
+  serializeGamesToCsv,
+} from '@/src/lib/import-export';
+import { useAuth } from '@/src/hooks/useAuth';
+import { buildApiUrl } from '@/src/lib/api';
+
+const LOCAL_STORAGE_KEY = 'replay_personal_library_v1';
+
+function loadLocalLibrary(): GameItem[] {
+  if (typeof window === 'undefined') return createInitialSeedGames();
+  try {
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return createInitialSeedGames();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return migrateLegacyGameCovers(parsed as GameItem[]);
+    }
+    return createInitialSeedGames();
+  } catch {
+    return createInitialSeedGames();
+  }
+}
+
+function saveLocalLibrary(items: GameItem[]) {
+  try {
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function triggerFileDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function useLibrary() {
+  const { user, authLoading, getIdToken } = useAuth();
+  const [games, setGames] = useState<GameItem[]>(loadLocalLibrary);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchAuthenticatedGames = useCallback(async () => {
+    const token = await getIdToken();
+    if (!token) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(buildApiUrl('/api/games'), {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'Erro ao carregar sua biblioteca.');
+      }
+      const data = await response.json();
+      const loaded = Array.isArray(data.games)
+        ? migrateLegacyGameCovers(data.games as GameItem[])
+        : [];
+      setGames(loaded);
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar sua biblioteca.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [getIdToken]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (user) {
+      void fetchAuthenticatedGames();
+    } else {
+      setGames(loadLocalLibrary());
+      setError(null);
+    }
+  }, [user, authLoading, fetchAuthenticatedGames]);
+
+  const addGame = useCallback(
+    async (input: GameFormInput): Promise<GameItem> => {
+      setError(null);
+      if (user) {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const response = await fetch(buildApiUrl('/api/games'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(input),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || 'Não foi possível adicionar o jogo.');
+        }
+        const created = data.game as GameItem;
+        setGames((prev) => [created, ...prev]);
+        return created;
+      }
+
+      const now = new Date().toISOString();
+      let createdItem!: GameItem;
+      setGames((prev) => {
+        const nextId =
+          prev.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+        createdItem = {
+          id: nextId,
+          title: input.title.trim(),
+          developer: input.developer.trim(),
+          platform: input.platform.trim(),
+          genre: input.genre.trim(),
+          releaseYear: input.releaseYear,
+          status: input.status,
+          rating: input.rating,
+          hoursPlayed: Math.max(0, Math.round(input.hoursPlayed)),
+          isFavorite: Boolean(input.isFavorite),
+          coverUrl: input.coverUrl ? input.coverUrl.trim() : null,
+          accentTone: input.accentTone ?? 'slate',
+          summary: input.summary.trim(),
+          notes: input.notes.trim(),
+          sessions: input.sessions ?? [],
+          goals: input.goals ?? [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        const next = [createdItem, ...prev];
+        saveLocalLibrary(next);
+        return next;
+      });
+      return createdItem;
+    },
+    [user, getIdToken]
+  );
+
+  const updateGame = useCallback(
+    async (gameId: number, patch: Partial<GameFormInput>): Promise<GameItem | null> => {
+      setError(null);
+      if (user) {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const response = await fetch(buildApiUrl(`/api/games/${gameId}`), {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(patch),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || 'Não foi possível atualizar o jogo.');
+        }
+        const updated = data.game as GameItem;
+        setGames((prev) =>
+          prev.map((item) => (item.id === gameId ? updated : item))
+        );
+        return updated;
+      }
+
+      const now = new Date().toISOString();
+      let updatedItem: GameItem | null = null;
+      setGames((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== gameId) return item;
+          updatedItem = {
+            ...item,
+            ...patch,
+            updatedAt: now,
+          };
+          return updatedItem;
+        });
+        saveLocalLibrary(next);
+        return next;
+      });
+      return updatedItem;
+    },
+    [user, getIdToken]
+  );
+
+  const deleteGame = useCallback(
+    async (gameId: number): Promise<void> => {
+      setError(null);
+      if (user) {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const response = await fetch(buildApiUrl(`/api/games/${gameId}`), {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || 'Não foi possível remover o jogo.');
+        }
+        setGames((prev) => prev.filter((item) => item.id !== gameId));
+        return;
+      }
+
+      setGames((prev) => {
+        const next = prev.filter((item) => item.id !== gameId);
+        saveLocalLibrary(next);
+        return next;
+      });
+    },
+    [user, getIdToken]
+  );
+
+  const importGames = useCallback(
+    async (
+      candidates: GameFormInput[],
+      duplicateStrategy: 'skip' | 'update-hours'
+    ): Promise<{ added: number; updated: number }> => {
+      setError(null);
+      const { fresh, duplicates } = partitionImportCandidates(candidates, games);
+
+      let addedCount = 0;
+      let updatedCount = 0;
+
+      if (user) {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+
+        if (fresh.length > 0) {
+          const res = await fetch(buildApiUrl('/api/games/import'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ games: fresh }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || 'Falha ao importar jogos.');
+          }
+          const createdList = Array.isArray(data.games)
+            ? (data.games as GameItem[])
+            : [];
+          addedCount = createdList.length;
+          if (createdList.length > 0) {
+            setGames((prev) => [...createdList, ...prev]);
+          }
+        }
+
+        if (duplicateStrategy === 'update-hours') {
+          for (const pair of duplicates) {
+            if (pair.incoming.hoursPlayed > pair.existing.hoursPlayed) {
+              await updateGame(pair.existing.id, {
+                hoursPlayed: pair.incoming.hoursPlayed,
+              });
+              updatedCount += 1;
+            }
+          }
+        }
+
+        return { added: addedCount, updated: updatedCount };
+      }
+
+      // Local mode
+      const now = new Date().toISOString();
+      setGames((prev) => {
+        let maxId = prev.reduce((m, item) => Math.max(m, item.id), 0);
+        const created: GameItem[] = fresh.map((input) => {
+          maxId += 1;
+          return {
+            id: maxId,
+            title: input.title.trim(),
+            developer: input.developer.trim(),
+            platform: input.platform.trim(),
+            genre: input.genre.trim(),
+            releaseYear: input.releaseYear,
+            status: input.status,
+            rating: input.rating,
+            hoursPlayed: Math.max(0, Math.round(input.hoursPlayed)),
+            isFavorite: Boolean(input.isFavorite),
+            coverUrl: input.coverUrl ? input.coverUrl.trim() : null,
+            accentTone: input.accentTone ?? 'slate',
+            summary: input.summary.trim(),
+            notes: input.notes.trim(),
+            sessions: input.sessions ?? [],
+            goals: input.goals ?? [],
+            createdAt: now,
+            updatedAt: now,
+          };
+        });
+
+        const updatedIds = new Map<number, number>();
+        if (duplicateStrategy === 'update-hours') {
+          for (const pair of duplicates) {
+            if (pair.incoming.hoursPlayed > pair.existing.hoursPlayed) {
+              updatedIds.set(pair.existing.id, pair.incoming.hoursPlayed);
+            }
+          }
+        }
+
+        const mergedExisting = prev.map((item) => {
+          const nextHours = updatedIds.get(item.id);
+          if (nextHours !== undefined) {
+            return { ...item, hoursPlayed: nextHours, updatedAt: now };
+          }
+          return item;
+        });
+
+        addedCount = created.length;
+        updatedCount = updatedIds.size;
+
+        const next = [...created, ...mergedExisting];
+        saveLocalLibrary(next);
+        return next;
+      });
+
+      return { added: fresh.length, updated: updatedCount };
+    },
+    [games, user, getIdToken, updateGame]
+  );
+
+  const exportLibraryJson = useCallback(async () => {
+    if (user) {
+      const token = await getIdToken();
+      if (token) {
+        const res = await fetch(buildApiUrl('/api/games/export'), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          triggerFileDownload(blob, 'replay-biblioteca.json');
+          return;
+        }
+      }
+    }
+    const payload = buildReplayExportPayload(games);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    triggerFileDownload(blob, 'replay-biblioteca.json');
+  }, [games, user, getIdToken]);
+
+  const exportLibraryCsv = useCallback(() => {
+    const csv = serializeGamesToCsv(games);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    triggerFileDownload(blob, 'replay-biblioteca.csv');
+  }, [games]);
+
+  return {
+    games,
+    loading,
+    error,
+    addGame,
+    updateGame,
+    deleteGame,
+    importGames,
+    exportLibraryJson,
+    exportLibraryCsv,
+    refresh: fetchAuthenticatedGames,
+  };
+}

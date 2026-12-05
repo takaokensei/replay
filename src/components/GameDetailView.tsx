@@ -1,0 +1,1345 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
+import {
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  ExternalLink,
+  Heart,
+  Image as ImageIcon,
+  Link2,
+  ListChecks,
+  Maximize2,
+  Minus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { GameCover } from '@/src/components/GameCover';
+import { Button } from '@/src/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from '@/src/components/ui/context-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/src/components/ui/select';
+import {
+  buildApiUrl,
+  isTauriRuntime,
+  openExternalUrl,
+} from '@/src/lib/api';
+import {
+  buildSteamHeroUrl,
+  extractSteamAppId,
+  GAME_STATUS_LIST,
+  STATUS_META,
+  type CatalogGameDetails,
+  type GameFormInput,
+  type GameGoal,
+  type GameItem,
+  type GameSession,
+  type GameStatus,
+} from '@/src/lib/games-logic';
+import {
+  APPLE_EASE,
+  APPLE_SPRING_SNAPPY,
+  APPLE_TRANSITION_FAST,
+  APPLE_TRANSITION_VIEW,
+} from '@/src/lib/motion';
+import { cn } from '@/src/lib/utils';
+
+interface GameDetailViewProps {
+  game: GameItem;
+  onUpdate: (
+    gameId: number,
+    patch: Partial<GameFormInput>
+  ) => Promise<GameItem | null>;
+  onEdit?: () => void;
+  onRequestDelete?: () => void;
+}
+
+function formatDateLong(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+}
+
+function formatDateShort(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+}
+
+function copyToClipboard(text: string) {
+  try {
+    void navigator.clipboard?.writeText(text);
+  } catch {
+    // Ignore clipboard errors in restricted contexts
+  }
+}
+
+export function GameDetailView({
+  game,
+  onUpdate,
+  onEdit,
+  onRequestDelete,
+}: GameDetailViewProps) {
+  const [notesDraft, setNotesDraft] = useState(game.notes);
+  const [hoursDraft, setHoursDraft] = useState(String(game.hoursPlayed));
+  const [hoverStar, setHoverStar] = useState<number | null>(null);
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [notesSavedFeedback, setNotesSavedFeedback] = useState(false);
+
+  // Personal Play Diary (Sessions)
+  const [sessionNote, setSessionNote] = useState('');
+  const [sessionHours, setSessionHours] = useState('1');
+  const [addingSession, setAddingSession] = useState(false);
+
+  // Personal Goals Checklist
+  const [goalDraft, setGoalDraft] = useState('');
+  const [addingGoal, setAddingGoal] = useState(false);
+
+  // Enriched Official Steam Media (Hero Backdrop + Screenshots + Metadata)
+  const [steamDetails, setSteamDetails] = useState<CatalogGameDetails | null>(null);
+  const [loadingMedia, setLoadingMedia] = useState(false);
+  const [heroSrcIndex, setHeroSrcIndex] = useState(0);
+  const [heroLoaded, setHeroLoaded] = useState(false);
+  const heroImgRef = useRef<HTMLImageElement | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  const directAppId = useMemo(
+    () => extractSteamAppId(game.coverUrl),
+    [game.coverUrl]
+  );
+
+  useEffect(() => {
+    setNotesDraft(game.notes);
+    setHoursDraft(String(game.hoursPlayed));
+    setNotesSavedFeedback(false);
+    setSessionNote('');
+    setSessionHours('1');
+    setGoalDraft('');
+    setLightboxIndex(null);
+  }, [game.id, game.notes, game.hoursPlayed]);
+
+  // Fetch rich Steam metadata & screenshots in background
+  useEffect(() => {
+    const controller = new AbortController();
+    setSteamDetails(null);
+    setHeroSrcIndex(0);
+    setHeroLoaded(false);
+    setLoadingMedia(true);
+
+    (async () => {
+      try {
+        let resolvedAppId = directAppId;
+
+        if (!resolvedAppId && game.title.trim().length >= 2) {
+          const searchRes = await fetch(
+            buildApiUrl(
+              `/api/catalog/search?q=${encodeURIComponent(game.title.trim())}`
+            ),
+            { signal: controller.signal }
+          );
+          if (searchRes.ok) {
+            const searchData = (await searchRes.json()) as {
+              results?: Array<{ appId: number; title: string }>;
+            };
+            resolvedAppId = searchData.results?.[0]?.appId ?? null;
+          }
+        }
+
+        if (!resolvedAppId) {
+          setLoadingMedia(false);
+          return;
+        }
+
+        const detailsRes = await fetch(
+          buildApiUrl(`/api/catalog/details/${resolvedAppId}`),
+          {
+            signal: controller.signal,
+          }
+        );
+        if (detailsRes.ok) {
+          const data = (await detailsRes.json()) as {
+            details?: CatalogGameDetails;
+          };
+          if (data.details) {
+            setSteamDetails(data.details);
+          }
+        }
+      } catch {
+        // Silent graceful degradation if offline or aborted
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingMedia(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [game.id, game.title, directAppId]);
+
+  // Lightbox keyboard navigation
+  useEffect(() => {
+    if (lightboxIndex === null || !steamDetails?.screenshots.length) return;
+    const total = steamDetails.screenshots.length;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIndex(null);
+      if (e.key === 'ArrowRight')
+        setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % total));
+      if (e.key === 'ArrowLeft')
+        setLightboxIndex((prev) =>
+          prev === null ? null : (prev - 1 + total) % total
+        );
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, steamDetails?.screenshots.length]);
+
+  const heroCandidates = useMemo(() => {
+    const list: string[] = [];
+    if (directAppId) list.push(buildSteamHeroUrl(directAppId));
+    if (steamDetails?.heroUrl && !list.includes(steamDetails.heroUrl)) {
+      list.push(steamDetails.heroUrl);
+    }
+    if (steamDetails?.screenshots?.[0]?.full) {
+      list.push(steamDetails.screenshots[0].full);
+    }
+    if (steamDetails?.backgroundUrl) {
+      list.push(steamDetails.backgroundUrl);
+    }
+    return list;
+  }, [directAppId, steamDetails]);
+
+  const activeHeroUrl = heroCandidates[heroSrcIndex] ?? null;
+
+  useLayoutEffect(() => {
+    if (!activeHeroUrl) return;
+    if (isImageUrlLoaded(activeHeroUrl)) {
+      setHeroLoaded(true);
+      return;
+    }
+    const img = heroImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      markImageUrlLoaded(activeHeroUrl);
+      setHeroLoaded(true);
+    }
+  }, [activeHeroUrl]);
+
+  const notesDirty = notesDraft.trim() !== game.notes.trim();
+  const statusInfo = STATUS_META[game.status];
+  const sessions = Array.isArray(game.sessions) ? game.sessions : [];
+  const goals = Array.isArray(game.goals) ? game.goals : [];
+  const completedGoalsCount = goals.filter((g) => g.completed).length;
+
+  const handleStatusChange = async (value: string) => {
+    await onUpdate(game.id, { status: value as GameStatus });
+  };
+
+  const handleRatingSelect = async (star: number) => {
+    const nextRating = game.rating === star ? null : star;
+    await onUpdate(game.id, { rating: nextRating });
+  };
+
+  const handleHoursCommit = async (nextHours: number) => {
+    const clamped = Math.max(0, Math.min(99999, Math.round(nextHours)));
+    setHoursDraft(String(clamped));
+    if (clamped !== game.hoursPlayed) {
+      await onUpdate(game.id, { hoursPlayed: clamped });
+    }
+  };
+
+  const handleSaveNotes = async () => {
+    setSavingNotes(true);
+    try {
+      await onUpdate(game.id, { notes: notesDraft.trim() });
+      setNotesSavedFeedback(true);
+      window.setTimeout(() => setNotesSavedFeedback(false), 2200);
+    } finally {
+      setSavingNotes(false);
+    }
+  };
+
+  const handleAddSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedNote = sessionNote.trim();
+    const parsedHours = Math.max(
+      0,
+      Math.min(200, Math.round((Number(sessionHours) || 0) * 10) / 10)
+    );
+    if (!cleanedNote && parsedHours <= 0) return;
+
+    setAddingSession(true);
+    try {
+      const nextSession: GameSession = {
+        id: `s-${Date.now()}`,
+        date: new Date().toISOString(),
+        hours: parsedHours,
+        note: cleanedNote || 'Sessão registrada na biblioteca.',
+      };
+      const nextSessions = [nextSession, ...sessions];
+      const nextTotalHours =
+        parsedHours > 0
+          ? Math.min(99999, Math.round(game.hoursPlayed + parsedHours))
+          : game.hoursPlayed;
+
+      await onUpdate(game.id, {
+        sessions: nextSessions,
+        hoursPlayed: nextTotalHours,
+      });
+      setSessionNote('');
+      setSessionHours('1');
+    } finally {
+      setAddingSession(false);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    await onUpdate(game.id, {
+      sessions: sessions.filter((s) => s.id !== sessionId),
+    });
+  };
+
+  const handleAddGoal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = goalDraft.trim();
+    if (!text) return;
+
+    setAddingGoal(true);
+    try {
+      const nextGoal: GameGoal = {
+        id: `g-${Date.now()}`,
+        text: text.slice(0, 160),
+        completed: false,
+      };
+      await onUpdate(game.id, { goals: [...goals, nextGoal] });
+      setGoalDraft('');
+    } finally {
+      setAddingGoal(false);
+    }
+  };
+
+  const handleToggleGoal = async (goalId: string) => {
+    const nextGoals = goals.map((g) =>
+      g.id === goalId ? { ...g, completed: !g.completed } : g
+    );
+    await onUpdate(game.id, { goals: nextGoals });
+  };
+
+  const handleDeleteGoal = async (goalId: string) => {
+    await onUpdate(game.id, {
+      goals: goals.filter((g) => g.id !== goalId),
+    });
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={APPLE_TRANSITION_FAST}
+      className="relative w-full pb-28 lg:pb-20"
+    >
+      {/* Concentric macOS Tahoe Atmospheric Hero Backdrop behind floating Liquid Glass pills */}
+      <div className="lg:px-3 lg:pt-3">
+        <div
+          aria-hidden="true"
+          className="relative h-[238px] sm:h-[312px] w-full overflow-hidden bg-[var(--bg-subtle)] lg:rounded-t-[22px]"
+        >
+        {activeHeroUrl && (
+          <img
+            ref={heroImgRef}
+            src={activeHeroUrl}
+            alt=""
+            onLoad={() => {
+              markImageUrlLoaded(activeHeroUrl);
+              setHeroLoaded(true);
+            }}
+            onError={() => {
+              setHeroLoaded(false);
+              setHeroSrcIndex((idx) => idx + 1);
+            }}
+            className={cn(
+              'h-full w-full object-cover object-center transition-opacity duration-500 ease-out scale-[1.01]',
+              heroLoaded
+                ? 'opacity-50 dark:opacity-55'
+                : 'opacity-0'
+            )}
+          />
+        )}
+        {/* Multi-stop editorial dissolve into canvas for crisp contrast */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 12%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 38%, transparent) 46%, color-mix(in srgb, var(--bg-canvas) 88%, transparent) 82%, var(--bg-canvas) 100%)',
+          }}
+        />
+        </div>
+      </div>
+
+      {/* Main Content Container overlapping the hero dissolve cleanly */}
+      <div className="relative z-10 mx-auto w-full max-w-[1060px] -mt-[118px] sm:-mt-[158px] px-4 sm:px-8 space-y-8 sm:space-y-10">
+        {/* Top Hero Split: Shared-Element Artwork + Core Identity */}
+        <div className="grid grid-cols-1 md:grid-cols-[232px_1fr] gap-6 md:gap-7 lg:gap-11 items-start">
+          <div className="mx-auto w-full max-w-[178px] sm:max-w-[232px] md:mx-0 space-y-3.5">
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <div className="rounded-[18px]">
+                  <GameCover
+                    layoutId={`game-cover-${game.id}`}
+                    title={game.title}
+                    developer={game.developer}
+                    releaseYear={game.releaseYear}
+                    coverUrl={game.coverUrl}
+                    accentTone={game.accentTone}
+                    className="rounded-[18px] shadow-[0_18px_42px_rgba(0,0,0,0.18)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.6)]"
+                  />
+                </div>
+              </ContextMenuTrigger>
+
+              <ContextMenuContent aria-label={`Opções da capa de ${game.title}`}>
+                {onEdit && (
+                  <ContextMenuItem onSelect={onEdit}>
+                    <Pencil
+                      className="h-3.5 w-3.5 shrink-0 opacity-80"
+                      strokeWidth={1.85}
+                    />
+                    <span>Editar detalhes</span>
+                  </ContextMenuItem>
+                )}
+
+                <ContextMenuItem
+                  onSelect={() =>
+                    void onUpdate(game.id, { isFavorite: !game.isFavorite })
+                  }
+                >
+                  <Heart
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0 opacity-80',
+                      game.isFavorite && 'fill-current'
+                    )}
+                    strokeWidth={1.85}
+                  />
+                  <span>
+                    {game.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+                  </span>
+                </ContextMenuItem>
+
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger>
+                    <Sparkles
+                      className="h-3.5 w-3.5 shrink-0 opacity-80"
+                      strokeWidth={1.85}
+                    />
+                    <span>Alterar status</span>
+                  </ContextMenuSubTrigger>
+                  <ContextMenuSubContent>
+                    <ContextMenuRadioGroup
+                      value={game.status}
+                      onValueChange={(value) => void handleStatusChange(value)}
+                    >
+                      {GAME_STATUS_LIST.map((status) => (
+                        <ContextMenuRadioItem key={status} value={status}>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'h-1.5 w-1.5 rounded-full shrink-0',
+                              STATUS_META[status].dotClass
+                            )}
+                          />
+                          <span>{STATUS_META[status].label}</span>
+                        </ContextMenuRadioItem>
+                      ))}
+                    </ContextMenuRadioGroup>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+
+                <ContextMenuItem
+                  onSelect={() => void handleHoursCommit(game.hoursPlayed + 1)}
+                >
+                  <Clock
+                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                    strokeWidth={1.85}
+                  />
+                  <span>Registrar +1 hora</span>
+                </ContextMenuItem>
+
+                <ContextMenuSeparator />
+
+                <ContextMenuItem onSelect={() => copyToClipboard(game.title)}>
+                  <Copy
+                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                    strokeWidth={1.85}
+                  />
+                  <span>Copiar título</span>
+                </ContextMenuItem>
+
+                {onRequestDelete && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem destructive onSelect={onRequestDelete}>
+                      <Trash2
+                        className="h-3.5 w-3.5 shrink-0"
+                        strokeWidth={1.85}
+                      />
+                      <span>Excluir jogo</span>
+                    </ContextMenuItem>
+                  </>
+                )}
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.26, delay: 0.04, ease: APPLE_EASE }}
+            className="min-w-0 md:pt-12 space-y-6"
+          >
+            <div className="space-y-2 text-center md:text-left">
+              <p className="text-[13px] font-medium text-[var(--text-secondary)]">
+                <span>{game.developer}</span>
+                <span
+                  aria-hidden="true"
+                  className="mx-2 text-[var(--text-tertiary)]"
+                >
+                  ·
+                </span>
+                <span className="tabular-nums">{game.releaseYear}</span>
+                {steamDetails?.metacriticScore ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mx-2 text-[var(--text-tertiary)]"
+                    >
+                      ·
+                    </span>
+                    <span className="tabular-nums text-[var(--text-secondary)]">
+                      Metacritic {steamDetails.metacriticScore}
+                    </span>
+                  </>
+                ) : null}
+              </p>
+
+              <h1 className="apple-display text-[28px] sm:text-[38px] font-semibold leading-[1.1] text-[var(--text-primary)]">
+                {game.title}
+              </h1>
+
+              <p className="text-[14px] text-[var(--text-secondary)]">
+                <span>{game.platform}</span>
+                <span
+                  aria-hidden="true"
+                  className="mx-2 text-[var(--text-tertiary)]"
+                >
+                  ·
+                </span>
+                <span>{game.genre}</span>
+                <span
+                  aria-hidden="true"
+                  className="mx-2 text-[var(--text-tertiary)]"
+                >
+                  ·
+                </span>
+                <span className={cn('font-medium', statusInfo.textClass)}>
+                  {statusInfo.label}
+                </span>
+              </p>
+            </div>
+
+            {(game.summary || steamDetails?.summary) && (
+              <p className="mx-auto md:mx-0 max-w-[64ch] text-center md:text-left text-[15px] leading-[1.6] text-[var(--text-secondary)]">
+                {game.summary || steamDetails?.summary}
+              </p>
+            )}
+
+            <hr className="border-0 border-t border-[var(--border-hairline)]" />
+
+            {/* Interactive Tracking Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+              {/* Status */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="detail-status-select"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                >
+                  Status na biblioteca
+                </label>
+                <Select value={game.status} onValueChange={handleStatusChange}>
+                  <SelectTrigger
+                    id="detail-status-select"
+                    aria-label="Status do jogo"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {GAME_STATUS_LIST.map((status) => (
+                      <SelectItem key={status} value={status}>
+                        {STATUS_META[status].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Rating */}
+              <div className="space-y-2">
+                <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                  Sua avaliação
+                </span>
+                <div
+                  className="flex h-9 items-center gap-0.5"
+                  role="group"
+                  aria-label="Avaliação de 1 a 5 estrelas"
+                  onMouseLeave={() => setHoverStar(null)}
+                >
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const activeValue = hoverStar ?? game.rating ?? 0;
+                    const filled = activeValue >= star;
+                    return (
+                      <motion.button
+                        key={star}
+                        type="button"
+                        whileHover={{ scale: 1.14 }}
+                        whileTap={{ scale: 0.88 }}
+                        transition={APPLE_SPRING_SNAPPY}
+                        onMouseEnter={() => setHoverStar(star)}
+                        onClick={() => handleRatingSelect(star)}
+                        aria-label={`Avaliar com ${star} ${star === 1 ? 'estrela' : 'estrelas'}`}
+                        aria-pressed={game.rating === star}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                      >
+                        <Star
+                          className={cn(
+                            'h-[18px] w-[18px] transition-colors duration-150',
+                            filled
+                              ? 'fill-[var(--favorite)] text-[var(--favorite)]'
+                              : 'text-[var(--text-tertiary)]'
+                          )}
+                          strokeWidth={1.7}
+                        />
+                      </motion.button>
+                    );
+                  })}
+                  {game.rating !== null && (
+                    <span className="ml-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] tabular-nums">
+                      {game.rating}/5
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Hours Played */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="detail-hours-input"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                >
+                  Tempo jogado (horas)
+                </label>
+                <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.86 }}
+                    onClick={() => handleHoursCommit(game.hoursPlayed - 1)}
+                    aria-label="Diminuir uma hora"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </motion.button>
+                  <div className="flex flex-1 items-center justify-center gap-1">
+                    <input
+                      id="detail-hours-input"
+                      type="number"
+                      min={0}
+                      max={99999}
+                      value={hoursDraft}
+                      onChange={(e) => setHoursDraft(e.target.value)}
+                      onBlur={() => {
+                        const parsed = Number(hoursDraft);
+                        if (Number.isFinite(parsed)) {
+                          void handleHoursCommit(parsed);
+                        } else {
+                          setHoursDraft(String(game.hoursPlayed));
+                        }
+                      }}
+                      className="w-12 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                    />
+                    <span className="text-[12px] text-[var(--text-tertiary)]">
+                      h
+                    </span>
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.86 }}
+                    onClick={() => handleHoursCommit(game.hoursPlayed + 1)}
+                    aria-label="Adicionar uma hora"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </motion.button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+
+        <hr className="border-0 border-t border-[var(--border-hairline)]" />
+
+        {/* Two-Column Personal Editorial Workspace */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, delay: 0.08, ease: APPLE_EASE }}
+          className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-10 lg:gap-12 items-start"
+        >
+          {/* Left Main Column: Personal Diary, Notes & Official Media */}
+          <div className="min-w-0 space-y-10">
+            {/* 1. Diário de Sessões / Memórias Pessoais */}
+            <section aria-labelledby="diary-heading" className="space-y-4">
+              <div className="flex items-baseline justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <BookOpen
+                    className="h-4 w-4 text-[var(--text-secondary)]"
+                    strokeWidth={1.85}
+                  />
+                  <h2
+                    id="diary-heading"
+                    className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Diário de sessões
+                  </h2>
+                </div>
+                {sessions.length > 0 && (
+                  <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+                    {sessions.length}{' '}
+                    {sessions.length === 1 ? 'registro' : 'registros'}
+                  </span>
+                )}
+              </div>
+
+              <form
+                onSubmit={handleAddSession}
+                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-3"
+              >
+                <input
+                  id="session-note-input"
+                  type="text"
+                  value={sessionNote}
+                  onChange={(e) => setSessionNote(e.target.value)}
+                  placeholder="Registre uma memória, chefe derrotado ou progresso da sessão..."
+                  aria-label="Registrar nova sessão"
+                  maxLength={400}
+                  className="w-full bg-transparent text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                  <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+                    <Clock className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                    <label htmlFor="session-hours-input" className="sr-only">
+                      Duração da sessão em horas
+                    </label>
+                    <input
+                      id="session-hours-input"
+                      type="number"
+                      min={0}
+                      max={48}
+                      step={0.5}
+                      value={sessionHours}
+                      onChange={(e) => setSessionHours(e.target.value)}
+                      className="h-7 w-14 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-center text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums"
+                    />
+                    <span className="text-[12px] text-[var(--text-tertiary)]">
+                      h somadas ao tempo total
+                    </span>
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    disabled={
+                      addingSession ||
+                      (!sessionNote.trim() && (Number(sessionHours) || 0) <= 0)
+                    }
+                    className="h-8 px-3"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Registrar</span>
+                  </Button>
+                </div>
+              </form>
+
+              {sessions.length === 0 ? (
+                <p className="text-[13.5px] text-[var(--text-tertiary)] px-1">
+                  Nenhuma sessão registrada ainda. Guarde aqui momentos marcantes da sua jornada.
+                </p>
+              ) : (
+                <ol className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
+                  <AnimatePresence initial={false}>
+                    {sessions.map((entry) => (
+                      <motion.li
+                        key={entry.id}
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2, ease: APPLE_EASE }}
+                      >
+                        <ContextMenu>
+                          <ContextMenuTrigger asChild>
+                            <div className="group flex items-start justify-between gap-4 py-3.5">
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex items-center gap-2 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                                  <span>{formatDateShort(entry.date)}</span>
+                                  {entry.hours > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-medium text-[var(--text-secondary)]">
+                                        +{entry.hours}h
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                                <p className="text-[14px] leading-[1.55] text-[var(--text-primary)]">
+                                  {entry.note}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteSession(entry.id)}
+                                aria-label="Remover registro de sessão"
+                                className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-all cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </ContextMenuTrigger>
+
+                          <ContextMenuContent aria-label="Opções do registro de sessão">
+                            <ContextMenuItem
+                              onSelect={() => copyToClipboard(entry.note)}
+                            >
+                              <Copy
+                                className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                strokeWidth={1.85}
+                              />
+                              <span>Copiar registro</span>
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                              destructive
+                              onSelect={() => void handleDeleteSession(entry.id)}
+                            >
+                              <Trash2
+                                className="h-3.5 w-3.5 shrink-0"
+                                strokeWidth={1.85}
+                              />
+                              <span>Remover registro</span>
+                            </ContextMenuItem>
+                          </ContextMenuContent>
+                        </ContextMenu>
+                      </motion.li>
+                    ))}
+                  </AnimatePresence>
+                </ol>
+              )}
+            </section>
+
+            {/* 2. Notas Pessoais */}
+            <section
+              aria-labelledby="personal-notes-heading"
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between gap-4 min-h-[32px]">
+                <h2
+                  id="personal-notes-heading"
+                  className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+                >
+                  Notas pessoais
+                </h2>
+
+                <div className="flex items-center gap-2">
+                  <AnimatePresence mode="wait">
+                    {notesSavedFeedback && !notesDirty && (
+                      <motion.span
+                        key="saved-badge"
+                        initial={{ opacity: 0, y: 4, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -3 }}
+                        transition={APPLE_TRANSITION_FAST}
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#248A3D] dark:text-[#30D158]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Notas salvas
+                      </motion.span>
+                    )}
+                    {notesDirty && (
+                      <motion.div
+                        key="save-btn"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={APPLE_TRANSITION_FAST}
+                      >
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={handleSaveNotes}
+                          disabled={savingNotes}
+                        >
+                          {savingNotes ? 'Salvando...' : 'Salvar notas'}
+                        </Button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+
+              <textarea
+                id="detail-notes-textarea"
+                aria-label="Notas pessoais sobre o jogo"
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                rows={5}
+                placeholder="Registre impressões, builds, segredos encontrados ou lembretes para quando voltar a jogar..."
+                className="w-full resize-y rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 text-[16px] sm:text-[14.5px] leading-[1.65] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
+              />
+            </section>
+
+            {/* 3. Galeria Oficial (Steam Screenshots) */}
+            {(loadingMedia || (steamDetails?.screenshots?.length ?? 0) > 0) && (
+              <section aria-labelledby="gallery-heading" className="space-y-3.5">
+                <div className="flex items-center gap-2">
+                  <ImageIcon
+                    className="h-4 w-4 text-[var(--text-secondary)]"
+                    strokeWidth={1.85}
+                  />
+                  <h2
+                    id="gallery-heading"
+                    className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Galeria oficial
+                  </h2>
+                </div>
+
+                {loadingMedia && !steamDetails ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {[0, 1, 2].map((i) => (
+                      <div
+                        key={i}
+                        className="aspect-video rounded-xl bg-[var(--bg-subtle)] animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : steamDetails?.screenshots?.length ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {steamDetails.screenshots.map((shot, idx) => (
+                      <ContextMenu key={shot.id}>
+                        <ContextMenuTrigger asChild>
+                          <motion.button
+                            type="button"
+                            whileHover={{ scale: 1.02 }}
+                            whileTap={{ scale: 0.985 }}
+                            transition={APPLE_SPRING_SNAPPY}
+                            onClick={() => setLightboxIndex(idx)}
+                            aria-label={`Ampliar captura ${idx + 1} de ${game.title}`}
+                            className="group relative aspect-video overflow-hidden rounded-xl bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] cursor-pointer"
+                          >
+                            <img
+                              src={shot.thumbnail}
+                              alt={`Captura oficial ${idx + 1} de ${game.title}`}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          </motion.button>
+                        </ContextMenuTrigger>
+
+                        <ContextMenuContent
+                          aria-label={`Opções da captura ${idx + 1}`}
+                        >
+                          <ContextMenuItem
+                            onSelect={() => setLightboxIndex(idx)}
+                          >
+                            <Maximize2
+                              className="h-3.5 w-3.5 shrink-0 opacity-80"
+                              strokeWidth={1.85}
+                            />
+                            <span>Ampliar captura</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            onSelect={() => copyToClipboard(shot.full)}
+                          >
+                            <Link2
+                              className="h-3.5 w-3.5 shrink-0 opacity-80"
+                              strokeWidth={1.85}
+                            />
+                            <span>Copiar link da captura</span>
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )}
+          </div>
+
+          {/* Right Quiet Sidebar Column: Personal Goals + Apple Technical Info Table */}
+          <aside className="space-y-8">
+            {/* Objetivos Pessoais (Playthrough Checklist) */}
+            <section aria-labelledby="goals-heading" className="space-y-3.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ListChecks
+                    className="h-4 w-4 text-[var(--text-secondary)]"
+                    strokeWidth={1.85}
+                  />
+                  <h2
+                    id="goals-heading"
+                    className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
+                  >
+                    Objetivos pessoais
+                  </h2>
+                </div>
+                {goals.length > 0 && (
+                  <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                    {completedGoalsCount}/{goals.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 p-3.5 space-y-3">
+                {goals.length > 0 && (
+                  <ul className="space-y-1.5">
+                    <AnimatePresence initial={false}>
+                      {goals.map((goal) => (
+                        <motion.li
+                          key={goal.id}
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.16, ease: APPLE_EASE }}
+                        >
+                          <ContextMenu>
+                            <ContextMenuTrigger asChild>
+                              <div className="group flex items-start gap-2.5 rounded-lg py-1">
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.85 }}
+                                  onClick={() => void handleToggleGoal(goal.id)}
+                                  aria-pressed={goal.completed}
+                                  aria-label={
+                                    goal.completed
+                                      ? `Desmarcar objetivo: ${goal.text}`
+                                      : `Concluir objetivo: ${goal.text}`
+                                  }
+                                  className={cn(
+                                    'mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer',
+                                    goal.completed
+                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                      : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--accent)]'
+                                  )}
+                                >
+                                  {goal.completed && (
+                                    <Check className="h-3 w-3" strokeWidth={2.6} />
+                                  )}
+                                </motion.button>
+                                <span
+                                  className={cn(
+                                    'flex-1 text-[13.5px] leading-[1.4] transition-colors',
+                                    goal.completed
+                                      ? 'line-through text-[var(--text-tertiary)]'
+                                      : 'text-[var(--text-primary)]'
+                                  )}
+                                >
+                                  {goal.text}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteGoal(goal.id)}
+                                  aria-label={`Remover objetivo: ${goal.text}`}
+                                  className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-7 w-7 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:text-[var(--danger)] transition-opacity cursor-pointer"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </ContextMenuTrigger>
+
+                            <ContextMenuContent aria-label="Opções do objetivo">
+                              <ContextMenuItem
+                                onSelect={() => void handleToggleGoal(goal.id)}
+                              >
+                                {goal.completed ? (
+                                  <RotateCcw
+                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                    strokeWidth={1.85}
+                                  />
+                                ) : (
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                    strokeWidth={2}
+                                  />
+                                )}
+                                <span>
+                                  {goal.completed
+                                    ? 'Reabrir objetivo'
+                                    : 'Concluir objetivo'}
+                                </span>
+                              </ContextMenuItem>
+                              <ContextMenuItem
+                                onSelect={() => copyToClipboard(goal.text)}
+                              >
+                                <Copy
+                                  className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                  strokeWidth={1.85}
+                                />
+                                <span>Copiar objetivo</span>
+                              </ContextMenuItem>
+                              <ContextMenuSeparator />
+                              <ContextMenuItem
+                                destructive
+                                onSelect={() => void handleDeleteGoal(goal.id)}
+                              >
+                                <Trash2
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  strokeWidth={1.85}
+                                />
+                                <span>Remover objetivo</span>
+                              </ContextMenuItem>
+                            </ContextMenuContent>
+                          </ContextMenu>
+                        </motion.li>
+                      ))}
+                    </AnimatePresence>
+                  </ul>
+                )}
+
+                <form onSubmit={handleAddGoal} className="flex items-center gap-2">
+                  <input
+                    id="new-goal-input"
+                    type="text"
+                    value={goalDraft}
+                    onChange={(e) => setGoalDraft(e.target.value)}
+                    placeholder="Adicionar objetivo pessoal..."
+                    aria-label="Adicionar objetivo pessoal"
+                    maxLength={160}
+                    className="h-9 sm:h-8 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="icon"
+                    disabled={addingGoal || !goalDraft.trim()}
+                    aria-label="Salvar objetivo"
+                    className="h-8 w-8 shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                </form>
+              </div>
+            </section>
+
+            {/* Ficha Técnica (Apple Information List) */}
+            <section aria-labelledby="specs-heading" className="space-y-3">
+              <h2
+                id="specs-heading"
+                className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
+              >
+                Informações
+              </h2>
+
+              <dl className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)] text-[13px]">
+                <div className="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--text-tertiary)]">Estúdio</dt>
+                  <dd className="text-right font-medium text-[var(--text-primary)]">
+                    {game.developer}
+                  </dd>
+                </div>
+
+                {steamDetails?.publishers?.length ? (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--text-tertiary)]">Publicadora</dt>
+                    <dd className="text-right text-[var(--text-primary)]">
+                      {steamDetails.publishers.join(', ')}
+                    </dd>
+                  </div>
+                ) : null}
+
+                <div className="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--text-tertiary)]">Lançamento</dt>
+                  <dd className="text-right tabular-nums text-[var(--text-primary)]">
+                    {steamDetails?.releaseDate || game.releaseYear}
+                  </dd>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--text-tertiary)]">Plataforma</dt>
+                  <dd className="text-right text-[var(--text-primary)]">
+                    {game.platform}
+                  </dd>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--text-tertiary)]">Gênero</dt>
+                  <dd className="text-right text-[var(--text-primary)]">
+                    {game.genre}
+                  </dd>
+                </div>
+
+                {steamDetails?.categories?.length ? (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 text-[var(--text-tertiary)]">Modos</dt>
+                    <dd className="text-right text-[var(--text-primary)]">
+                      {steamDetails.categories.slice(0, 3).join(' · ')}
+                    </dd>
+                  </div>
+                ) : null}
+
+                {steamDetails?.achievementsTotal ? (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--text-tertiary)]">Conquistas</dt>
+                    <dd className="text-right tabular-nums text-[var(--text-primary)]">
+                      {steamDetails.achievementsTotal} na Steam
+                    </dd>
+                  </div>
+                ) : null}
+
+                <div className="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--text-tertiary)]">Atualizado</dt>
+                  <dd className="text-right text-[var(--text-secondary)]">
+                    {formatDateLong(game.updatedAt)}
+                  </dd>
+                </div>
+              </dl>
+
+              {steamDetails?.storeUrl && (
+                <a
+                  href={steamDetails.storeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isTauriRuntime() && steamDetails.storeUrl) {
+                      e.preventDefault();
+                      void openExternalUrl(steamDetails.storeUrl);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] hover:underline"
+                >
+                  <span>Ver página oficial na Steam</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </section>
+          </aside>
+        </motion.div>
+      </div>
+
+      {/* Screenshot Lightbox */}
+      <AnimatePresence>
+        {lightboxIndex !== null && steamDetails?.screenshots[lightboxIndex] && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Captura ${lightboxIndex + 1} de ${game.title}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: APPLE_EASE }}
+            onClick={() => setLightboxIndex(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 sm:p-8"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxIndex(null)}
+              aria-label="Fechar visualização"
+              className="absolute right-5 top-5 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            {steamDetails.screenshots.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxIndex(
+                      (lightboxIndex - 1 + steamDetails.screenshots.length) %
+                        steamDetails.screenshots.length
+                    );
+                  }}
+                  aria-label="Captura anterior"
+                  className="absolute left-4 sm:left-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxIndex(
+                      (lightboxIndex + 1) % steamDetails.screenshots.length
+                    );
+                  }}
+                  aria-label="Próxima captura"
+                  className="absolute right-4 sm:right-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </>
+            )}
+
+            <motion.img
+              key={steamDetails.screenshots[lightboxIndex].full}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.2, ease: APPLE_EASE }}
+              src={steamDetails.screenshots[lightboxIndex].full}
+              alt={`Captura oficial ${lightboxIndex + 1} de ${game.title}`}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            />
+
+            <p className="absolute bottom-5 text-[12.5px] font-medium text-white/80 tabular-nums">
+              {lightboxIndex + 1} de {steamDetails.screenshots.length}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

@@ -1,0 +1,870 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  ArrowUpDown,
+  Check,
+  EyeOff,
+  LayoutGrid,
+  List,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Sun,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
+import { AuthProvider, useAuth } from '@/src/hooks/useAuth';
+import { useTheme } from '@/src/hooks/useTheme';
+import { useLibrary } from '@/src/hooks/useLibrary';
+import { Sidebar } from '@/src/components/Sidebar';
+import { MobileTabBar } from '@/src/components/MobileTabBar';
+import {
+  COLLECTION_TITLES,
+  Toolbar,
+  type LibraryViewMode,
+} from '@/src/components/Toolbar';
+import { GameCard } from '@/src/components/GameCard';
+import { GameListRow } from '@/src/components/GameListRow';
+import { GameDetailView } from '@/src/components/GameDetailView';
+import { GameFormDialog } from '@/src/components/GameFormDialog';
+import { ImportExportDialog } from '@/src/components/ImportExportDialog';
+import { Button } from '@/src/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from '@/src/components/ui/context-menu';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/src/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/src/components/ui/select';
+import {
+  computeCollectionCounts,
+  filterAndSortGames,
+  getDistinctValues,
+  type GameFormInput,
+  type GameItem,
+  type SidebarCollection,
+  type SortOption,
+} from '@/src/lib/games-logic';
+import { APPLE_EASE, APPLE_TRANSITION_FAST } from '@/src/lib/motion';
+
+function ReplayShell() {
+  const {
+    theme,
+    toggleTheme,
+    reduceTransparency,
+    toggleReduceTransparency,
+  } = useTheme();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const {
+    user,
+    authLoading,
+    authError,
+    signInWithGoogle,
+    signOut,
+    clearAuthError,
+  } = useAuth();
+  const {
+    games,
+    loading,
+    error,
+    addGame,
+    updateGame,
+    deleteGame,
+    importGames,
+    exportLibraryJson,
+    exportLibraryCsv,
+  } = useLibrary();
+
+  const [activeCollection, setActiveCollection] =
+    useState<SidebarCollection>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('all');
+  const [genreFilter, setGenreFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<SortOption>('updated');
+
+  const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [formPreset, setFormPreset] = useState<Partial<GameFormInput> | null>(null);
+  const [importExportOpen, setImportExportOpen] = useState(false);
+  const [editingGame, setEditingGame] = useState<GameItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<GameItem | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('replay_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(() => {
+    if (typeof window === 'undefined') return 'grid';
+    try {
+      return window.localStorage.getItem('replay_view_mode') === 'list'
+        ? 'list'
+        : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'replay_sidebar_collapsed',
+        String(sidebarCollapsed)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('replay_view_mode', viewMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSelectedGameId(null);
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable;
+
+      if (e.key === '/' && !isEditable && !formOpen && !importExportOpen) {
+        e.preventDefault();
+        setSelectedGameId(null);
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [formOpen, importExportOpen]);
+
+  const counts = useMemo(() => computeCollectionCounts(games), [games]);
+  const platforms = useMemo(
+    () => getDistinctValues(games, 'platform'),
+    [games]
+  );
+  const genres = useMemo(() => getDistinctValues(games, 'genre'), [games]);
+
+  const visibleGames = useMemo(
+    () =>
+      filterAndSortGames(games, {
+        collection: activeCollection,
+        query: searchQuery,
+        platform: platformFilter,
+        genre: genreFilter,
+        sortBy,
+      }),
+    [games, activeCollection, searchQuery, platformFilter, genreFilter, sortBy]
+  );
+
+  const selectedGame = useMemo(
+    () => games.find((item) => item.id === selectedGameId) ?? null,
+    [games, selectedGameId]
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    platformFilter !== 'all' ||
+    genreFilter !== 'all' ||
+    activeCollection !== 'all';
+
+  const handleSelectCollection = (collection: SidebarCollection) => {
+    setActiveCollection(collection);
+    setSelectedGameId(null);
+  };
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setPlatformFilter('all');
+    setGenreFilter('all');
+    setActiveCollection('all');
+  };
+
+  const handleOpenNewGame = () => {
+    setEditingGame(null);
+    setFormPreset(null);
+    setFormOpen(true);
+  };
+
+  const handleOpenNewGameWithPreset = (preset: Partial<GameFormInput>) => {
+    setEditingGame(null);
+    setFormPreset(preset);
+    setFormOpen(true);
+  };
+
+  const handleOpenEditGame = (game: GameItem) => {
+    setEditingGame(game);
+    setFormPreset(null);
+    setFormOpen(true);
+  };
+
+  const handleSaveForm = async (input: GameFormInput) => {
+    if (editingGame) {
+      await updateGame(editingGame.id, input);
+    } else {
+      const created = await addGame(input);
+      if (selectedGameId !== null) {
+        setSelectedGameId(created.id);
+      }
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const idToDelete = deleteTarget.id;
+    await deleteGame(idToDelete);
+    setDeleteTarget(null);
+    if (selectedGameId === idToDelete) {
+      setSelectedGameId(null);
+    }
+  };
+
+  return (
+    <LayoutGroup>
+      <div className="flex min-h-dvh w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+          activeCollection={activeCollection}
+          onSelectCollection={handleSelectCollection}
+          counts={counts}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenImportExport={() => setImportExportOpen(true)}
+          onOpenNewGameWithPreset={handleOpenNewGameWithPreset}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Toolbar
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+            activeCollection={activeCollection}
+            resultCount={visibleGames.length}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchInputRef={searchInputRef}
+            onOpenNewGame={handleOpenNewGame}
+            onOpenImportExport={() => setImportExportOpen(true)}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            reduceTransparency={reduceTransparency}
+            onToggleReduceTransparency={toggleReduceTransparency}
+            user={user}
+            authLoading={authLoading}
+            onSignIn={signInWithGoogle}
+            onSignOut={signOut}
+            onSelectCollection={handleSelectCollection}
+            selectedGame={selectedGame}
+            onBackToLibrary={() => setSelectedGameId(null)}
+            onToggleFavoriteSelected={
+              selectedGame
+                ? () =>
+                    void updateGame(selectedGame.id, {
+                      isFavorite: !selectedGame.isFavorite,
+                    })
+                : undefined
+            }
+            onEditSelected={
+              selectedGame ? () => handleOpenEditGame(selectedGame) : undefined
+            }
+            onRequestDeleteSelected={
+              selectedGame ? () => setDeleteTarget(selectedGame) : undefined
+            }
+          />
+
+          <main className="flex-1">
+            {(error || authError) && (
+              <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-4">
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--danger)]/25 bg-[var(--danger)]/10 px-4 py-2.5 text-[13px] text-[var(--danger)]"
+                >
+                  <span>{error || authError}</span>
+                  {authError && (
+                    <button
+                      type="button"
+                      onClick={clearAuthError}
+                      aria-label="Fechar aviso"
+                      className="rounded-md p-1 hover:bg-[var(--danger)]/10 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <AnimatePresence mode="wait" initial={false}>
+              {selectedGame ? (
+                <GameDetailView
+                  key={`detail-${selectedGame.id}`}
+                  game={selectedGame}
+                  onUpdate={updateGame}
+                  onEdit={() => handleOpenEditGame(selectedGame)}
+                  onRequestDelete={() => setDeleteTarget(selectedGame)}
+                />
+              ) : (
+                <motion.div
+                  key="library-view"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={APPLE_TRANSITION_FAST}
+                >
+                  <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                      <div className="mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7">
+                        {/* Mobile Search Input (16px prevents iOS Safari auto-zoom) */}
+                        <div className="relative md:hidden">
+                          <Search
+                            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
+                            strokeWidth={1.85}
+                          />
+                          <input
+                            type="search"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Buscar jogos, estúdios ou notas"
+                            aria-label="Buscar na biblioteca"
+                            className="h-10 w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
+                          />
+                          {searchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setSearchQuery('')}
+                              aria-label="Limpar busca"
+                              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)]"
+                            >
+                              <X className="h-3.5 w-3.5" strokeWidth={2.3} />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Apple Music-Style Content Header + Compact macOS 27 Popup Controls */}
+                        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
+                          <div className="hidden lg:flex items-baseline gap-2.5 min-w-0">
+                            <AnimatePresence mode="wait" initial={false}>
+                              <motion.h1
+                                key={activeCollection}
+                                initial={{ opacity: 0, y: 5 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.16, ease: APPLE_EASE }}
+                                className="apple-display truncate text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
+                              >
+                                {COLLECTION_TITLES[activeCollection]}
+                              </motion.h1>
+                            </AnimatePresence>
+                            <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+                              {visibleGames.length}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:flex-wrap sm:justify-end">
+                            <div className="shrink-0 sm:w-[144px]">
+                              <Select
+                                value={platformFilter}
+                                onValueChange={setPlatformFilter}
+                              >
+                                <SelectTrigger
+                                  aria-label="Filtrar por plataforma"
+                                  className={
+                                    platformFilter !== 'all'
+                                      ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                      : undefined
+                                  }
+                                >
+                                  <SelectValue placeholder="Plataforma" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="all">Plataforma</SelectItem>
+                                  {platforms.map((platform) => (
+                                    <SelectItem key={platform} value={platform}>
+                                      {platform}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="shrink-0 sm:w-[132px]">
+                              <Select
+                                value={genreFilter}
+                                onValueChange={setGenreFilter}
+                              >
+                                <SelectTrigger
+                                  aria-label="Filtrar por gênero"
+                                  className={
+                                    genreFilter !== 'all'
+                                      ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                      : undefined
+                                  }
+                                >
+                                  <SelectValue placeholder="Gênero" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="all">Gênero</SelectItem>
+                                  {genres.map((genre) => (
+                                    <SelectItem key={genre} value={genre}>
+                                      {genre}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <SlidersHorizontal
+                                aria-hidden="true"
+                                className="hidden sm:block h-3.5 w-3.5 text-[var(--text-tertiary)]"
+                              />
+                              <div className="sm:w-[154px]">
+                                <Select
+                                  value={sortBy}
+                                  onValueChange={(value) =>
+                                    setSortBy(value as SortOption)
+                                  }
+                                >
+                                  <SelectTrigger aria-label="Ordenar jogos">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="updated">
+                                      Recentes
+                                    </SelectItem>
+                                    <SelectItem value="title">
+                                      Título (A–Z)
+                                    </SelectItem>
+                                    <SelectItem value="rating">
+                                      Melhor avaliação
+                                    </SelectItem>
+                                    <SelectItem value="hours">
+                                      Mais horas jogadas
+                                    </SelectItem>
+                                    <SelectItem value="year">
+                                      Ano de lançamento
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+
+                            <AnimatePresence>
+                              {hasActiveFilters && (
+                                <motion.div
+                                  initial={{ opacity: 0, scale: 0.94 }}
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  exit={{ opacity: 0, scale: 0.94 }}
+                                  transition={{ duration: 0.15, ease: APPLE_EASE }}
+                                  className="shrink-0"
+                                >
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={handleClearFilters}
+                                    className="h-8.5 rounded-full px-3 text-[12.5px] whitespace-nowrap"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    <span>Limpar</span>
+                                  </Button>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </div>
+
+                  {/* Library Grid / Loading / Empty State */}
+                  {loading ? (
+                    <div
+                      aria-label="Carregando biblioteca"
+                      className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3.5 gap-y-6 sm:gap-x-5 sm:gap-y-8"
+                    >
+                      {Array.from({ length: 8 }).map((_, idx) => (
+                        <div key={idx} className="space-y-3 animate-pulse">
+                          <div className="aspect-[2/3] w-full rounded-[14px] bg-[var(--bg-subtle)]" />
+                          <div className="h-4 w-3/4 rounded bg-[var(--bg-subtle)]" />
+                          <div className="h-3 w-1/2 rounded bg-[var(--bg-subtle)]" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : visibleGames.length === 0 ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, ease: APPLE_EASE }}
+                      className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 px-6 py-20 text-center"
+                    >
+                      <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
+                        Nenhum jogo encontrado
+                      </h2>
+                      <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
+                        {hasActiveFilters
+                          ? 'Nenhum título corresponde aos filtros ou busca atual.'
+                          : 'Adicione seu primeiro título para começar a organizar sua coleção pessoal.'}
+                      </p>
+                      <div className="mt-5 flex items-center gap-2.5">
+                        {hasActiveFilters && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={handleClearFilters}
+                          >
+                            Limpar filtros
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="primary"
+                          onClick={handleOpenNewGame}
+                        >
+                          Adicionar jogo
+                        </Button>
+                      </div>
+                    </motion.div>
+                  ) : viewMode === 'list' ? (
+                    <section
+                      aria-label="Lista de jogos"
+                      data-testid="game-list"
+                      className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]"
+                    >
+                      <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_72px] items-center gap-4 px-2.5 py-2 text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                        <span>Título</span>
+                        <span>Plataforma</span>
+                        <span>Status</span>
+                        <span className="text-right">Horas</span>
+                        <span className="text-right">Nota</span>
+                        <span className="sr-only">Ações</span>
+                      </div>
+                      <AnimatePresence mode="popLayout">
+                        {visibleGames.map((game, idx) => (
+                          <GameListRow
+                            key={game.id}
+                            game={game}
+                            index={idx}
+                            onSelect={(item) => setSelectedGameId(item.id)}
+                            onToggleFavorite={(item) =>
+                              void updateGame(item.id, {
+                                isFavorite: !item.isFavorite,
+                              })
+                            }
+                            onEdit={handleOpenEditGame}
+                            onUpdate={updateGame}
+                            onRequestDelete={(item) => setDeleteTarget(item)}
+                            onFilterPlatform={(platform) =>
+                              setPlatformFilter(platform)
+                            }
+                            onFilterGenre={(genre) => setGenreFilter(genre)}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </section>
+                  ) : (
+                    <section
+                      aria-label="Lista de jogos"
+                      data-testid="game-grid"
+                      className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7 sm:gap-x-6 sm:gap-y-9 ${
+                        sidebarCollapsed
+                          ? 'lg:grid-cols-5 xl:grid-cols-6'
+                          : 'xl:grid-cols-5'
+                      }`}
+                    >
+                      <AnimatePresence mode="popLayout">
+                        {visibleGames.map((game, idx) => (
+                          <GameCard
+                            key={game.id}
+                            game={game}
+                            index={idx}
+                            onSelect={(item) => setSelectedGameId(item.id)}
+                            onToggleFavorite={(item) =>
+                              void updateGame(item.id, {
+                                isFavorite: !item.isFavorite,
+                              })
+                            }
+                            onEdit={handleOpenEditGame}
+                            onUpdate={updateGame}
+                            onRequestDelete={(item) => setDeleteTarget(item)}
+                            onFilterPlatform={(platform) =>
+                              setPlatformFilter(platform)
+                            }
+                            onFilterGenre={(genre) => setGenreFilter(genre)}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </section>
+                  )}
+                      </div>
+                    </ContextMenuTrigger>
+
+                    <ContextMenuContent aria-label="Opções da biblioteca">
+                      <ContextMenuItem onSelect={handleOpenNewGame}>
+                        <Plus
+                          className="h-3.5 w-3.5 shrink-0 opacity-80"
+                          strokeWidth={1.85}
+                        />
+                        <span>Adicionar novo jogo</span>
+                      </ContextMenuItem>
+
+                      <ContextMenuItem
+                        onSelect={() =>
+                          setViewMode((prev) =>
+                            prev === 'grid' ? 'list' : 'grid'
+                          )
+                        }
+                      >
+                        {viewMode === 'grid' ? (
+                          <List
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        ) : (
+                          <LayoutGrid
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        )}
+                        <span>
+                          {viewMode === 'grid'
+                            ? 'Exibir como lista'
+                            : 'Exibir como grade'}
+                        </span>
+                      </ContextMenuItem>
+
+                      <ContextMenuSub>
+                        <ContextMenuSubTrigger>
+                          <ArrowUpDown
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                          <span>Ordenar por</span>
+                        </ContextMenuSubTrigger>
+                        <ContextMenuSubContent>
+                          <ContextMenuRadioGroup
+                            value={sortBy}
+                            onValueChange={(value) =>
+                              setSortBy(value as SortOption)
+                            }
+                          >
+                            <ContextMenuRadioItem value="updated">
+                              Recentes
+                            </ContextMenuRadioItem>
+                            <ContextMenuRadioItem value="title">
+                              Título (A–Z)
+                            </ContextMenuRadioItem>
+                            <ContextMenuRadioItem value="rating">
+                              Melhor avaliação
+                            </ContextMenuRadioItem>
+                            <ContextMenuRadioItem value="hours">
+                              Mais horas jogadas
+                            </ContextMenuRadioItem>
+                            <ContextMenuRadioItem value="year">
+                              Ano de lançamento
+                            </ContextMenuRadioItem>
+                          </ContextMenuRadioGroup>
+                        </ContextMenuSubContent>
+                      </ContextMenuSub>
+
+                      {hasActiveFilters && (
+                        <ContextMenuItem onSelect={handleClearFilters}>
+                          <RotateCcw
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                          <span>Limpar filtros</span>
+                        </ContextMenuItem>
+                      )}
+
+                      <ContextMenuSeparator />
+
+                      <ContextMenuItem
+                        onSelect={() => setImportExportOpen(true)}
+                      >
+                        <ArrowLeftRight
+                          className="h-3.5 w-3.5 shrink-0 opacity-80"
+                          strokeWidth={1.85}
+                        />
+                        <span>Importar / Exportar</span>
+                      </ContextMenuItem>
+
+                      <ContextMenuItem onSelect={() => toggleTheme()}>
+                        {theme === 'dark' ? (
+                          <Sun
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        ) : (
+                          <Moon
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        )}
+                        <span>
+                          {theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
+                        </span>
+                      </ContextMenuItem>
+
+                      <ContextMenuItem onSelect={toggleReduceTransparency}>
+                        <EyeOff
+                          className="h-3.5 w-3.5 shrink-0 opacity-80"
+                          strokeWidth={1.85}
+                        />
+                        <span className="flex-1">Reduzir transparência</span>
+                        {reduceTransparency && (
+                          <Check
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 shrink-0 opacity-90"
+                            strokeWidth={2.4}
+                          />
+                        )}
+                      </ContextMenuItem>
+
+                      <ContextMenuItem
+                        onSelect={() => setSidebarCollapsed((prev) => !prev)}
+                      >
+                        {sidebarCollapsed ? (
+                          <PanelLeftOpen
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        ) : (
+                          <PanelLeftClose
+                            className="h-3.5 w-3.5 shrink-0 opacity-80"
+                            strokeWidth={1.85}
+                          />
+                        )}
+                        <span>
+                          {sidebarCollapsed
+                            ? 'Mostrar barra lateral'
+                            : 'Recolher barra lateral'}
+                        </span>
+                        <ContextMenuShortcut>⌘\</ContextMenuShortcut>
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </main>
+        </div>
+
+        <MobileTabBar
+          activeCollection={activeCollection}
+          onSelectCollection={handleSelectCollection}
+        />
+
+        <GameFormDialog
+          open={formOpen}
+          onOpenChange={setFormOpen}
+          editingGame={editingGame}
+          initialPreset={formPreset}
+          onSubmit={handleSaveForm}
+        />
+
+        <ImportExportDialog
+          open={importExportOpen}
+          onOpenChange={setImportExportOpen}
+          existingGames={games}
+          isSignedIn={Boolean(user)}
+          onImportGames={importGames}
+          onExportJson={exportLibraryJson}
+          onExportCsv={exportLibraryCsv}
+        />
+
+        {/* Delete Confirmation Dialog */}
+        <Dialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTarget(null);
+          }}
+        >
+          <DialogContent className="max-w-[400px]">
+            <DialogHeader>
+              <DialogTitle>Excluir da biblioteca?</DialogTitle>
+              <DialogDescription>
+                {deleteTarget
+                  ? `“${deleteTarget.title}” e suas notas pessoais serão removidos permanentemente.`
+                  : ''}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleConfirmDelete}
+              >
+                Excluir jogo
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </LayoutGroup>
+  );
+}
+
+export default function App() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        <ReplayShell />
+      </AuthProvider>
+    </MotionConfig>
+  );
+}

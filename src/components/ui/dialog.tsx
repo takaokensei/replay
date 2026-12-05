@@ -1,0 +1,106 @@
+import * as React from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
+import { cn } from '@/src/lib/utils';
+
+export const Dialog = DialogPrimitive.Root;
+export const DialogTrigger = DialogPrimitive.Trigger;
+export const DialogPortal = DialogPrimitive.Portal;
+export const DialogClose = DialogPrimitive.Close;
+
+export const DialogOverlay = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Overlay>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Overlay
+    ref={ref}
+    className={cn(
+      'apple-overlay fixed inset-0 z-50 bg-black/40 dark:bg-black/65 backdrop-blur-[3px]',
+      className
+    )}
+    {...props}
+  />
+));
+DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
+
+export interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  /** Removes default padding and outer scroll so children can implement Apple-style sticky header + body + sticky footer sheets */
+  flush?: boolean;
+}
+
+export const DialogContent = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Content>,
+  DialogContentProps
+>(({ className, children, flush = false, ...props }, ref) => (
+  <DialogPortal>
+    <DialogOverlay />
+    <DialogPrimitive.Content
+      ref={ref}
+      className={cn(
+        'apple-dialog fixed z-50 bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] shadow-[0_24px_60px_rgba(0,0,0,0.24)] focus:outline-none',
+        // Mobile: native iOS bottom sheet
+        'inset-x-0 bottom-0 top-auto w-full max-h-[92dvh] rounded-t-[24px] rounded-b-none border-b-0',
+        // Desktop: centered macOS sheet
+        'sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-[calc(100%-2rem)] sm:max-w-[560px] sm:max-h-[88dvh] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[20px] sm:border-b',
+        flush
+          ? 'flex flex-col overflow-hidden p-0'
+          : 'overflow-y-auto overscroll-contain px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6',
+        className
+      )}
+      {...props}
+    >
+      {/* iOS Sheet Grabber Handle (mobile only) */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          'sm:hidden flex justify-center shrink-0',
+          flush ? 'pt-2.5 pb-1' : 'pb-3'
+        )}
+      >
+        <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
+      </div>
+
+      {children}
+
+      <DialogPrimitive.Close
+        aria-label="Fechar janela"
+        className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)]/80 sm:bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+      >
+        <X className="h-4 w-4" />
+      </DialogPrimitive.Close>
+    </DialogPrimitive.Content>
+  </DialogPortal>
+));
+DialogContent.displayName = DialogPrimitive.Content.displayName;
+
+export function DialogHeader({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn('space-y-1 pr-8', className)} {...props} />;
+}
+
+export const DialogTitle = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Title>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Title
+    ref={ref}
+    className={cn('apple-display text-[19px] font-semibold text-[var(--text-primary)]', className)}
+    {...props}
+  />
+));
+DialogTitle.displayName = DialogPrimitive.Title.displayName;
+
+export const DialogDescription = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Description>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Description
+    ref={ref}
+    className={cn('text-[13px] text-[var(--text-secondary)]', className)}
+    {...props}
+  />
+));
+DialogDescription.displayName = DialogPrimitive.Description.displayName;

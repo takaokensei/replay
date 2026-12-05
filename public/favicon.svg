@@ -1,0 +1,29 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#42A5FF"/>
+      <stop offset="48%" stop-color="#0071E3"/>
+      <stop offset="100%" stop-color="#003EB8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(22 12) rotate(52) scale(44 38)">
+      <stop offset="0%" stop-color="#D8ECFF" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#7CC2FF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#003EB8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="16" y1="14" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="65%" stop-color="#CFE7FF" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#A6D4FF" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="25" y1="20" x2="43" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#D6ECFF" stop-opacity="0.88"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#glow)"/>
+  <circle cx="32" cy="32" r="20.5" fill="#FFFFFF" fill-opacity="0.11"/>
+  <path d="M46.8 21.8C43.5 16.9 38.1 13.8 31.8 13.8C21.8 13.8 13.8 21.9 13.8 32C13.8 42.1 21.8 50.2 31.8 50.2C41.1 50.2 48.7 43.2 49.7 34.1" stroke="url(#arc)" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M48.4 15.8L48.7 23.1L41.4 22.8" stroke="#FFFFFF" stroke-opacity="0.94" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27.6 23.8C27.6 22.1 29.4 21.05 30.88 21.9L42.85 28.88C44.32 29.74 44.32 31.86 42.85 32.72L30.88 39.7C29.4 40.55 27.6 39.5 27.6 37.8V23.8Z" fill="url(#glass)"/>
+</svg>

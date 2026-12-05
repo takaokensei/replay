@@ -1,0 +1,1010 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronDown,
+  Heart,
+  Loader2,
+  Search,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/src/components/ui/dialog';
+import { Button } from '@/src/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/src/components/ui/select';
+import { GameCover } from '@/src/components/GameCover';
+import { buildApiUrl } from '@/src/lib/api';
+import {
+  COVER_PRESETS,
+  GAME_STATUS_LIST,
+  GENRES,
+  PLATFORMS,
+  STATUS_META,
+  validateGameInput,
+  type CatalogGameDetails,
+  type CatalogSearchResult,
+  type GameFormInput,
+  type GameItem,
+  type GameStatus,
+  type GameValidationErrors,
+} from '@/src/lib/games-logic';
+import {
+  APPLE_EASE,
+  APPLE_SPRING,
+  APPLE_SPRING_SNAPPY,
+  APPLE_TRANSITION_FAST,
+} from '@/src/lib/motion';
+import { cn } from '@/src/lib/utils';
+
+interface GameFormDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editingGame: GameItem | null;
+  initialPreset?: Partial<GameFormInput> | null;
+  onSubmit: (input: GameFormInput) => Promise<void>;
+}
+
+type SheetMode = 'search' | 'details';
+
+const QUICK_SEARCH_SUGGESTIONS = [
+  'Elden Ring',
+  'Cyberpunk 2077',
+  'Hollow Knight',
+  'Portal 2',
+];
+
+const DEFAULT_FORM: GameFormInput = {
+  title: '',
+  developer: '',
+  platform: 'PC',
+  genre: 'RPG',
+  releaseYear: new Date().getFullYear(),
+  status: 'wishlist',
+  rating: null,
+  hoursPlayed: 0,
+  isFavorite: false,
+  coverUrl: 'sleeve:indigo',
+  accentTone: 'indigo',
+  summary: '',
+  notes: '',
+};
+
+export function GameFormDialog({
+  open,
+  onOpenChange,
+  editingGame,
+  initialPreset,
+  onSubmit,
+}: GameFormDialogProps) {
+  const [mode, setMode] = useState<SheetMode>('search');
+  const [form, setForm] = useState<GameFormInput>(DEFAULT_FORM);
+  const [errors, setErrors] = useState<GameValidationErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+  const [selectedFromSteam, setSelectedFromSteam] = useState(false);
+
+  // Live Steam real game catalog search state
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogResults, setCatalogResults] = useState<CatalogSearchResult[]>([]);
+  const [searchingCatalog, setSearchingCatalog] = useState(false);
+  const [loadingDetailsId, setLoadingDetailsId] = useState<number | null>(null);
+  const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingGame) {
+      setForm({
+        title: editingGame.title,
+        developer: editingGame.developer,
+        platform: editingGame.platform,
+        genre: editingGame.genre,
+        releaseYear: editingGame.releaseYear,
+        status: editingGame.status,
+        rating: editingGame.rating,
+        hoursPlayed: editingGame.hoursPlayed,
+        isFavorite: editingGame.isFavorite,
+        coverUrl: editingGame.coverUrl,
+        accentTone: editingGame.accentTone,
+        summary: editingGame.summary,
+        notes: editingGame.notes,
+      });
+      setMode('details');
+      setShowMoreDetails(false);
+      setSelectedFromSteam(false);
+    } else {
+      setForm(initialPreset ? { ...DEFAULT_FORM, ...initialPreset } : DEFAULT_FORM);
+      setMode('search');
+      setShowMoreDetails(false);
+      setSelectedFromSteam(false);
+    }
+    setErrors({});
+    setSubmitError(null);
+    setCatalogQuery('');
+    setCatalogResults([]);
+    setCatalogMessage(null);
+    setLoadingDetailsId(null);
+  }, [open, editingGame, initialPreset]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = catalogQuery.trim();
+    if (trimmed.length < 2) {
+      setCatalogResults([]);
+      setCatalogMessage(null);
+      setSearchingCatalog(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchingCatalog(true);
+      setCatalogMessage(null);
+      try {
+        const res = await fetch(
+          buildApiUrl(`/api/catalog/search?q=${encodeURIComponent(trimmed)}`),
+          { signal: controller.signal }
+        );
+        if (!res.ok) throw new Error('Falha na busca');
+        const data = (await res.json()) as { results?: CatalogSearchResult[] };
+        const items = data.results ?? [];
+        setCatalogResults(items);
+        if (items.length === 0) {
+          setCatalogMessage('Nenhum título encontrado no catálogo Steam.');
+        }
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setCatalogMessage('Não foi possível consultar o catálogo agora.');
+        }
+      } finally {
+        setSearchingCatalog(false);
+      }
+    }, 260);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [catalogQuery, open]);
+
+  const handleSelectCatalogGame = async (result: CatalogSearchResult) => {
+    setLoadingDetailsId(result.appId);
+    setErrors((prev) => ({ ...prev, title: undefined, developer: undefined }));
+
+    setForm((prev) => ({
+      ...prev,
+      title: result.title,
+      coverUrl: result.coverUrl,
+    }));
+
+    try {
+      const res = await fetch(
+        buildApiUrl(`/api/catalog/details/${result.appId}`)
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { details?: CatalogGameDetails };
+        if (data.details) {
+          const d = data.details;
+          setForm((prev) => ({
+            ...prev,
+            title: d.title || prev.title,
+            developer: d.developer || prev.developer,
+            genre: d.genre || prev.genre,
+            releaseYear: d.releaseYear || prev.releaseYear,
+            summary: d.summary || prev.summary,
+            coverUrl: d.coverUrl || prev.coverUrl,
+          }));
+        }
+      }
+    } finally {
+      setLoadingDetailsId(null);
+      setCatalogQuery('');
+      setCatalogResults([]);
+      setSelectedFromSteam(true);
+      setMode('details');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validation = validateGameInput(form);
+    if (Object.keys(validation).length > 0) {
+      setErrors(validation);
+      setMode('details');
+      if (validation.releaseYear || validation.hoursPlayed || validation.coverUrl) {
+        setShowMoreDetails(true);
+      }
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onSubmit(form);
+      onOpenChange(false);
+    } catch (err: unknown) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar o jogo.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const hasExtraInfo =
+    Boolean(form.summary.trim()) ||
+    Boolean(form.notes.trim()) ||
+    form.hoursPlayed > 0;
+
+  const inputBaseClass =
+    'h-10 sm:h-9 w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[16px] sm:text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors hover:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]';
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent flush className="sm:max-w-[520px]">
+        {/* Sticky Apple Sheet Header */}
+        <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 pt-2 pb-4 sm:px-6 sm:pt-5 space-y-3.5">
+          <DialogHeader>
+            <DialogTitle>
+              {editingGame ? 'Editar jogo' : 'Adicionar à biblioteca'}
+            </DialogTitle>
+            <DialogDescription>
+              {editingGame
+                ? 'Atualize status, capa ou informações pessoais deste título.'
+                : mode === 'search'
+                  ? 'Encontre a capa oficial e os dados no catálogo Steam.'
+                  : 'Revise os detalhes essenciais antes de salvar na sua coleção.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {/* Apple Segmented Control: Buscar na Steam | Detalhes */}
+          <div
+            role="tablist"
+            aria-label="Modo de cadastro"
+            className="grid grid-cols-2 rounded-[11px] bg-[var(--bg-subtle)] p-1 border border-[var(--border-hairline)]"
+          >
+            {(
+              [
+                {
+                  id: 'search',
+                  label: editingGame ? 'Buscar capa' : 'Buscar na Steam',
+                },
+                {
+                  id: 'details',
+                  label: editingGame ? 'Detalhes' : 'Manual / Detalhes',
+                },
+              ] as const
+            ).map((tab) => {
+              const active = mode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMode(tab.id)}
+                  className={cn(
+                    'relative h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
+                    active
+                      ? 'text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="game-form-segment"
+                      transition={APPLE_SPRING}
+                      className="absolute inset-0 rounded-[8px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable Sheet Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+          <AnimatePresence mode="wait" initial={false}>
+            {mode === 'search' ? (
+              <motion.div
+                key="sheet-mode-search"
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 8 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
+                className="space-y-4"
+              >
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
+                    strokeWidth={1.9}
+                  />
+                  <input
+                    ref={searchInputRef}
+                    id="catalog-search-input"
+                    type="search"
+                    value={catalogQuery}
+                    onChange={(e) => setCatalogQuery(e.target.value)}
+                    placeholder="Buscar título (ex: Elden Ring, Hades, Portal 2)"
+                    aria-label="Buscar capa e dados no catálogo Steam"
+                    className="h-11 w-full rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors hover:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
+                  />
+                  {searchingCatalog ? (
+                    <Loader2 className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[var(--text-tertiary)]" />
+                  ) : catalogQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogQuery('')}
+                      aria-label="Limpar busca do catálogo"
+                      className="absolute right-3 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                    >
+                      <X className="h-3 w-3" strokeWidth={2.3} />
+                    </button>
+                  ) : null}
+                </div>
+
+                {catalogResults.length > 0 ? (
+                  <ul
+                    role="listbox"
+                    aria-label="Resultados do catálogo Steam"
+                    className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45"
+                  >
+                    {catalogResults.map((item) => (
+                      <li key={item.appId}>
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectCatalogGame(item)}
+                          className="flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <img
+                            src={item.thumbnailUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-10 w-[72px] shrink-0 rounded-lg object-cover bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                              {item.title}
+                            </p>
+                            <p className="text-[12px] text-[var(--text-tertiary)]">
+                              Capa oficial Steam
+                            </p>
+                          </div>
+                          {loadingDetailsId === item.appId ? (
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent)] shrink-0">
+                              Escolher
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : catalogMessage ? (
+                  <div className="rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 px-4 py-6 text-center space-y-2">
+                    <p className="text-[13.5px] text-[var(--text-secondary)]">
+                      {catalogMessage}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (catalogQuery.trim() && !form.title) {
+                          setForm((prev) => ({
+                            ...prev,
+                            title: catalogQuery.trim(),
+                          }));
+                        }
+                        setMode('details');
+                      }}
+                      className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <span>Cadastrar “{catalogQuery.trim()}” manualmente</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/35 px-4 py-6 text-center space-y-4">
+                    <div className="space-y-1">
+                      <p className="text-[14px] font-medium text-[var(--text-primary)]">
+                        Preenchimento automático
+                      </p>
+                      <p className="mx-auto max-w-[34ch] text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                        Digite o nome de qualquer jogo para importar capa em alta
+                        resolução, estúdio, gênero e sinopse.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {QUICK_SEARCH_SUGGESTIONS.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => {
+                            setCatalogQuery(suggestion);
+                            searchInputRef.current?.focus();
+                          }}
+                          className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            ) : (
+              <motion.form
+                id="replay-game-form"
+                key="sheet-mode-details"
+                initial={{ opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -8 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
+                onSubmit={handleSubmit}
+                noValidate
+                className="space-y-5"
+              >
+                {submitError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--danger)]/25 bg-[var(--danger)]/10 px-3.5 py-2.5 text-[13px] text-[var(--danger)]"
+                  >
+                    {submitError}
+                  </div>
+                )}
+
+                {selectedFromSteam && !editingGame && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-active)] px-3.5 py-2 text-[12.5px] text-[var(--accent)]">
+                    <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        Capa e dados preenchidos pelo catálogo Steam
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMode('search')}
+                      className="shrink-0 font-medium underline underline-offset-2 cursor-pointer"
+                    >
+                      Trocar
+                    </button>
+                  </div>
+                )}
+
+                {/* 1. Hero Identity: Cover Preview + Title & Developer */}
+                <div className="flex items-start gap-4">
+                  <div className="w-[80px] sm:w-[88px] shrink-0">
+                    <GameCover
+                      title={form.title || 'Novo jogo'}
+                      developer={form.developer || 'REPLAY'}
+                      releaseYear={form.releaseYear}
+                      coverUrl={form.coverUrl}
+                      accentTone={form.accentTone}
+                      compact
+                      className="rounded-[10px] shadow-[0_6px_18px_rgba(0,0,0,0.14)]"
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="game-title-input"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                      >
+                        Título do jogo
+                      </label>
+                      <input
+                        id="game-title-input"
+                        type="text"
+                        value={form.title}
+                        onChange={(e) => {
+                          setForm((prev) => ({
+                            ...prev,
+                            title: e.target.value,
+                          }));
+                          if (errors.title)
+                            setErrors((prev) => ({ ...prev, title: undefined }));
+                        }}
+                        placeholder="Ex: Metaphor: ReFantazio"
+                        aria-invalid={Boolean(errors.title)}
+                        className={inputBaseClass}
+                      />
+                      {errors.title && (
+                        <p className="text-[12px] text-[var(--danger)]">
+                          {errors.title}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="game-developer-input"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                      >
+                        Estúdio / Desenvolvedora
+                      </label>
+                      <input
+                        id="game-developer-input"
+                        type="text"
+                        value={form.developer}
+                        onChange={(e) => {
+                          setForm((prev) => ({
+                            ...prev,
+                            developer: e.target.value,
+                          }));
+                          if (errors.developer)
+                            setErrors((prev) => ({
+                              ...prev,
+                              developer: undefined,
+                            }));
+                        }}
+                        placeholder="Ex: Atlus"
+                        aria-invalid={Boolean(errors.developer)}
+                        className={inputBaseClass}
+                      />
+                      {errors.developer && (
+                        <p className="text-[12px] text-[var(--danger)]">
+                          {errors.developer}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Apple Grouped Inset List: Core Library Organization */}
+                <div className="space-y-1.5">
+                  <p className="px-1 text-[11.5px] font-semibold text-[var(--text-tertiary)]">
+                    Na sua biblioteca
+                  </p>
+                  <div className="divide-y divide-[var(--border-hairline)] rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
+                    {/* Status Row */}
+                    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                      <label
+                        htmlFor="game-status-select"
+                        className="text-[13.5px] font-medium text-[var(--text-primary)]"
+                      >
+                        Status
+                      </label>
+                      <div className="w-[178px] sm:w-[196px]">
+                        <Select
+                          value={form.status}
+                          onValueChange={(value) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              status: value as GameStatus,
+                            }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="game-status-select"
+                            className="bg-[var(--bg-surface)]"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {GAME_STATUS_LIST.map((status) => (
+                              <SelectItem key={status} value={status}>
+                                {STATUS_META[status].label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    {/* Platform Row */}
+                    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                      <label
+                        htmlFor="game-platform-select"
+                        className="text-[13.5px] font-medium text-[var(--text-primary)]"
+                      >
+                        Plataforma
+                      </label>
+                      <div className="w-[178px] sm:w-[196px]">
+                        <Select
+                          value={form.platform}
+                          onValueChange={(value) =>
+                            setForm((prev) => ({ ...prev, platform: value }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="game-platform-select"
+                            className="bg-[var(--bg-surface)]"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {PLATFORMS.map((platform) => (
+                              <SelectItem key={platform} value={platform}>
+                                {platform}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    {/* Genre Row */}
+                    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                      <label
+                        htmlFor="game-genre-select"
+                        className="text-[13.5px] font-medium text-[var(--text-primary)]"
+                      >
+                        Gênero
+                      </label>
+                      <div className="w-[178px] sm:w-[196px]">
+                        <Select
+                          value={form.genre}
+                          onValueChange={(value) =>
+                            setForm((prev) => ({ ...prev, genre: value }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="game-genre-select"
+                            className="bg-[var(--bg-surface)]"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {GENRES.map((genre) => (
+                              <SelectItem key={genre} value={genre}>
+                                {genre}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    {/* Rating & Favorite Row */}
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <motion.button
+                            key={star}
+                            type="button"
+                            whileTap={{ scale: 0.86 }}
+                            transition={APPLE_SPRING_SNAPPY}
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                rating: prev.rating === star ? null : star,
+                              }))
+                            }
+                            aria-label={`${star} estrelas`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Star
+                              className={cn(
+                                'h-[18px] w-[18px] transition-colors',
+                                (form.rating ?? 0) >= star
+                                  ? 'fill-[var(--favorite)] text-[var(--favorite)]'
+                                  : 'text-[var(--text-tertiary)]'
+                              )}
+                              strokeWidth={1.7}
+                            />
+                          </motion.button>
+                        ))}
+                      </div>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.94 }}
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            isFavorite: !prev.isFavorite,
+                          }))
+                        }
+                        aria-pressed={form.isFavorite}
+                        className={cn(
+                          'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors cursor-pointer shrink-0',
+                          form.isFavorite
+                            ? 'border-[var(--danger)]/35 bg-[var(--danger)]/10 text-[var(--danger)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        )}
+                      >
+                        <Heart
+                          className={cn(
+                            'h-3.5 w-3.5',
+                            form.isFavorite && 'fill-current'
+                          )}
+                        />
+                        <span>Favorito</span>
+                      </motion.button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Progressive Disclosure: Optional Secondary Fields */}
+                <div className="overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30">
+                  <button
+                    type="button"
+                    aria-expanded={showMoreDetails}
+                    onClick={() => setShowMoreDetails((prev) => !prev)}
+                    className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                        Mais detalhes e notas
+                      </p>
+                      <p className="truncate text-[12px] text-[var(--text-tertiary)]">
+                        {hasExtraInfo
+                          ? 'Ano, horas, capa personalizada, resumo e notas'
+                          : 'Opcional · Ano, horas, capa e notas pessoais'}
+                      </p>
+                    </div>
+                    <ChevronDown
+                      className={cn(
+                        'h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform duration-200',
+                        showMoreDetails && 'rotate-180'
+                      )}
+                    />
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showMoreDetails && (
+                      <motion.div
+                        key="optional-fields"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={APPLE_TRANSITION_FAST}
+                        className="overflow-hidden"
+                      >
+                        <div className="space-y-4 border-t border-[var(--border-hairline)] px-3.5 py-4">
+                          {/* Year & Hours */}
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="game-year-input"
+                                className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                              >
+                                Ano de lançamento
+                              </label>
+                              <input
+                                id="game-year-input"
+                                type="number"
+                                min={1970}
+                                max={2032}
+                                value={form.releaseYear}
+                                onChange={(e) =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    releaseYear: Number(e.target.value),
+                                  }))
+                                }
+                                className={cn(inputBaseClass, 'tabular-nums')}
+                              />
+                              {errors.releaseYear && (
+                                <p className="text-[12px] text-[var(--danger)]">
+                                  {errors.releaseYear}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="game-hours-input"
+                                className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                              >
+                                Horas jogadas
+                              </label>
+                              <input
+                                id="game-hours-input"
+                                type="number"
+                                min={0}
+                                max={99999}
+                                value={form.hoursPlayed}
+                                onChange={(e) =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    hoursPlayed: Number(e.target.value),
+                                  }))
+                                }
+                                className={cn(inputBaseClass, 'tabular-nums')}
+                              />
+                              {errors.hoursPlayed && (
+                                <p className="text-[12px] text-[var(--danger)]">
+                                  {errors.hoursPlayed}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Custom Cover URL & Editorial Sleeves */}
+                          <div className="space-y-2">
+                            <label
+                              htmlFor="game-cover-url-input"
+                              className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                            >
+                              URL da capa ou capa editorial
+                            </label>
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                              <input
+                                id="game-cover-url-input"
+                                type="url"
+                                value={
+                                  form.coverUrl &&
+                                  !form.coverUrl.startsWith('sleeve:')
+                                    ? form.coverUrl
+                                    : ''
+                                }
+                                onChange={(e) => {
+                                  const val = e.target.value.trim();
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    coverUrl: val || 'sleeve:indigo',
+                                  }));
+                                  if (errors.coverUrl)
+                                    setErrors((prev) => ({
+                                      ...prev,
+                                      coverUrl: undefined,
+                                    }));
+                                }}
+                                placeholder="https://..."
+                                className={cn(inputBaseClass, 'flex-1')}
+                              />
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {COVER_PRESETS.map((preset) => {
+                                  const selected =
+                                    form.coverUrl === preset.value;
+                                  const bg =
+                                    preset.accentTone === 'emerald'
+                                      ? '#163026'
+                                      : preset.accentTone === 'indigo'
+                                        ? '#1D2233'
+                                        : preset.accentTone === 'crimson'
+                                          ? '#2B191D'
+                                          : '#23201C';
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setForm((prev) => ({
+                                          ...prev,
+                                          coverUrl: preset.value,
+                                          accentTone: preset.accentTone,
+                                        }))
+                                      }
+                                      aria-label={`Escolher ${preset.label}`}
+                                      aria-pressed={selected}
+                                      className={cn(
+                                        'h-9 w-7 rounded-md transition-transform cursor-pointer',
+                                        selected
+                                          ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
+                                          : 'opacity-80 hover:opacity-100'
+                                      )}
+                                      style={{ backgroundColor: bg }}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            {errors.coverUrl && (
+                              <p className="text-[12px] text-[var(--danger)]">
+                                {errors.coverUrl}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Brief Summary */}
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="game-summary-input"
+                              className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                            >
+                              Resumo breve
+                            </label>
+                            <input
+                              id="game-summary-input"
+                              type="text"
+                              value={form.summary}
+                              onChange={(e) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  summary: e.target.value,
+                                }))
+                              }
+                              placeholder="Uma frase sobre o universo ou estilo do jogo"
+                              className={inputBaseClass}
+                            />
+                          </div>
+
+                          {/* Personal Notes */}
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="game-notes-input"
+                              className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                            >
+                              Notas pessoais
+                            </label>
+                            <textarea
+                              id="game-notes-input"
+                              rows={3}
+                              value={form.notes}
+                              onChange={(e) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  notes: e.target.value,
+                                }))
+                              }
+                              placeholder="Impressões, builds, objetivos ou progresso atual..."
+                              className="w-full resize-none rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 text-[16px] sm:text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
+                            />
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </motion.form>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Sticky Apple Sheet Footer */}
+        <div className="shrink-0 flex items-center justify-between sm:justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onOpenChange(false)}
+            className="flex-1 sm:flex-none"
+          >
+            Cancelar
+          </Button>
+
+          {mode === 'search' ? (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => setMode('details')}
+              className="flex-1 sm:flex-none"
+            >
+              <span>
+                {editingGame ? 'Voltar aos detalhes' : 'Preencher manualmente'}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              form="replay-game-form"
+              variant="primary"
+              disabled={submitting}
+              className="flex-1 sm:flex-none"
+            >
+              {submitting
+                ? 'Salvando...'
+                : editingGame
+                  ? 'Salvar alterações'
+                  : 'Adicionar jogo'}
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
