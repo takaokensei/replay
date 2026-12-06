@@ -6,12 +6,13 @@ import {
   Heart,
   LayoutGrid,
 } from 'lucide-react';
-import type { SidebarCollection } from '@/src/lib/games-logic';
+import type { MediaType, SidebarCollection } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
 interface MobileTabBarProps {
+  activeMediaType: MediaType;
   activeCollection: SidebarCollection;
   onSelectCollection: (collection: SidebarCollection) => void;
 }
@@ -30,14 +31,17 @@ const MOBILE_TABS: Array<{
 ];
 
 export function MobileTabBar({
+  activeMediaType,
   activeCollection,
   onSelectCollection,
 }: MobileTabBarProps) {
   const { t } = useI18n();
+  const labels = activeMediaType === 'anime' ? t.animeMobile : t.mobile;
 
   return (
     <nav
       aria-label={t.sidebar.navLabel}
+      data-testid="mobile-tab-bar"
       className="replay-glass-tabbar fixed bottom-0 left-0 right-0 z-40 lg:hidden pb-[env(safe-area-inset-bottom,0px)]"
     >
       <div className="grid h-[58px] grid-cols-5 items-center px-1">
@@ -80,7 +84,7 @@ export function MobileTabBar({
                 />
               </motion.span>
               <span className="text-[10px] font-medium leading-none tracking-[-0.01em] whitespace-nowrap">
-                {t.mobile[tab.labelKey]}
+                {labels[tab.labelKey]}
               </span>
             </motion.button>
           );

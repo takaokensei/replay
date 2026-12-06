@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   EyeOff,
+  Gamepad2,
   Globe,
   Heart,
   LayoutGrid,
@@ -20,6 +21,8 @@ import {
   Search,
   Sun,
   Trash2,
+  Tv,
+  User as UserIcon,
   X,
   XCircle,
 } from 'lucide-react';
@@ -38,7 +41,11 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/src/components/ui/dropdown-menu';
-import type { GameItem, SidebarCollection } from '@/src/lib/games-logic';
+import type {
+  GameItem,
+  MediaType,
+  SidebarCollection,
+} from '@/src/lib/games-logic';
 import type { AppLocale } from '@/src/lib/i18n';
 import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE, APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
@@ -50,6 +57,8 @@ export type LibraryViewMode = 'grid' | 'list';
 interface ToolbarProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  activeMediaType: MediaType;
+  onSelectMediaType: (mediaType: MediaType) => void;
   activeCollection: SidebarCollection;
   resultCount: number;
   viewMode: LibraryViewMode;
@@ -59,6 +68,7 @@ interface ToolbarProps {
   searchInputRef?: RefObject<HTMLInputElement | null>;
   onOpenNewGame: () => void;
   onOpenImportExport: () => void;
+  onOpenProfile: () => void;
   theme: ThemeMode;
   onToggleTheme: (origin?: ThemeTransitionOrigin) => void;
   reduceTransparency: boolean;
@@ -80,6 +90,8 @@ interface ToolbarProps {
 export function Toolbar({
   sidebarCollapsed,
   onToggleSidebar,
+  activeMediaType,
+  onSelectMediaType,
   activeCollection,
   resultCount,
   viewMode,
@@ -89,6 +101,7 @@ export function Toolbar({
   searchInputRef,
   onOpenNewGame,
   onOpenImportExport,
+  onOpenProfile,
   theme,
   onToggleTheme,
   reduceTransparency,
@@ -108,6 +121,8 @@ export function Toolbar({
 }: ToolbarProps) {
   const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
     useI18n();
+  const collectionLabels =
+    activeMediaType === 'anime' ? t.animeCollections : t.collections;
 
   const renderLanguagePicker = (className?: string) => (
     <DropdownMenu>
@@ -196,14 +211,22 @@ export function Toolbar({
         <div className="lg:hidden">
           <DropdownMenuItem onSelect={() => onSelectCollection('paused')}>
             <PauseCircle className="h-4 w-4" />
-            <span>{t.collections.paused}</span>
+            <span>{collectionLabels.paused}</span>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => onSelectCollection('dropped')}>
             <XCircle className="h-4 w-4" />
-            <span>{t.collections.dropped}</span>
+            <span>{collectionLabels.dropped}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
         </div>
+
+        <DropdownMenuItem
+          data-testid="menu-view-profile"
+          onSelect={onOpenProfile}
+        >
+          <UserIcon className="h-4 w-4" />
+          <span>{t.profile.viewProfile}</span>
+        </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={onOpenImportExport}>
           <ArrowLeftRight className="h-4 w-4" />
@@ -404,7 +427,11 @@ export function Toolbar({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    aria-label={t.toolbar.moreGameOptions}
+                    aria-label={
+                      selectedGame.mediaType === 'anime'
+                        ? t.media.moreAnimeOptions
+                        : t.toolbar.moreGameOptions
+                    }
                     className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-primary)]/85 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   >
                     <MoreHorizontal className="h-4 w-4" strokeWidth={2} />
@@ -429,7 +456,11 @@ export function Toolbar({
                     onSelect={onRequestDeleteSelected}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>{t.toolbar.deleteGame}</span>
+                    <span>
+                      {selectedGame.mediaType === 'anime'
+                        ? t.media.deleteAnime
+                        : t.toolbar.deleteGame}
+                    </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -477,15 +508,51 @@ export function Toolbar({
             )}
           </AnimatePresence>
 
-          {/* Mobile Title Row */}
+          {/* Mobile Title + Compact Media Switcher */}
           <div className="flex items-center gap-2 lg:hidden min-w-0">
             <ReplayLogo size={26} />
-            <span className="apple-display truncate text-[17px] font-semibold text-[var(--text-primary)]">
-              {t.collections[activeCollection]}
+            <span className="apple-display truncate text-[16.5px] font-semibold text-[var(--text-primary)]">
+              {collectionLabels[activeCollection]}
             </span>
             <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums shrink-0">
               {resultCount}
             </span>
+            <div
+              role="tablist"
+              aria-label={t.media.switcherAria}
+              className="ml-1 inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 shrink-0"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeMediaType === 'game'}
+                aria-label={t.media.games}
+                onClick={() => onSelectMediaType('game')}
+                className={cn(
+                  'inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  activeMediaType === 'game'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--text-tertiary)]'
+                )}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeMediaType === 'anime'}
+                aria-label={t.media.anime}
+                onClick={() => onSelectMediaType('anime')}
+                className={cn(
+                  'inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  activeMediaType === 'anime'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--text-tertiary)]'
+                )}
+              >
+                <Tv className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -557,7 +624,11 @@ export function Toolbar({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={t.toolbar.searchPlaceholder}
+              placeholder={
+                activeMediaType === 'anime'
+                  ? t.media.searchAnimePlaceholder
+                  : t.toolbar.searchPlaceholder
+              }
               aria-label={t.toolbar.searchAria}
               className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
             />
@@ -588,7 +659,9 @@ export function Toolbar({
             className="replay-primary-pill inline-flex h-[38px] items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-4 w-4" strokeWidth={2.25} />
-            <span className="hidden sm:inline">{t.toolbar.newGame}</span>
+            <span className="hidden sm:inline">
+              {activeMediaType === 'anime' ? t.media.newAnime : t.toolbar.newGame}
+            </span>
             <span className="sm:hidden">{t.toolbar.newGameShort}</span>
           </motion.button>
 

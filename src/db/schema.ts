@@ -37,6 +37,10 @@ export const games = pgTable('games', {
   sessionsJson: text('sessions_json').notNull().default('[]'),
   goalsJson: text('goals_json').notNull().default('[]'),
   achievementsJson: text('achievements_json').notNull().default('[]'),
+  mediaType: text('media_type').notNull().default('game'),
+  episodesWatched: integer('episodes_watched').notNull().default(0),
+  totalEpisodes: integer('total_episodes'),
+  externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

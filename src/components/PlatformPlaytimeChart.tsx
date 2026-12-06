@@ -13,6 +13,7 @@ import {
 import {
   computeHoursByPlatform,
   type GameItem,
+  type MediaType,
   type PlatformHoursDatum,
 } from '@/src/lib/games-logic';
 import { interpolate } from '@/src/lib/i18n';
@@ -21,19 +22,24 @@ import { useI18n } from '@/src/hooks/useI18n';
 interface PlatformPlaytimeChartProps {
   games: GameItem[];
   currentPlatform: string;
+  mediaType?: MediaType;
 }
 
 interface CustomTooltipProps {
   active?: boolean;
   payload?: Array<{ payload: PlatformHoursDatum }>;
+  isAnime?: boolean;
 }
 
-function PlaytimeTooltip({ active, payload }: CustomTooltipProps) {
+function PlaytimeTooltip({ active, payload, isAnime }: CustomTooltipProps) {
   const { t } = useI18n();
   if (!active || !payload?.length) return null;
   const item = payload[0].payload;
-  const unit =
-    item.gameCount === 1
+  const unit = isAnime
+    ? item.gameCount === 1
+      ? t.media.animeUnitSingular
+      : t.media.animeUnitPlural
+    : item.gameCount === 1
       ? t.sidebar.gamesUnitSingular
       : t.sidebar.gamesUnitPlural;
 
@@ -41,7 +47,10 @@ function PlaytimeTooltip({ active, payload }: CustomTooltipProps) {
     <div className="replay-glass-popover rounded-xl px-3 py-2 text-[12.5px] shadow-lg">
       <p className="font-semibold text-[var(--text-primary)]">{item.platform}</p>
       <p className="mt-0.5 font-medium text-[var(--accent)] tabular-nums">
-        {item.hours} {t.platformChart.hoursLabel}
+        {item.hours}{' '}
+        {isAnime
+          ? t.platformChart.animeHoursLabel
+          : t.platformChart.hoursLabel}
       </p>
       <p className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
         {interpolate(t.platformChart.gamesInPlatform, {
@@ -49,7 +58,11 @@ function PlaytimeTooltip({ active, payload }: CustomTooltipProps) {
           unit,
         })}
         {item.isCurrentPlatform
-          ? ` · ${t.platformChart.currentPlatformBadge}`
+          ? ` · ${
+              isAnime
+                ? t.platformChart.animeCurrentBadge
+                : t.platformChart.currentPlatformBadge
+            }`
           : ''}
       </p>
     </div>
@@ -59,8 +72,10 @@ function PlaytimeTooltip({ active, payload }: CustomTooltipProps) {
 export function PlatformPlaytimeChart({
   games,
   currentPlatform,
+  mediaType = 'game',
 }: PlatformPlaytimeChartProps) {
   const { t } = useI18n();
+  const isAnime = mediaType === 'anime';
 
   const data = useMemo(
     () => computeHoursByPlatform(games, currentPlatform),
@@ -88,7 +103,9 @@ export function PlatformPlaytimeChart({
             id="platform-playtime-heading"
             className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
           >
-            {t.platformChart.sectionTitle}
+            {isAnime
+              ? t.platformChart.animeSectionTitle
+              : t.platformChart.sectionTitle}
           </h2>
         </div>
 
@@ -103,7 +120,11 @@ export function PlatformPlaytimeChart({
 
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
-          <span>{t.platformChart.subtitle}</span>
+          <span>
+            {isAnime
+              ? t.platformChart.animeSubtitle
+              : t.platformChart.subtitle}
+          </span>
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
             <span
               aria-hidden="true"
@@ -115,14 +136,16 @@ export function PlatformPlaytimeChart({
 
         {data.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-[var(--text-tertiary)]">
-            {t.platformChart.emptyState}
+            {isAnime
+              ? t.platformChart.animeEmptyState
+              : t.platformChart.emptyState}
           </p>
         ) : (
           <div className="h-[220px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={data}
-                margin={{ top: 10, right: 12, left: -12, bottom: 4 }}
+                margin={{ top: 10, right: 12, left: 4, bottom: 4 }}
                 barCategoryGap="24%"
               >
                 <CartesianGrid
@@ -147,12 +170,16 @@ export function PlatformPlaytimeChart({
                     fill: 'var(--text-tertiary)',
                     fontSize: 11.5,
                   }}
-                  tickFormatter={(value: number) => `${value}h`}
-                  width={46}
+                  tickFormatter={(value: number) =>
+                    value >= 10000
+                      ? `${Math.round(value / 1000)}kh`
+                      : `${value}h`
+                  }
+                  width={58}
                 />
                 <Tooltip
                   cursor={{ fill: 'var(--bg-hover)', radius: 8 }}
-                  content={<PlaytimeTooltip />}
+                  content={<PlaytimeTooltip isAnime={isAnime} />}
                 />
                 <Bar
                   dataKey="hours"

@@ -1,3 +1,7 @@
+export type MediaType = 'game' | 'anime';
+
+export const MEDIA_TYPES: readonly MediaType[] = ['game', 'anime'] as const;
+
 export type GameStatus =
   | 'playing'
   | 'completed'
@@ -99,6 +103,10 @@ export interface GameItem {
   sessions: GameSession[];
   goals: GameGoal[];
   achievements: GameAchievement[];
+  mediaType?: MediaType;
+  episodesWatched?: number;
+  totalEpisodes?: number | null;
+  externalId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -120,6 +128,10 @@ export interface GameFormInput {
   sessions?: GameSession[];
   goals?: GameGoal[];
   achievements?: GameAchievement[];
+  mediaType?: MediaType;
+  episodesWatched?: number;
+  totalEpisodes?: number | null;
+  externalId?: string | null;
 }
 
 export interface GameFilterState {
@@ -128,6 +140,7 @@ export interface GameFilterState {
   platform: string;
   genre: string;
   sortBy: SortOption;
+  mediaType?: MediaType | 'all';
 }
 
 export interface GameValidationErrors {
@@ -199,6 +212,15 @@ export const PLATFORMS = [
   'macOS',
 ] as const;
 
+export const ANIME_PLATFORMS = [
+  'Crunchyroll',
+  'Netflix',
+  'Prime Video',
+  'HIDIVE',
+  'Blu-ray',
+  'MyAnimeList',
+] as const;
+
 export const GENRES = [
   'RPG',
   'Ação',
@@ -210,12 +232,308 @@ export const GENRES = [
   'Mistério',
 ] as const;
 
+export const ANIME_GENRES = [
+  'Fantasia',
+  'Ficção Científica',
+  'Drama',
+  'Ação',
+  'Aventura',
+  'Slice of Life',
+  'Mistério',
+  'Comédia',
+] as const;
+
 export interface CatalogSearchResult {
   appId: number;
   title: string;
   coverUrl: string;
   fallbackCoverUrl: string;
   thumbnailUrl: string;
+}
+
+export interface AnimeCatalogSearchResult {
+  malId: number;
+  title: string;
+  titleJapanese?: string | null;
+  coverUrl: string;
+  thumbnailUrl: string;
+  studio: string;
+  genre: string;
+  releaseYear: number;
+  totalEpisodes: number | null;
+  score: number | null;
+  summary: string;
+  malUrl: string;
+}
+
+export interface AnimeCharacterVoiceActor {
+  id: number;
+  name: string;
+  nativeName: string | null;
+  imageUrl: string | null;
+  language: string;
+}
+
+export interface AnimeCharacterItem {
+  id: number;
+  name: string;
+  nativeName?: string | null;
+  alternativeNames?: string[];
+  role: 'MAIN' | 'SUPPORTING';
+  imageUrl: string | null;
+  largeImageUrl?: string | null;
+  description?: string | null;
+  age?: string | null;
+  gender?: string | null;
+  bloodType?: string | null;
+  birthMonth?: number | null;
+  birthDay?: number | null;
+  favourites?: number | null;
+  siteUrl?: string | null;
+  voiceActor?: AnimeCharacterVoiceActor | null;
+}
+
+export interface ParsedCharacterDescription {
+  paragraphs: string[];
+  spoilers: string[];
+}
+
+/**
+ * Safely normalizes AniList markdown/plain character descriptions into clean
+ * readable paragraphs and separates `~!spoiler!~` blocks so spoilers are never
+ * revealed unexpectedly and no raw HTML is ever injected.
+ */
+export function parseAniListDescription(
+  raw: string | null | undefined
+): ParsedCharacterDescription {
+  if (!raw || typeof raw !== 'string') {
+    return { paragraphs: [], spoilers: [] };
+  }
+
+  const spoilers: string[] = [];
+
+  const cleanText = (input: string) =>
+    input
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?[^>]+(>|$)/g, '')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+      .replace(/__(.*?)__/gs, '$1')
+      .replace(/\*\*(.*?)\*\*/gs, '$1')
+      .replace(/(^|\s)_(.*?)_(?=\s|[.,!?;:]|$)/gs, '$1$2')
+      .replace(/(^|\s)\*(.*?)\*(?=\s|[.,!?;:]|$)/gs, '$1$2')
+      .replace(/~~(.*?)~~/gs, '$1')
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;|&apos;/g, "'")
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+  const withoutSpoilers = raw.replace(/~!([\s\S]*?)!~/g, (_match, inner: string) => {
+    const cleaned = cleanText(inner);
+    if (cleaned) spoilers.push(cleaned);
+    return '\n';
+  });
+
+  const mainCleaned = cleanText(withoutSpoilers);
+  const paragraphs = mainCleaned
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\n/g, ' ').replace(/\s{2,}/g, ' ').trim())
+    .filter(Boolean);
+
+  return { paragraphs, spoilers };
+}
+
+/**
+ * Normalizes a character name for cross-matching MyAnimeList ("Last, First")
+ * and AniList ("First Last") character records.
+ */
+export function normalizeCharacterNameKey(rawName: string): string {
+  const cleaned = rawName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/,/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.split(/\s+/).filter(Boolean).sort().join(' ');
+}
+
+/**
+ * Sorts characters by official MyAnimeList favorites descending (when matched
+ * from Jikan/MAL), gracefully falling back to AniList favorites descending.
+ */
+export function sortAnimeCharactersByMalFavorites(
+  characters: AnimeCharacterItem[],
+  malFavoritesByNormalizedName: ReadonlyMap<string, number>,
+  limit = 6
+): AnimeCharacterItem[] {
+  const ranked = characters.map((character, originalIndex) => {
+    const key = normalizeCharacterNameKey(character.name);
+    const malFav = key ? malFavoritesByNormalizedName.get(key) : undefined;
+    return {
+      character,
+      originalIndex,
+      hasMalFav: typeof malFav === 'number',
+      malFav: typeof malFav === 'number' ? malFav : -1,
+      alFav: typeof character.favourites === 'number' ? character.favourites : -1,
+    };
+  });
+
+  ranked.sort((a, b) => {
+    if (a.hasMalFav && b.hasMalFav && a.malFav !== b.malFav) {
+      return b.malFav - a.malFav;
+    }
+    if (a.hasMalFav !== b.hasMalFav) {
+      return a.hasMalFav ? -1 : 1;
+    }
+    if (a.alFav !== b.alFav) {
+      return b.alFav - a.alFav;
+    }
+    return a.originalIndex - b.originalIndex;
+  });
+
+  return ranked.slice(0, limit).map((item) => item.character);
+}
+
+export interface AnimeDetailsPayload {
+  malId: number;
+  bannerUrl: string | null;
+  nativeTitle?: string | null;
+  studio: string | null;
+  releaseYear: number | null;
+  season?: string | null;
+  format?: string | null;
+  durationMinutes?: number | null;
+  airingStatus?: string | null;
+  sourceMaterial?: string | null;
+  summary: string;
+  averageScore: number | null;
+  malScore?: number | null;
+  totalEpisodes: number | null;
+  genres: string[];
+  characters?: AnimeCharacterItem[];
+  malUrl: string;
+}
+
+/**
+ * Formats a MyAnimeList 0–10 score to two decimal places with comma separator
+ * (e.g. 9.2 -> "9,20", 8.74 -> "8,74"). Returns null for invalid/missing values.
+ */
+export function formatMalScore(score: number | null | undefined): string | null {
+  if (typeof score !== 'number' || !Number.isFinite(score) || score <= 0 || score > 10) {
+    return null;
+  }
+  return score.toFixed(2).replace('.', ',');
+}
+
+export interface AnimeProgressMetrics {
+  watchedEpisodes: number;
+  totalEpisodes: number | null;
+  remainingEpisodes: number | null;
+  percent: number | null;
+  minutesPerEpisode: number;
+  watchedMinutes: number;
+  remainingMinutes: number | null;
+  totalMinutes: number | null;
+  isComplete: boolean;
+}
+
+export function computeAnimeProgressMetrics(params: {
+  episodesWatched?: number | null;
+  totalEpisodes?: number | null;
+  durationMinutes?: number | null;
+}): AnimeProgressMetrics {
+  const minutesPerEpisode =
+    typeof params.durationMinutes === 'number' &&
+    Number.isFinite(params.durationMinutes) &&
+    params.durationMinutes > 0
+      ? Math.round(params.durationMinutes)
+      : 24;
+
+  const totalEpisodes =
+    typeof params.totalEpisodes === 'number' &&
+    Number.isFinite(params.totalEpisodes) &&
+    params.totalEpisodes > 0
+      ? Math.round(params.totalEpisodes)
+      : null;
+
+  const rawWatched =
+    typeof params.episodesWatched === 'number' &&
+    Number.isFinite(params.episodesWatched) &&
+    params.episodesWatched > 0
+      ? Math.round(params.episodesWatched)
+      : 0;
+
+  const watchedEpisodes =
+    totalEpisodes !== null ? Math.min(rawWatched, totalEpisodes) : rawWatched;
+
+  const remainingEpisodes =
+    totalEpisodes !== null ? Math.max(0, totalEpisodes - watchedEpisodes) : null;
+
+  const percent =
+    totalEpisodes !== null
+      ? Math.min(100, Math.round((watchedEpisodes / totalEpisodes) * 100))
+      : null;
+
+  const watchedMinutes = watchedEpisodes * minutesPerEpisode;
+  const remainingMinutes =
+    remainingEpisodes !== null ? remainingEpisodes * minutesPerEpisode : null;
+  const totalMinutes =
+    totalEpisodes !== null ? totalEpisodes * minutesPerEpisode : null;
+
+  return {
+    watchedEpisodes,
+    totalEpisodes,
+    remainingEpisodes,
+    percent,
+    minutesPerEpisode,
+    watchedMinutes,
+    remainingMinutes,
+    totalMinutes,
+    isComplete: totalEpisodes !== null && watchedEpisodes >= totalEpisodes,
+  };
+}
+
+export function formatDurationCompact(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  if (safe === 0) return '0 min';
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (hours === 0) return `${mins} min`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}min`;
+}
+
+/**
+ * Parses MyAnimeList date strings such as "01-09-24" (MM-DD-YY), "10-07-11",
+ * "2011-10-07", or "Oct 7, 2011" into a valid 4-digit release year.
+ */
+export function parseMalDateYear(
+  raw: string | null | undefined,
+  fallbackYear: number = new Date().getFullYear()
+): number {
+  const value = String(raw ?? '').trim();
+  if (!value) return fallbackYear;
+
+  const fourDigit = value.match(/\b(19[7-9]\d|20[0-3]\d)\b/);
+  if (fourDigit) return Number(fourDigit[1]);
+
+  // MAL load.json commonly emits "MM-DD-YY" (e.g., "01-09-24" or "10-07-11")
+  const shortDate = value.match(/^\d{1,2}[-/]\d{1,2}[-/](\d{2})$/);
+  if (shortDate) {
+    const yy = Number(shortDate[1]);
+    const fullYear = yy <= 32 ? 2000 + yy : 1900 + yy;
+    if (fullYear >= 1970 && fullYear <= 2032) {
+      return fullYear;
+    }
+  }
+
+  return fallbackYear;
 }
 
 export interface CatalogScreenshot {
@@ -810,13 +1128,154 @@ export const SEED_GAMES: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
       { id: 'od-g1', text: 'Identificar todos os 60 tripulantes sem dicas', completed: false },
     ],
     achievements: [],
+    mediaType: 'game',
+    episodesWatched: 0,
+    totalEpisodes: null,
+    externalId: null,
   },
 ];
 
-const SEED_BY_TITLE = new Map(SEED_GAMES.map((g) => [g.title, g]));
+export const SEED_ANIME: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
+  {
+    title: 'Sousou no Frieren',
+    developer: 'Madhouse',
+    platform: 'Crunchyroll',
+    genre: 'Fantasia',
+    releaseYear: 2023,
+    status: 'completed',
+    rating: 5,
+    hoursPlayed: 11,
+    isFavorite: true,
+    coverUrl: 'https://cdn.myanimelist.net/images/anime/1015/138006l.jpg',
+    accentTone: 'indigo',
+    summary:
+      'After a ten-year quest to defeat the Demon King, elven mage Frieren begins a quiet journey to understand human memory and passing time.',
+    notes:
+      'Evan Call’s score and Keiichiro Saito’s direction make every quiet episode unforgettable. Ready for Season 2.',
+    sessions: [
+      {
+        id: 'fr-1',
+        date: '2026-11-21T21:30:00.000Z',
+        hours: 2,
+        note: 'Finished the First-Class Mage Exam arc — episodes 25 to 28 are peak animation.',
+      },
+    ],
+    goals: [
+      { id: 'fr-g1', text: 'Finish Season 1 (28 episodes)', completed: true },
+      { id: 'fr-g2', text: 'Rewatch episodes 1–4 with original audio', completed: false },
+    ],
+    achievements: [],
+    mediaType: 'anime',
+    episodesWatched: 28,
+    totalEpisodes: 28,
+    externalId: 'mal:52991',
+  },
+  {
+    title: 'Steins;Gate',
+    developer: 'White Fox',
+    platform: 'Crunchyroll',
+    genre: 'Ficção Científica',
+    releaseYear: 2011,
+    status: 'completed',
+    rating: 5,
+    hoursPlayed: 10,
+    isFavorite: true,
+    coverUrl: 'https://cdn.myanimelist.net/images/anime/1935/127974l.jpg',
+    accentTone: 'stone',
+    summary:
+      'Self-proclaimed mad scientist Rintarou Okabe accidentally builds a microwave capable of sending messages into the past from his Akihabara lab.',
+    notes:
+      'The tonal turn halfway through still hits harder than almost any sci-fi thriller ever made.',
+    sessions: [],
+    goals: [
+      { id: 'sg-g1', text: 'Watch episode 23β before starting Steins;Gate 0', completed: true },
+    ],
+    achievements: [],
+    mediaType: 'anime',
+    episodesWatched: 24,
+    totalEpisodes: 24,
+    externalId: 'mal:9253',
+  },
+  {
+    title: 'Vinland Saga',
+    developer: 'Wit Studio',
+    platform: 'Netflix',
+    genre: 'Drama',
+    releaseYear: 2019,
+    status: 'playing',
+    rating: 5,
+    hoursPlayed: 7,
+    isFavorite: true,
+    coverUrl: 'https://cdn.myanimelist.net/images/anime/1500/103005l.jpg',
+    accentTone: 'emerald',
+    summary:
+      'Raised on tales of Vinland, young Thorfinn grows up amid Viking raids seeking vengeance before questioning what it truly means to be a warrior.',
+    notes:
+      'Askeladd is one of the best-written antagonists in anime. Currently midway through the final arc of Season 1.',
+    sessions: [
+      {
+        id: 'vs-1',
+        date: '2026-11-26T22:00:00.000Z',
+        hours: 1.5,
+        note: 'Watched episodes 15–18 back to back.',
+      },
+    ],
+    goals: [
+      { id: 'vs-g1', text: 'Complete Season 1 before starting Farmland Arc', completed: false },
+    ],
+    achievements: [],
+    mediaType: 'anime',
+    episodesWatched: 18,
+    totalEpisodes: 24,
+    externalId: 'mal:37521',
+  },
+  {
+    title: 'Dungeon Meshi',
+    developer: 'Trigger',
+    platform: 'Netflix',
+    genre: 'Aventura',
+    releaseYear: 2024,
+    status: 'wishlist',
+    rating: null,
+    hoursPlayed: 0,
+    isFavorite: false,
+    coverUrl: 'https://cdn.myanimelist.net/images/anime/1711/142478l.jpg',
+    accentTone: 'amber',
+    summary:
+      'After losing his sister to a red dragon, adventurer Laios leads his party back into the dungeon—surviving by cooking the monsters they encounter.',
+    notes:
+      'Queued for weekend binge after finishing Vinland Saga.',
+    sessions: [],
+    goals: [
+      { id: 'dm-g1', text: 'Start episode 1', completed: false },
+    ],
+    achievements: [],
+    mediaType: 'anime',
+    episodesWatched: 0,
+    totalEpisodes: 24,
+    externalId: 'mal:52701',
+  },
+];
+
+export const ALL_INITIAL_SEEDS: Omit<GameItem, 'id' | 'createdAt' | 'updatedAt'>[] = [
+  ...SEED_GAMES.map((g) => ({
+    ...g,
+    mediaType: 'game' as const,
+    episodesWatched: 0,
+    totalEpisodes: null,
+    externalId: null,
+  })),
+  ...SEED_ANIME,
+];
+
+const SEED_BY_TITLE = new Map(ALL_INITIAL_SEEDS.map((g) => [g.title, g]));
+
+export function getItemMediaType(item: Pick<GameItem, 'mediaType'>): MediaType {
+  return item.mediaType === 'anime' ? 'anime' : 'game';
+}
 
 export function migrateLegacyGameCovers(items: GameItem[]): GameItem[] {
-  return items.map((item) => {
+  const normalized = items.map((item) => {
     const seed = SEED_BY_TITLE.get(item.title);
     const isLegacyLocalAsset =
       typeof item.coverUrl === 'string' &&
@@ -837,17 +1296,47 @@ export function migrateLegacyGameCovers(items: GameItem[]): GameItem[] {
 
     return {
       ...item,
+      mediaType: item.mediaType === 'anime' ? ('anime' as const) : ('game' as const),
+      episodesWatched:
+        typeof item.episodesWatched === 'number' && Number.isFinite(item.episodesWatched)
+          ? Math.max(0, Math.round(item.episodesWatched))
+          : 0,
+      totalEpisodes:
+        typeof item.totalEpisodes === 'number' && Number.isFinite(item.totalEpisodes)
+          ? Math.max(1, Math.round(item.totalEpisodes))
+          : null,
+      externalId: typeof item.externalId === 'string' ? item.externalId : null,
       coverUrl: nextCover,
       sessions: nextSessions,
       goals: nextGoals,
       achievements: nextAchievements,
     };
   });
+
+  // Backfill starter anime samples once for existing local demo users who only had games
+  const hasAnyAnime = normalized.some((item) => getItemMediaType(item) === 'anime');
+  if (!hasAnyAnime && normalized.length > 0) {
+    let maxId = normalized.reduce((m, item) => Math.max(m, item.id), 0);
+    const baseTime = new Date('2026-11-28T16:00:00.000Z').getTime();
+    const seededAnime: GameItem[] = SEED_ANIME.map((anime, idx) => {
+      maxId += 1;
+      const timestamp = new Date(baseTime - idx * 86_400_000).toISOString();
+      return {
+        ...anime,
+        id: maxId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+    });
+    return [...normalized, ...seededAnime];
+  }
+
+  return normalized;
 }
 
 export function createInitialSeedGames(): GameItem[] {
   const baseTime = new Date('2026-11-28T18:00:00.000Z').getTime();
-  return SEED_GAMES.map((game, index) => {
+  return ALL_INITIAL_SEEDS.map((game, index) => {
     const timestamp = new Date(baseTime - index * 86_400_000).toISOString();
     return {
       ...game,
@@ -937,6 +1426,14 @@ export function filterAndSortGames(
   const queryNorm = normalizeText(filters.query);
 
   const filtered = games.filter((game) => {
+    if (
+      filters.mediaType &&
+      filters.mediaType !== 'all' &&
+      getItemMediaType(game) !== filters.mediaType
+    ) {
+      return false;
+    }
+
     if (filters.collection === 'favorites' && !game.isFavorite) {
       return false;
     }
@@ -978,9 +1475,18 @@ export function filterAndSortGames(
         if (rb !== ra) return rb - ra;
         return a.title.localeCompare(b.title, 'pt-BR');
       }
-      case 'hours':
+      case 'hours': {
+        const isAnimeSort =
+          filters.mediaType === 'anime' ||
+          (getItemMediaType(a) === 'anime' && getItemMediaType(b) === 'anime');
+        if (isAnimeSort) {
+          const epA = a.episodesWatched ?? 0;
+          const epB = b.episodesWatched ?? 0;
+          if (epB !== epA) return epB - epA;
+        }
         if (b.hoursPlayed !== a.hoursPlayed) return b.hoursPlayed - a.hoursPlayed;
         return a.title.localeCompare(b.title, 'pt-BR');
+      }
       case 'year':
         if (b.releaseYear !== a.releaseYear) return b.releaseYear - a.releaseYear;
         return a.title.localeCompare(b.title, 'pt-BR');
@@ -1002,6 +1508,7 @@ export interface CollectionCounts {
   paused: number;
   dropped: number;
   totalHours: number;
+  totalEpisodes: number;
 }
 
 export function computeCollectionCounts(games: GameItem[]): CollectionCounts {
@@ -1014,12 +1521,14 @@ export function computeCollectionCounts(games: GameItem[]): CollectionCounts {
     paused: 0,
     dropped: 0,
     totalHours: 0,
+    totalEpisodes: 0,
   };
 
   for (const game of games) {
     if (game.isFavorite) counts.favorites += 1;
     counts[game.status] += 1;
     counts.totalHours += game.hoursPlayed;
+    counts.totalEpisodes += Math.max(0, game.episodesWatched ?? 0);
   }
 
   return counts;
@@ -1052,6 +1561,12 @@ export function shortenPlatformLabel(platform: string): string {
     'Steam Deck': 'Steam Deck',
     macOS: 'macOS',
     PC: 'PC',
+    Crunchyroll: 'Crunchyroll',
+    Netflix: 'Netflix',
+    'Prime Video': 'Prime',
+    HIDIVE: 'HIDIVE',
+    'Blu-ray': 'Blu-ray',
+    MyAnimeList: 'MAL',
   };
   return map[platform] ?? (platform.length > 12 ? `${platform.slice(0, 11)}…` : platform);
 }
@@ -1083,4 +1598,100 @@ export function computeHoursByPlatform(
       if (b.hours !== a.hours) return b.hours - a.hours;
       return a.platform.localeCompare(b.platform);
     });
+}
+
+export interface ProfileStats {
+  totalItems: number;
+  gamesCount: number;
+  animeCount: number;
+  gamesCompleted: number;
+  animeCompleted: number;
+  favoritesCount: number;
+  totalHours: number;
+  totalEpisodesWatched: number;
+  totalAchievements: number;
+  averageRating: number | null;
+  topPlatform: string | null;
+  topGenre: string | null;
+  recentFavorites: GameItem[];
+}
+
+export function computeProfileStats(items: GameItem[]): ProfileStats {
+  let gamesCount = 0;
+  let animeCount = 0;
+  let gamesCompleted = 0;
+  let animeCompleted = 0;
+  let favoritesCount = 0;
+  let totalHours = 0;
+  let totalEpisodesWatched = 0;
+  let totalAchievements = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+
+  const platformFreq = new Map<string, number>();
+  const genreFreq = new Map<string, number>();
+
+  for (const item of items) {
+    const media = getItemMediaType(item);
+    if (media === 'anime') {
+      animeCount += 1;
+      if (item.status === 'completed') animeCompleted += 1;
+      totalEpisodesWatched += Math.max(0, item.episodesWatched ?? 0);
+    } else {
+      gamesCount += 1;
+      if (item.status === 'completed') gamesCompleted += 1;
+      totalHours += Math.max(0, item.hoursPlayed);
+    }
+
+    if (item.isFavorite) favoritesCount += 1;
+    totalAchievements += Array.isArray(item.achievements)
+      ? item.achievements.length
+      : 0;
+
+    if (typeof item.rating === 'number' && item.rating >= 1 && item.rating <= 5) {
+      ratingSum += item.rating;
+      ratingCount += 1;
+    }
+
+    if (item.platform) {
+      platformFreq.set(item.platform, (platformFreq.get(item.platform) ?? 0) + 1);
+    }
+    if (item.genre) {
+      genreFreq.set(item.genre, (genreFreq.get(item.genre) ?? 0) + 1);
+    }
+  }
+
+  const pickTop = (map: Map<string, number>): string | null => {
+    let bestKey: string | null = null;
+    let bestCount = 0;
+    for (const [k, v] of map.entries()) {
+      if (v > bestCount) {
+        bestKey = k;
+        bestCount = v;
+      }
+    }
+    return bestKey;
+  };
+
+  const recentFavorites = items
+    .filter((i) => i.isFavorite)
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .slice(0, 4);
+
+  return {
+    totalItems: items.length,
+    gamesCount,
+    animeCount,
+    gamesCompleted,
+    animeCompleted,
+    favoritesCount,
+    totalHours: Math.round(totalHours),
+    totalEpisodesWatched,
+    totalAchievements,
+    averageRating:
+      ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : null,
+    topPlatform: pickTop(platformFreq),
+    topGenre: pickTop(genreFreq),
+    recentFavorites,
+  };
 }

@@ -40,7 +40,7 @@ import {
   type GameStatus,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
+import { APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
 interface GameListRowProps {
@@ -60,7 +60,6 @@ interface GameListRowProps {
 
 export function GameListRow({
   game,
-  index = 0,
   onSelect,
   onToggleFavorite,
   onEdit,
@@ -70,8 +69,11 @@ export function GameListRow({
   onFilterGenre,
 }: GameListRowProps) {
   const { t, format, translateGenre } = useI18n();
+  const isAnime = game.mediaType === 'anime';
   const statusInfo = STATUS_META[game.status];
-  const localizedStatus = t.statuses[game.status];
+  const localizedStatus = isAnime
+    ? t.animeStatuses[game.status]
+    : t.statuses[game.status];
   const localizedGenre = translateGenre(game.genre);
 
   const handleCopyTitle = () => {
@@ -85,18 +87,7 @@ export function GameListRow({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <motion.div
-          layout="position"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, transition: { duration: 0.12 } }}
-          transition={{
-            duration: 0.18,
-            delay: Math.min(index, 10) * 0.018,
-            ease: APPLE_EASE,
-          }}
-          className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_auto] items-center gap-3 sm:gap-4 rounded-[12px] px-2.5 py-2 transition-colors hover:bg-[var(--bg-hover)]"
-        >
+        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_auto] items-center gap-3 sm:gap-4 rounded-[12px] px-2.5 py-2 transition-colors hover:bg-[var(--bg-hover)]">
           {/* Cover thumbnail + Title + Studio */}
           <button
             type="button"
@@ -148,11 +139,17 @@ export function GameListRow({
             <span className="truncate">{localizedStatus.shortLabel}</span>
           </div>
 
-          {/* Hours */}
+          {/* Hours or Episodes */}
           <div className="hidden sm:block text-right text-[12.5px] text-[var(--text-secondary)] tabular-nums">
-            {game.hoursPlayed > 0
-              ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
-              : '—'}
+            {isAnime
+              ? game.totalEpisodes
+                ? `${game.episodesWatched ?? 0}/${game.totalEpisodes} ${t.media.episodesShort}`
+                : (game.episodesWatched ?? 0) > 0
+                  ? `${game.episodesWatched} ${t.media.episodesShort}`
+                  : '—'
+              : game.hoursPlayed > 0
+                ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
+                : '—'}
           </div>
 
           {/* Rating */}
@@ -229,13 +226,22 @@ export function GameListRow({
                 {onUpdate && (
                   <DropdownMenuItem
                     onSelect={() =>
-                      void onUpdate(game.id, {
-                        hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                      })
+                      isAnime
+                        ? void onUpdate(game.id, {
+                            episodesWatched: Math.min(
+                              game.totalEpisodes ?? 99999,
+                              (game.episodesWatched ?? 0) + 1
+                            ),
+                          })
+                        : void onUpdate(game.id, {
+                            hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                          })
                     }
                   >
                     <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-                    <span>{t.gameActions.addOneHour}</span>
+                    <span>
+                      {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
+                    </span>
                   </DropdownMenuItem>
                 )}
                 {onRequestDelete && (
@@ -246,14 +252,16 @@ export function GameListRow({
                       onSelect={() => onRequestDelete(game)}
                     >
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                      <span>{t.toolbar.deleteGame}</span>
+                      <span>
+                        {isAnime ? t.media.deleteAnime : t.toolbar.deleteGame}
+                      </span>
                     </DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-        </motion.div>
+        </div>
       </ContextMenuTrigger>
 
       <ContextMenuContent
@@ -307,7 +315,9 @@ export function GameListRow({
                           STATUS_META[status].dotClass
                         )}
                       />
-                      <span>{t.statuses[status].label}</span>
+                      <span>
+                        {(isAnime ? t.animeStatuses : t.statuses)[status].label}
+                      </span>
                     </ContextMenuRadioItem>
                   ))}
                 </ContextMenuRadioGroup>
@@ -316,13 +326,22 @@ export function GameListRow({
 
             <ContextMenuItem
               onSelect={() =>
-                void onUpdate(game.id, {
-                  hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                })
+                isAnime
+                  ? void onUpdate(game.id, {
+                      episodesWatched: Math.min(
+                        game.totalEpisodes ?? 99999,
+                        (game.episodesWatched ?? 0) + 1
+                      ),
+                    })
+                  : void onUpdate(game.id, {
+                      hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                    })
               }
             >
               <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-              <span>{t.gameActions.addOneHour}</span>
+              <span>
+                {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
+              </span>
             </ContextMenuItem>
           </>
         )}
@@ -351,7 +370,9 @@ export function GameListRow({
               onSelect={() => onRequestDelete(game)}
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-              <span>{t.toolbar.deleteGame}</span>
+              <span>
+                {isAnime ? t.media.deleteAnime : t.toolbar.deleteGame}
+              </span>
             </ContextMenuItem>
           </>
         )}

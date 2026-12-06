@@ -60,6 +60,7 @@ function escapeCsvCell(value: unknown): string {
 export function serializeGamesToCsv(games: GameItem[]): string {
   const headers = [
     'Title',
+    'MediaType',
     'Developer',
     'Platform',
     'Genre',
@@ -67,6 +68,8 @@ export function serializeGamesToCsv(games: GameItem[]): string {
     'Status',
     'Rating',
     'HoursPlayed',
+    'EpisodesWatched',
+    'TotalEpisodes',
     'Favorite',
     'CoverUrl',
     'Summary',
@@ -75,6 +78,7 @@ export function serializeGamesToCsv(games: GameItem[]): string {
   const rows = games.map((g) =>
     [
       g.title,
+      g.mediaType ?? 'game',
       g.developer,
       g.platform,
       g.genre,
@@ -82,6 +86,8 @@ export function serializeGamesToCsv(games: GameItem[]): string {
       g.status,
       g.rating ?? '',
       g.hoursPlayed,
+      g.episodesWatched ?? 0,
+      g.totalEpisodes ?? '',
       g.isFavorite ? 'true' : 'false',
       g.coverUrl ?? '',
       g.summary,
@@ -308,6 +314,14 @@ function normalizeRecordToGameInput(
         (format === 'playnite-json' ? 'playnite' : null)
     ) ?? null;
 
+  const rawMedia = extractStringField(raw, ['mediaType', 'MediaType', 'type']).toLowerCase();
+  const mediaType = rawMedia === 'anime' ? ('anime' as const) : ('game' as const);
+  const episodesWatched = parseHours(raw.episodesWatched ?? raw.EpisodesWatched ?? 0, false);
+  const totalEpNum = Number(raw.totalEpisodes ?? raw.TotalEpisodes ?? '');
+  const totalEpisodes =
+    Number.isFinite(totalEpNum) && totalEpNum > 0 ? Math.round(totalEpNum) : null;
+  const externalId = extractStringField(raw, ['externalId', 'malId']) || null;
+
   return {
     title: title.slice(0, 120),
     developer: developer.slice(0, 100),
@@ -331,6 +345,10 @@ function normalizeRecordToGameInput(
       rawAchievements,
       inferredAchievementSource
     ),
+    mediaType,
+    episodesWatched,
+    totalEpisodes,
+    externalId,
   };
 }
 

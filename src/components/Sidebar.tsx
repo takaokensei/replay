@@ -7,6 +7,7 @@ import {
   ChevronDown,
   CirclePlay,
   FolderOpen,
+  Gamepad2,
   Heart,
   LayoutGrid,
   Moon,
@@ -14,6 +15,7 @@ import {
   PauseCircle,
   Plus,
   Sun,
+  Tv,
   XCircle,
 } from 'lucide-react';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
@@ -33,6 +35,7 @@ import {
   type CollectionCounts,
   type GameFormInput,
   type GameStatus,
+  type MediaType,
   type SidebarCollection,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
@@ -43,6 +46,8 @@ import { cn } from '@/src/lib/utils';
 interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
+  activeMediaType: MediaType;
+  onSelectMediaType: (mediaType: MediaType) => void;
   activeCollection: SidebarCollection;
   onSelectCollection: (collection: SidebarCollection) => void;
   counts: CollectionCounts;
@@ -82,6 +87,8 @@ function getPresetForCollection(id: SidebarCollection): Partial<GameFormInput> {
 export function Sidebar({
   collapsed,
   onToggleCollapse,
+  activeMediaType,
+  onSelectMediaType,
   activeCollection,
   onSelectCollection,
   counts,
@@ -95,6 +102,8 @@ export function Sidebar({
   const appPlatform = detectAppPlatform();
   const hasCustomTrafficLights = shouldShowCustomTrafficLights(appPlatform);
   const isTauriMacOs = appPlatform === 'tauri-macos';
+  const collectionLabels =
+    activeMediaType === 'anime' ? t.animeCollections : t.collections;
 
   const renderNavItem = (item: {
     id: SidebarCollection;
@@ -102,7 +111,7 @@ export function Sidebar({
     fillWhenActive?: boolean;
   }) => {
     const Icon = item.icon;
-    const label = t.collections[item.id];
+    const label = collectionLabels[item.id];
     const isActive = activeCollection === item.id;
     return (
       <li key={item.id}>
@@ -174,8 +183,15 @@ export function Sidebar({
               />
               <span className="truncate">
                 {item.id === 'all'
-                  ? t.sidebar.addNewGame
-                  : format(t.sidebar.newGameInCollection, { label })}
+                  ? activeMediaType === 'anime'
+                    ? t.media.addNewAnime
+                    : t.sidebar.addNewGame
+                  : format(
+                      activeMediaType === 'anime'
+                        ? t.media.newAnimeInCollection
+                        : t.sidebar.newGameInCollection,
+                      { label }
+                    )}
               </span>
             </ContextMenuItem>
             <ContextMenuSeparator />
@@ -251,8 +267,61 @@ export function Sidebar({
             </motion.button>
           </div>
 
+          {/* macOS Segmented Control: Games | Anime */}
+          <div className="px-3 pb-2 shrink-0">
+            <div
+              role="tablist"
+              aria-label={t.media.switcherAria}
+              className="grid grid-cols-2 rounded-[11px] bg-[var(--bg-hover)] p-0.5 border border-[var(--border-hairline)]"
+            >
+              {(
+                [
+                  { id: 'game' as const, label: t.media.games, icon: Gamepad2 },
+                  { id: 'anime' as const, label: t.media.anime, icon: Tv },
+                ]
+              ).map((tab) => {
+                const TabIcon = tab.icon;
+                const active = activeMediaType === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    data-testid={`media-tab-${tab.id}`}
+                    aria-selected={active}
+                    tabIndex={collapsed ? -1 : 0}
+                    onClick={() => onSelectMediaType(tab.id)}
+                    className={cn(
+                      'relative inline-flex h-[30px] items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="sidebar-media-segment"
+                        transition={APPLE_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-[9px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.09)]"
+                      />
+                    )}
+                    <TabIcon
+                      className={cn(
+                        'relative z-10 h-3.5 w-3.5 shrink-0',
+                        active ? 'text-[var(--accent)]' : 'opacity-75'
+                      )}
+                      strokeWidth={1.9}
+                    />
+                    <span className="relative z-10 truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Navigation Lists (Concentric 12px items inside 22px panel) */}
-          <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-5">
+          <nav className="flex-1 overflow-y-auto px-2.5 py-1.5 space-y-5">
             <div>
               <p className="px-3 pb-1.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
                 {t.sidebar.librarySection}
@@ -296,11 +365,23 @@ export function Sidebar({
           {/* Serene Bottom Utility Strip */}
           <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4">
             <span className="truncate text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-              {counts.all}{' '}
-              {counts.all === 1
-                ? t.sidebar.gamesUnitSingular
-                : t.sidebar.gamesUnitPlural}{' '}
-              · {counts.totalHours} {t.sidebar.hoursShort}
+              {activeMediaType === 'anime' ? (
+                <>
+                  {counts.all}{' '}
+                  {counts.all === 1
+                    ? t.media.animeUnitSingular
+                    : t.media.animeUnitPlural}{' '}
+                  · {counts.totalEpisodes} {t.media.episodesShort}
+                </>
+              ) : (
+                <>
+                  {counts.all}{' '}
+                  {counts.all === 1
+                    ? t.sidebar.gamesUnitSingular
+                    : t.sidebar.gamesUnitPlural}{' '}
+                  · {counts.totalHours} {t.sidebar.hoursShort}
+                </>
+              )}
             </span>
 
             <div className="flex items-center gap-0.5 shrink-0">

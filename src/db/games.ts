@@ -2,14 +2,15 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { games, type DbGame } from './schema.ts';
 import {
+  ALL_INITIAL_SEEDS,
   parseJsonArraySafe,
   sanitizeAchievements,
   sanitizeGoals,
   sanitizeSessions,
-  SEED_GAMES,
   type GameFormInput,
   type GameItem,
   type GameStatus,
+  type MediaType,
 } from '../lib/games-logic.ts';
 
 function mapDbGameToItem(row: DbGame): GameItem {
@@ -31,6 +32,10 @@ function mapDbGameToItem(row: DbGame): GameItem {
     sessions: parseJsonArraySafe(row.sessionsJson, sanitizeSessions),
     goals: parseJsonArraySafe(row.goalsJson, sanitizeGoals),
     achievements: parseJsonArraySafe(row.achievementsJson, sanitizeAchievements),
+    mediaType: (row.mediaType === 'anime' ? 'anime' : 'game') as MediaType,
+    episodesWatched: row.episodesWatched ?? 0,
+    totalEpisodes: row.totalEpisodes ?? null,
+    externalId: row.externalId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -48,7 +53,7 @@ export async function listGamesForUser(userId: number): Promise<GameItem[]> {
       const inserted = await db
         .insert(games)
         .values(
-          SEED_GAMES.map((seed) => ({
+          ALL_INITIAL_SEEDS.map((seed) => ({
             userId,
             title: seed.title,
             developer: seed.developer,
@@ -66,6 +71,10 @@ export async function listGamesForUser(userId: number): Promise<GameItem[]> {
             sessionsJson: JSON.stringify(seed.sessions ?? []),
             goalsJson: JSON.stringify(seed.goals ?? []),
             achievementsJson: JSON.stringify(seed.achievements ?? []),
+            mediaType: seed.mediaType ?? 'game',
+            episodesWatched: seed.episodesWatched ?? 0,
+            totalEpisodes: seed.totalEpisodes ?? null,
+            externalId: seed.externalId ?? null,
           }))
         )
         .returning();
@@ -109,6 +118,13 @@ export async function createGameForUser(
         achievementsJson: JSON.stringify(
           sanitizeAchievements(input.achievements ?? [])
         ),
+        mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
+        episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
+        totalEpisodes:
+          typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
+            ? Math.round(input.totalEpisodes)
+            : null,
+        externalId: input.externalId ? input.externalId.trim().slice(0, 80) : null,
         createdAt: now,
         updatedAt: now,
       })
@@ -148,6 +164,13 @@ export async function createGamesBulkForUser(
       achievementsJson: JSON.stringify(
         sanitizeAchievements(input.achievements ?? [])
       ),
+      mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
+      episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
+      totalEpisodes:
+        typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
+          ? Math.round(input.totalEpisodes)
+          : null,
+      externalId: input.externalId ? input.externalId.trim().slice(0, 80) : null,
       createdAt: now,
       updatedAt: now,
     }));
@@ -201,6 +224,22 @@ export async function updateGameForUser(
       updatePayload.achievementsJson = JSON.stringify(
         sanitizeAchievements(patch.achievements)
       );
+    if (patch.mediaType !== undefined)
+      updatePayload.mediaType = patch.mediaType === 'anime' ? 'anime' : 'game';
+    if (patch.episodesWatched !== undefined)
+      updatePayload.episodesWatched = Math.max(
+        0,
+        Math.round(patch.episodesWatched)
+      );
+    if (patch.totalEpisodes !== undefined)
+      updatePayload.totalEpisodes =
+        patch.totalEpisodes === null
+          ? null
+          : Math.max(1, Math.round(patch.totalEpisodes));
+    if (patch.externalId !== undefined)
+      updatePayload.externalId = patch.externalId
+        ? patch.externalId.trim().slice(0, 80)
+        : null;
 
     const [updated] = await db
       .update(games)

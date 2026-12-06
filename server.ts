@@ -1,4 +1,7 @@
 import 'dotenv/config';
+import { spawn, type ChildProcess } from 'child_process';
+import { randomBytes } from 'crypto';
+import { Readable } from 'stream';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -12,15 +15,21 @@ import {
   updateGameForUser,
 } from './src/db/games.ts';
 import {
+  ANIME_GENRES,
   buildSteamHeroUrl,
   buildSteamLibraryCoverUrl,
   GAME_STATUS_LIST,
   GENRES,
   isSafeCoverUrl,
+  normalizeCharacterNameKey,
+  parseMalDateYear,
   sanitizeAchievements,
   sanitizeGoals,
   sanitizeSessions,
+  sortAnimeCharactersByMalFavorites,
   validateGameInput,
+  type AnimeCatalogSearchResult,
+  type AnimeDetailsPayload,
   type CatalogGameDetails,
   type CatalogSearchResult,
   type GameAchievement,
@@ -29,6 +38,10 @@ import {
 } from './src/lib/games-logic.ts';
 import { buildReplayExportPayload } from './src/lib/import-export.ts';
 import { parseAllowedCorsOrigins } from './src/lib/api.ts';
+import {
+  resolvePlayableVideoMimeType,
+  sanitizeSeekStartSeconds,
+} from './src/lib/player-utils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,7 +78,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 const catalogSearchCache = new Map<
   string,
@@ -76,6 +89,138 @@ const catalogDetailsCache = new Map<
   number,
   { expiresAt: number; details: CatalogGameDetails }
 >();
+
+const animeSearchCache = new Map<
+  string,
+  { expiresAt: number; results: AnimeCatalogSearchResult[] }
+>();
+
+const animeDetailsCache = new Map<
+  number,
+  { expiresAt: number; details: AnimeDetailsPayload }
+>();
+
+const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{1,50}$/;
+
+function mapAnimeGenreToLibrary(rawGenres: string[]): string {
+  const joined = rawGenres.join(' ').toLowerCase();
+  if (joined.includes('sci-fi') || joined.includes('science fiction'))
+    return 'Ficção Científica';
+  if (joined.includes('fantasy')) return 'Fantasia';
+  if (joined.includes('drama')) return 'Drama';
+  if (joined.includes('slice of life')) return 'Slice of Life';
+  if (joined.includes('mystery') || joined.includes('suspense') || joined.includes('thriller'))
+    return 'Mistério';
+  if (joined.includes('comedy')) return 'Comédia';
+  if (joined.includes('adventure')) return 'Aventura';
+  if (joined.includes('action')) return 'Ação';
+  return ANIME_GENRES[0];
+}
+
+function mapMalStatusToLibrary(code: number): GameStatus {
+  switch (code) {
+    case 1:
+      return 'playing';
+    case 2:
+      return 'completed';
+    case 3:
+      return 'paused';
+    case 4:
+      return 'dropped';
+    case 6:
+    default:
+      return 'wishlist';
+  }
+}
+
+function mapAniListStatusToLibrary(status?: string): GameStatus {
+  switch ((status || '').toUpperCase()) {
+    case 'CURRENT':
+    case 'REPEATING':
+      return 'playing';
+    case 'COMPLETED':
+      return 'completed';
+    case 'PAUSED':
+      return 'paused';
+    case 'DROPPED':
+      return 'dropped';
+    case 'PLANNING':
+    default:
+      return 'wishlist';
+  }
+}
+
+function normalizeTenraiAnime(raw: Record<string, unknown>): AnimeCatalogSearchResult | null {
+  const malId = Number(raw.mal_id);
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  if (!Number.isInteger(malId) || malId <= 0 || !title) return null;
+
+  const images = raw.images as
+    | { jpg?: { large_image_url?: string; image_url?: string } }
+    | undefined;
+  const rawCover =
+    images?.jpg?.large_image_url || images?.jpg?.image_url || '';
+  const coverUrl =
+    typeof rawCover === 'string' && rawCover.startsWith('https://')
+      ? rawCover
+      : '';
+  if (!coverUrl) return null;
+
+  const studios = Array.isArray(raw.studios)
+    ? (raw.studios as Array<{ name?: string }>)
+        .map((s) => (typeof s?.name === 'string' ? s.name.trim() : ''))
+        .filter(Boolean)
+    : [];
+  const genres = Array.isArray(raw.genres)
+    ? (raw.genres as Array<{ name?: string }>)
+        .map((g) => (typeof g?.name === 'string' ? g.name.trim() : ''))
+        .filter(Boolean)
+    : [];
+
+  const airedProp = raw.aired as
+    | { prop?: { from?: { year?: number } }; from?: string }
+    | undefined;
+  const yearCandidate =
+    typeof raw.year === 'number' && raw.year >= 1970 && raw.year <= 2032
+      ? raw.year
+      : typeof airedProp?.prop?.from?.year === 'number' &&
+          airedProp.prop.from.year >= 1970 &&
+          airedProp.prop.from.year <= 2032
+        ? airedProp.prop.from.year
+        : new Date().getFullYear();
+
+  const episodes =
+    typeof raw.episodes === 'number' && Number.isInteger(raw.episodes) && raw.episodes > 0
+      ? raw.episodes
+      : null;
+
+  const score =
+    typeof raw.score === 'number' && Number.isFinite(raw.score)
+      ? Math.round(raw.score * 10) / 10
+      : null;
+
+  return {
+    malId,
+    title: title.slice(0, 120),
+    titleJapanese:
+      typeof raw.title_japanese === 'string' ? raw.title_japanese.trim() : null,
+    coverUrl,
+    thumbnailUrl:
+      typeof images?.jpg?.image_url === 'string' &&
+      images.jpg.image_url.startsWith('https://')
+        ? images.jpg.image_url
+        : coverUrl,
+    studio: studios[0] || 'Anime Studio',
+    genre: mapAnimeGenreToLibrary(genres),
+    releaseYear: yearCandidate,
+    totalEpisodes: episodes,
+    score,
+    summary: cleanHtmlEntities(
+      typeof raw.synopsis === 'string' ? raw.synopsis : ''
+    ).slice(0, 260),
+    malUrl: `https://myanimelist.net/anime/${malId}`,
+  };
+}
 
 function mapSteamGenreToPt(rawGenres: Array<{ description?: string }>): string {
   const joined = rawGenres
@@ -146,6 +291,26 @@ function sanitizeIncomingGameBody(
     return { error: 'Status de jogo inválido.' };
   }
 
+  const mediaType =
+    body.mediaType === 'anime' ? ('anime' as const) : ('game' as const);
+  const episodesWatched =
+    body.episodesWatched !== undefined && Number.isFinite(Number(body.episodesWatched))
+      ? Math.max(0, Math.min(99999, Math.round(Number(body.episodesWatched))))
+      : 0;
+  const totalEpisodesNum = Number(body.totalEpisodes);
+  const totalEpisodes =
+    body.totalEpisodes !== null &&
+    body.totalEpisodes !== undefined &&
+    body.totalEpisodes !== '' &&
+    Number.isFinite(totalEpisodesNum) &&
+    totalEpisodesNum > 0
+      ? Math.min(99999, Math.round(totalEpisodesNum))
+      : null;
+  const externalId =
+    typeof body.externalId === 'string' && body.externalId.trim()
+      ? body.externalId.trim().slice(0, 80)
+      : null;
+
   const input: GameFormInput = {
     title: String(body.title ?? ''),
     developer: String(body.developer ?? ''),
@@ -169,6 +334,10 @@ function sanitizeIncomingGameBody(
     sessions: sanitizeSessions(body.sessions ?? []),
     goals: sanitizeGoals(body.goals ?? []),
     achievements: sanitizeAchievements(body.achievements ?? []),
+    mediaType,
+    episodesWatched,
+    totalEpisodes,
+    externalId,
   };
 
   const errors = validateGameInput(input);
@@ -373,6 +542,819 @@ app.get('/api/catalog/details/:appId', async (req, res) => {
   } catch (error) {
     console.error('GET /api/catalog/details error:', error);
     res.status(500).json({ error: 'Não foi possível carregar os detalhes.' });
+  }
+});
+
+// ============================================================================
+// Anime Catalog & Account Imports (Tenrai API -> MyAnimeList + AniList GraphQL)
+// ============================================================================
+
+app.get('/api/anime/search', async (req, res) => {
+  try {
+    const rawQuery = String(req.query.q ?? '').trim();
+    if (rawQuery.length < 2 || rawQuery.length > 100) {
+      res.json({ results: [] });
+      return;
+    }
+
+    const cacheKey = rawQuery.toLowerCase();
+    const cached = animeSearchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ results: cached.results });
+      return;
+    }
+
+    const tenraiKey = process.env.TENRAI_SERVER_KEY?.trim();
+    const tenraiHeaders: Record<string, string> = { Accept: 'application/json' };
+    if (tenraiKey) {
+      tenraiHeaders['X-Server-Key'] = tenraiKey;
+    }
+
+    const tenraiUrl = new URL('https://api.tenrai.org/v1/anime');
+    tenraiUrl.searchParams.set('q', rawQuery);
+    tenraiUrl.searchParams.set('limit', '8');
+    tenraiUrl.searchParams.set('sfw', 'true');
+
+    let payload: { data?: Array<Record<string, unknown>> } | null = null;
+    try {
+      const response = await fetch(tenraiUrl.toString(), {
+        headers: tenraiHeaders,
+        signal: AbortSignal.timeout(6500),
+      });
+      if (response.ok) {
+        payload = (await response.json()) as {
+          data?: Array<Record<string, unknown>>;
+        };
+      }
+    } catch {
+      // Fallback to Jikan v4 below
+    }
+
+    if (!payload) {
+      const jikanUrl = new URL('https://api.jikan.moe/v4/anime');
+      jikanUrl.searchParams.set('q', rawQuery);
+      jikanUrl.searchParams.set('limit', '8');
+      jikanUrl.searchParams.set('sfw', 'true');
+      const jikanRes = await fetch(jikanUrl.toString(), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!jikanRes.ok) {
+        res.status(502).json({ error: 'Catálogo de animes indisponível no momento.' });
+        return;
+      }
+      payload = (await jikanRes.json()) as {
+        data?: Array<Record<string, unknown>>;
+      };
+    }
+
+    const results = (payload.data ?? [])
+      .map(normalizeTenraiAnime)
+      .filter((item): item is AnimeCatalogSearchResult => item !== null)
+      .slice(0, 8);
+
+    animeSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + 5 * 60_000,
+      results,
+    });
+
+    res.json({ results });
+  } catch (error) {
+    console.error('GET /api/anime/search error:', error);
+    res.status(500).json({ error: 'Não foi possível buscar animes no momento.' });
+  }
+});
+
+app.get('/api/anime/details/:malId', async (req, res) => {
+  try {
+    const malId = Number(req.params.malId);
+    if (!Number.isInteger(malId) || malId <= 0 || malId > 10_000_000) {
+      res.status(400).json({ error: 'ID de anime inválido.' });
+      return;
+    }
+
+    const cached = animeDetailsCache.get(malId);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ details: cached.details });
+      return;
+    }
+
+    let details: AnimeDetailsPayload | null = null;
+
+    // 1. Query AniList GraphQL + MAL score (Tenrai & Jikan raced in parallel) + Jikan MAL character favorites
+    const fetchMalScore = async (): Promise<number | null> => {
+      const fromTenrai = (async (): Promise<number> => {
+        const tenraiKey = process.env.TENRAI_SERVER_KEY?.trim();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (tenraiKey) headers['X-Server-Key'] = tenraiKey;
+        const tenraiRes = await fetch(`https://api.tenrai.org/v1/anime/${malId}`, {
+          headers,
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!tenraiRes.ok) throw new Error('tenrai_not_ok');
+        const json = (await tenraiRes.json().catch(() => ({}))) as {
+          data?: Record<string, unknown>;
+        };
+        const normalized = json.data ? normalizeTenraiAnime(json.data) : null;
+        if (
+          normalized?.score &&
+          Number.isFinite(normalized.score) &&
+          normalized.score > 0 &&
+          normalized.score <= 10
+        ) {
+          return Math.round(normalized.score * 100) / 100;
+        }
+        throw new Error('tenrai_no_score');
+      })();
+
+      const fromJikan = (async (): Promise<number> => {
+        const jikanRes = await fetch(`https://api.jikan.moe/v4/anime/${malId}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!jikanRes.ok) throw new Error('jikan_not_ok');
+        const jikanJson = (await jikanRes.json().catch(() => ({}))) as {
+          data?: { score?: number | null };
+        };
+        const rawScore = Number(jikanJson.data?.score);
+        if (Number.isFinite(rawScore) && rawScore > 0 && rawScore <= 10) {
+          return Math.round(rawScore * 100) / 100;
+        }
+        throw new Error('jikan_no_score');
+      })();
+
+      try {
+        return await Promise.any([fromTenrai, fromJikan]);
+      } catch {
+        return null;
+      }
+    };
+
+    try {
+      const [alRes, malFavMap, malScore] = await Promise.all([
+        fetch('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            query: `
+              query ($idMal: Int) {
+                Media(idMal: $idMal, type: ANIME) {
+                  title { native }
+                  bannerImage
+                  format
+                  season
+                  seasonYear
+                  startDate { year }
+                  duration
+                  status
+                  source
+                  averageScore
+                  episodes
+                  genres
+                  description(asHtml: false)
+                  studios(isMain: true) { nodes { name } }
+                  characters(sort: [FAVOURITES_DESC, ROLE], perPage: 12) {
+                    edges {
+                      role
+                      voiceActors(language: JAPANESE, sort: [RELEVANCE, FAVOURITES_DESC]) {
+                        id
+                        name { full native }
+                        image { medium }
+                        languageV2
+                      }
+                      node {
+                        id
+                        name { full native alternative }
+                        image { large medium }
+                        description(asHtml: false)
+                        age
+                        gender
+                        bloodType
+                        dateOfBirth { month day }
+                        favourites
+                        siteUrl
+                      }
+                    }
+                  }
+                }
+              }
+            `,
+            variables: { idMal: malId },
+          }),
+          signal: AbortSignal.timeout(5500),
+        }),
+        (async (): Promise<Map<string, number>> => {
+          const map = new Map<string, number>();
+          try {
+            const jikanCharsRes = await fetch(
+              `https://api.jikan.moe/v4/anime/${malId}/characters`,
+              {
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(3500),
+              }
+            );
+            if (!jikanCharsRes.ok) return map;
+            const jikanJson = (await jikanCharsRes.json().catch(() => ({}))) as {
+              data?: Array<{
+                character?: { name?: string };
+                favorites?: number;
+              }>;
+            };
+            for (const entry of jikanJson.data ?? []) {
+              const name = entry?.character?.name?.trim() || '';
+              const favs = Number(entry?.favorites);
+              if (!name || !Number.isFinite(favs) || favs < 0) continue;
+              const key = normalizeCharacterNameKey(name);
+              if (key && (!map.has(key) || (map.get(key) ?? -1) < favs)) {
+                map.set(key, favs);
+              }
+            }
+          } catch {
+            // Silent graceful fallback to AniList favorites ordering
+          }
+          return map;
+        })(),
+        fetchMalScore(),
+      ]);
+
+      if (alRes.ok) {
+        const alJson = (await alRes.json().catch(() => ({}))) as {
+          data?: {
+            Media?: {
+              title?: { native?: string | null };
+              bannerImage?: string | null;
+              format?: string | null;
+              season?: string | null;
+              seasonYear?: number | null;
+              startDate?: { year?: number | null };
+              duration?: number | null;
+              status?: string | null;
+              source?: string | null;
+              averageScore?: number | null;
+              episodes?: number | null;
+              genres?: string[];
+              description?: string | null;
+              studios?: { nodes?: Array<{ name?: string }> };
+              characters?: {
+                edges?: Array<{
+                  role?: string | null;
+                  voiceActors?: Array<{
+                    id?: number;
+                    name?: { full?: string | null; native?: string | null };
+                    image?: { medium?: string | null };
+                    languageV2?: string | null;
+                  }>;
+                  node?: {
+                    id?: number;
+                    name?: {
+                      full?: string | null;
+                      native?: string | null;
+                      alternative?: Array<string | null> | null;
+                    };
+                    image?: {
+                      large?: string | null;
+                      medium?: string | null;
+                    };
+                    description?: string | null;
+                    age?: string | null;
+                    gender?: string | null;
+                    bloodType?: string | null;
+                    dateOfBirth?: {
+                      month?: number | null;
+                      day?: number | null;
+                    } | null;
+                    favourites?: number | null;
+                    siteUrl?: string | null;
+                  };
+                }>;
+              };
+            };
+          };
+        };
+        const m = alJson.data?.Media;
+        if (m) {
+          const rawBanner =
+            typeof m.bannerImage === 'string' &&
+            m.bannerImage.startsWith('https://') &&
+            isSafeCoverUrl(m.bannerImage)
+              ? m.bannerImage
+              : null;
+          const yearCandidate = m.seasonYear ?? m.startDate?.year ?? null;
+          const releaseYear =
+            typeof yearCandidate === 'number' &&
+            yearCandidate >= 1970 &&
+            yearCandidate <= 2032
+              ? yearCandidate
+              : null;
+
+          const sanitizeHttpsImage = (url: string | null | undefined) =>
+            typeof url === 'string' &&
+            url.startsWith('https://') &&
+            isSafeCoverUrl(url)
+              ? url
+              : null;
+
+          const characters = Array.isArray(m.characters?.edges)
+            ? m.characters.edges
+                .map((edge) => {
+                  const node = edge?.node;
+                  const id = Number(node?.id);
+                  const name = node?.name?.full?.trim() || '';
+                  if (!Number.isInteger(id) || id <= 0 || !name) return null;
+
+                  const imageUrl = sanitizeHttpsImage(node?.image?.medium);
+                  const largeImageUrl =
+                    sanitizeHttpsImage(node?.image?.large) ?? imageUrl;
+
+                  const alternativeNames = Array.isArray(node?.name?.alternative)
+                    ? node.name.alternative
+                        .map((item) => (typeof item === 'string' ? item.trim() : ''))
+                        .filter((item) => item.length > 0 && item !== name)
+                        .slice(0, 3)
+                    : [];
+
+                  const rawVa = Array.isArray(edge?.voiceActors)
+                    ? edge.voiceActors[0]
+                    : null;
+                  const vaId = Number(rawVa?.id);
+                  const vaName = rawVa?.name?.full?.trim() || '';
+                  const voiceActor =
+                    Number.isInteger(vaId) && vaId > 0 && vaName
+                      ? {
+                          id: vaId,
+                          name: vaName,
+                          nativeName: rawVa?.name?.native?.trim() || null,
+                          imageUrl: sanitizeHttpsImage(rawVa?.image?.medium),
+                          language: rawVa?.languageV2?.trim() || 'Japanese',
+                        }
+                      : null;
+
+                  const rawSiteUrl = node?.siteUrl;
+                  const siteUrl =
+                    typeof rawSiteUrl === 'string' &&
+                    rawSiteUrl.startsWith('https://anilist.co/')
+                      ? rawSiteUrl
+                      : `https://anilist.co/character/${id}`;
+
+                  const birthMonth =
+                    typeof node?.dateOfBirth?.month === 'number' &&
+                    node.dateOfBirth.month >= 1 &&
+                    node.dateOfBirth.month <= 12
+                      ? node.dateOfBirth.month
+                      : null;
+                  const birthDay =
+                    typeof node?.dateOfBirth?.day === 'number' &&
+                    node.dateOfBirth.day >= 1 &&
+                    node.dateOfBirth.day <= 31
+                      ? node.dateOfBirth.day
+                      : null;
+
+                  return {
+                    id,
+                    name,
+                    nativeName: node?.name?.native?.trim() || null,
+                    alternativeNames,
+                    role:
+                      edge?.role === 'MAIN'
+                        ? ('MAIN' as const)
+                        : ('SUPPORTING' as const),
+                    imageUrl,
+                    largeImageUrl,
+                    description:
+                      typeof node?.description === 'string'
+                        ? node.description.slice(0, 3000)
+                        : null,
+                    age:
+                      typeof node?.age === 'string' && node.age.trim()
+                        ? node.age.trim().slice(0, 40)
+                        : null,
+                    gender:
+                      typeof node?.gender === 'string' && node.gender.trim()
+                        ? node.gender.trim().slice(0, 40)
+                        : null,
+                    bloodType:
+                      typeof node?.bloodType === 'string' && node.bloodType.trim()
+                        ? node.bloodType.trim().slice(0, 12)
+                        : null,
+                    birthMonth,
+                    birthDay,
+                    favourites:
+                      typeof node?.favourites === 'number' &&
+                      node.favourites >= 0
+                        ? node.favourites
+                        : null,
+                    siteUrl,
+                    voiceActor,
+                  };
+                })
+                .filter((item): item is NonNullable<typeof item> => item !== null)
+            : [];
+
+          const sortedCharacters = sortAnimeCharactersByMalFavorites(
+            characters,
+            malFavMap,
+            6
+          );
+
+          details = {
+            malId,
+            bannerUrl: rawBanner,
+            nativeTitle: m.title?.native?.trim() || null,
+            studio: m.studios?.nodes?.[0]?.name?.trim() || null,
+            releaseYear,
+            season: typeof m.season === 'string' ? m.season : null,
+            format: typeof m.format === 'string' ? m.format : null,
+            durationMinutes:
+              typeof m.duration === 'number' && m.duration > 0 && m.duration <= 600
+                ? Math.round(m.duration)
+                : null,
+            airingStatus: typeof m.status === 'string' ? m.status : null,
+            sourceMaterial: typeof m.source === 'string' ? m.source : null,
+            summary: cleanHtmlEntities(m.description || '').slice(0, 320),
+            averageScore:
+              typeof m.averageScore === 'number' ? m.averageScore : null,
+            malScore,
+            totalEpisodes:
+              typeof m.episodes === 'number' && m.episodes > 0
+                ? m.episodes
+                : null,
+            genres: Array.isArray(m.genres) ? m.genres.slice(0, 4) : [],
+            characters: sortedCharacters,
+            malUrl: `https://myanimelist.net/anime/${malId}`,
+          };
+        }
+      }
+    } catch {
+      // Fall through to Tenrai lookup below
+    }
+
+    // 2. Fallback to Tenrai API by MAL ID if AniList didn't return details
+    if (!details) {
+      try {
+        const tenraiKey = process.env.TENRAI_SERVER_KEY?.trim();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (tenraiKey) headers['X-Server-Key'] = tenraiKey;
+
+        const tenraiRes = await fetch(
+          `https://api.tenrai.org/v1/anime/${malId}`,
+          {
+            headers,
+            signal: AbortSignal.timeout(5500),
+          }
+        );
+        if (tenraiRes.ok) {
+          const json = (await tenraiRes.json().catch(() => ({}))) as {
+            data?: Record<string, unknown>;
+          };
+          const normalized = json.data ? normalizeTenraiAnime(json.data) : null;
+          if (normalized) {
+            details = {
+              malId,
+              bannerUrl: null,
+              studio: normalized.studio || null,
+              releaseYear: normalized.releaseYear || null,
+              summary: normalized.summary,
+              averageScore: normalized.score
+                ? Math.round(normalized.score * 10)
+                : null,
+              malScore: normalized.score ?? null,
+              totalEpisodes: normalized.totalEpisodes,
+              genres: normalized.genre ? [normalized.genre] : [],
+              malUrl: normalized.malUrl,
+            };
+          }
+        }
+      } catch {
+        // Silent fallback
+      }
+    }
+
+    if (!details) {
+      res.status(404).json({ error: 'Detalhes do anime não encontrados.' });
+      return;
+    }
+
+    animeDetailsCache.set(malId, {
+      expiresAt: Date.now() + 15 * 60_000,
+      details,
+    });
+
+    res.json({ details });
+  } catch (error) {
+    console.error('GET /api/anime/details error:', error);
+    res.status(500).json({ error: 'Não foi possível carregar os detalhes.' });
+  }
+});
+
+app.post('/api/import/anilist', async (req, res) => {
+  try {
+    const username = String(req.body?.username ?? '').trim();
+    if (!USERNAME_PATTERN.test(username)) {
+      res.status(400).json({
+        error: 'Informe um nome de usuário válido do AniList (letras, números, _ ou -).',
+      });
+      return;
+    }
+
+    const query = `
+      query ($userName: String) {
+        MediaListCollection(userName: $userName, type: ANIME) {
+          lists {
+            entries {
+              status
+              score(format: POINT_10)
+              progress
+              notes
+              media {
+                id
+                idMal
+                title { romaji english }
+                episodes
+                seasonYear
+                startDate { year }
+                genres
+                description(asHtml: false)
+                coverImage { extraLarge large }
+                studios(isMain: true) { nodes { name } }
+              }
+            }
+          }
+        }
+      }
+    `;
+
+    const response = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ query, variables: { userName: username } }),
+      signal: AbortSignal.timeout(9000),
+    });
+
+    const json = (await response.json().catch(() => ({}))) as {
+      data?: {
+        MediaListCollection?: {
+          lists?: Array<{
+            entries?: Array<{
+              status?: string;
+              score?: number;
+              progress?: number;
+              notes?: string | null;
+              media?: {
+                id?: number;
+                idMal?: number | null;
+                title?: { romaji?: string; english?: string };
+                episodes?: number | null;
+                seasonYear?: number | null;
+                startDate?: { year?: number | null };
+                genres?: string[];
+                description?: string | null;
+                coverImage?: { extraLarge?: string; large?: string };
+                studios?: { nodes?: Array<{ name?: string }> };
+              };
+            }>;
+          }>;
+        };
+      };
+      errors?: Array<{ message?: string }>;
+    };
+
+    if (!response.ok || !json.data?.MediaListCollection) {
+      res.status(404).json({
+        error:
+          'Perfil AniList não encontrado ou privado. Verifique o nome de usuário e tente novamente.',
+      });
+      return;
+    }
+
+    const currentYear = new Date().getFullYear();
+    const mapped: GameFormInput[] = [];
+    const seen = new Set<string>();
+
+    for (const list of json.data.MediaListCollection.lists ?? []) {
+      for (const entry of list.entries ?? []) {
+        const m = entry.media;
+        if (!m) continue;
+        const title = (m.title?.english || m.title?.romaji || '').trim();
+        if (!title) continue;
+        const dedupeKey = title.toLowerCase();
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+
+        const rawCover = m.coverImage?.extraLarge || m.coverImage?.large || null;
+        const coverUrl =
+          rawCover && isSafeCoverUrl(rawCover) ? rawCover : null;
+        const episodesWatched = Math.max(0, Math.round(entry.progress ?? 0));
+        const totalEpisodes =
+          typeof m.episodes === 'number' && m.episodes > 0 ? m.episodes : null;
+        const yearCandidate = m.seasonYear ?? m.startDate?.year ?? currentYear;
+        const releaseYear =
+          Number.isInteger(yearCandidate) &&
+          yearCandidate >= 1970 &&
+          yearCandidate <= 2032
+            ? yearCandidate
+            : currentYear;
+        const rawScore = Number(entry.score ?? 0);
+        const rating =
+          Number.isFinite(rawScore) && rawScore > 0
+            ? Math.max(1, Math.min(5, Math.round(rawScore / 2)))
+            : null;
+        const estimatedHours = Math.round((episodesWatched * 24) / 60);
+
+        mapped.push({
+          title: title.slice(0, 120),
+          developer: m.studios?.nodes?.[0]?.name?.trim() || 'AniList',
+          platform: 'Crunchyroll',
+          genre: mapAnimeGenreToLibrary(m.genres ?? []),
+          releaseYear,
+          status: mapAniListStatusToLibrary(entry.status),
+          rating,
+          hoursPlayed: estimatedHours,
+          isFavorite: rawScore >= 10,
+          coverUrl,
+          accentTone: 'indigo',
+          summary: cleanHtmlEntities(m.description || '').slice(0, 260),
+          notes: (entry.notes || '').trim().slice(0, 1500),
+          sessions: [],
+          goals: [],
+          achievements: [],
+          mediaType: 'anime',
+          episodesWatched,
+          totalEpisodes,
+          externalId: m.idMal ? `mal:${m.idMal}` : `anilist:${m.id ?? ''}`,
+        });
+
+        if (mapped.length >= 2000) break;
+      }
+      if (mapped.length >= 2000) break;
+    }
+
+    if (mapped.length === 0) {
+      res.status(404).json({
+        error: 'Nenhum anime público encontrado nesta conta AniList.',
+      });
+      return;
+    }
+
+    res.json({ games: mapped, totalFound: mapped.length });
+  } catch (error) {
+    console.error('POST /api/import/anilist error:', error);
+    res.status(500).json({
+      error: 'Não foi possível consultar o AniList neste momento.',
+    });
+  }
+});
+
+app.post('/api/import/mal', async (req, res) => {
+  try {
+    const username = String(req.body?.username ?? '').trim();
+    if (!USERNAME_PATTERN.test(username)) {
+      res.status(400).json({
+        error:
+          'Informe um nome de usuário válido do MyAnimeList (letras, números, _ ou -).',
+      });
+      return;
+    }
+
+    type MalRow = {
+      status?: number;
+      score?: number;
+      num_watched_episodes?: number;
+      anime_id?: number;
+      anime_title?: string;
+      anime_num_episodes?: number;
+      anime_image_path?: string;
+      anime_start_date_string?: string;
+      genres?: Array<{ name?: string }>;
+      studios?: Array<{ name?: string }>;
+    };
+
+    const PAGE_SIZE = 300;
+    const MAX_PAGES = 8; // Up to 2,400 anime entries cleanly paginated
+    const allRows: MalRow[] = [];
+
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const offset = page * PAGE_SIZE;
+      const malUrl = `https://myanimelist.net/animelist/${encodeURIComponent(username)}/load.json?offset=${offset}&status=7`;
+      const response = await fetch(malUrl, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; REPLAYLibrary/1.0)',
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+
+      if (!response.ok) {
+        if (page === 0) {
+          res.status(404).json({
+            error:
+              'Lista pública do MyAnimeList não encontrada ou privada. Verifique o nome de usuário ou tente importar pelo AniList.',
+          });
+          return;
+        }
+        break;
+      }
+
+      const pageRows = (await response.json().catch(() => null)) as MalRow[] | null;
+      if (!Array.isArray(pageRows) || pageRows.length === 0) {
+        break;
+      }
+
+      allRows.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) {
+        break;
+      }
+    }
+
+    if (allRows.length === 0) {
+      res.status(404).json({
+        error: 'Nenhum anime público encontrado nesta conta MyAnimeList.',
+      });
+      return;
+    }
+
+    const currentYear = new Date().getFullYear();
+    const seen = new Set<string>();
+    const mapped: GameFormInput[] = [];
+
+    for (const r of allRows) {
+      if (typeof r.anime_title !== 'string' || !r.anime_title.trim()) continue;
+      const title = r.anime_title.trim();
+      const dedupeKey =
+        typeof r.anime_id === 'number' && r.anime_id > 0
+          ? `mal:${r.anime_id}`
+          : title.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const watched = Math.max(0, Math.round(r.num_watched_episodes ?? 0));
+      const total =
+        typeof r.anime_num_episodes === 'number' && r.anime_num_episodes > 0
+          ? r.anime_num_episodes
+          : null;
+      const score = Number(r.score ?? 0);
+      const rating =
+        Number.isFinite(score) && score > 0
+          ? Math.max(1, Math.min(5, Math.round(score / 2)))
+          : null;
+
+      let coverUrl: string | null = null;
+      if (
+        typeof r.anime_image_path === 'string' &&
+        r.anime_image_path.startsWith('https://')
+      ) {
+        const upgraded = r.anime_image_path.replace(/\/r\/\d+x\d+\//, '/');
+        coverUrl = isSafeCoverUrl(upgraded) ? upgraded : null;
+      }
+
+      const releaseYear = parseMalDateYear(
+        r.anime_start_date_string,
+        currentYear
+      );
+      const genreNames = (r.genres ?? [])
+        .map((g) => g?.name || '')
+        .filter(Boolean);
+
+      mapped.push({
+        title: title.slice(0, 120),
+        developer: r.studios?.[0]?.name?.trim() || 'MyAnimeList',
+        platform: 'MyAnimeList',
+        genre: mapAnimeGenreToLibrary(genreNames),
+        releaseYear,
+        status: mapMalStatusToLibrary(Number(r.status ?? 6)),
+        rating,
+        hoursPlayed: Math.round((watched * 24) / 60),
+        isFavorite: score >= 10,
+        coverUrl,
+        accentTone: 'indigo',
+        summary: '',
+        notes: '',
+        sessions: [],
+        goals: [],
+        achievements: [],
+        mediaType: 'anime' as const,
+        episodesWatched: watched,
+        totalEpisodes: total,
+        externalId:
+          typeof r.anime_id === 'number' && r.anime_id > 0
+            ? `mal:${r.anime_id}`
+            : null,
+      });
+
+      if (mapped.length >= 2000) break;
+    }
+
+    res.json({ games: mapped, totalFound: mapped.length });
+  } catch (error) {
+    console.error('POST /api/import/mal error:', error);
+    res.status(500).json({
+      error: 'Não foi possível consultar o MyAnimeList neste momento.',
+    });
   }
 });
 
@@ -633,7 +1615,7 @@ app.post('/api/games/import', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const validInputs: GameFormInput[] = [];
-    for (const item of rawGames.slice(0, 250)) {
+    for (const item of rawGames.slice(0, 500)) {
       if (!item || typeof item !== 'object') continue;
       const sanitized = sanitizeIncomingGameBody(item as Record<string, unknown>);
       if (sanitized.input) {
@@ -781,6 +1763,35 @@ app.patch('/api/games/:id', requireAuth, async (req: AuthRequest, res) => {
     if (body.achievements !== undefined) {
       patch.achievements = sanitizeAchievements(body.achievements);
     }
+    if (body.mediaType !== undefined) {
+      patch.mediaType = body.mediaType === 'anime' ? 'anime' : 'game';
+    }
+    if (body.episodesWatched !== undefined) {
+      const ep = Number(body.episodesWatched);
+      if (!Number.isFinite(ep) || ep < 0 || ep > 99999) {
+        res.status(400).json({ error: 'Número de episódios inválido.' });
+        return;
+      }
+      patch.episodesWatched = Math.round(ep);
+    }
+    if (body.totalEpisodes !== undefined) {
+      if (body.totalEpisodes === null || body.totalEpisodes === '') {
+        patch.totalEpisodes = null;
+      } else {
+        const totalEp = Number(body.totalEpisodes);
+        if (!Number.isFinite(totalEp) || totalEp < 1 || totalEp > 99999) {
+          res.status(400).json({ error: 'Total de episódios inválido.' });
+          return;
+        }
+        patch.totalEpisodes = Math.round(totalEp);
+      }
+    }
+    if (body.externalId !== undefined) {
+      patch.externalId =
+        body.externalId === null || body.externalId === ''
+          ? null
+          : String(body.externalId).trim().slice(0, 80);
+    }
 
     const dbUser = await resolveDbUser(req);
     const updated = await updateGameForUser(dbUser.id, gameId, patch);
@@ -818,7 +1829,665 @@ app.delete('/api/games/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Authenticated Google Drive Video Streaming Proxy (HTTP Byte-Range support)
+// Short-lived opaque tickets keep OAuth tokens strictly out of URLs.
+// ---------------------------------------------------------------------------
+interface DriveStreamTicket {
+  fileId: string;
+  accessToken: string;
+  fileName: string;
+  mimeType: string;
+  expiresAt: number;
+}
+
+const DRIVE_STREAM_TICKET_TTL_MS = 20 * 60 * 1000;
+const DRIVE_FILE_ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+const HEADER_INJECTION_PATTERN = /[\r\n]/;
+const driveStreamTickets = new Map<string, DriveStreamTicket>();
+const activeTranscodeProcs = new Map<string, ChildProcess>();
+
+function pruneExpiredDriveTickets() {
+  const now = Date.now();
+  for (const [key, entry] of driveStreamTickets.entries()) {
+    if (entry.expiresAt <= now) {
+      driveStreamTickets.delete(key);
+      const proc = activeTranscodeProcs.get(key);
+      if (proc) {
+        proc.kill('SIGKILL');
+        activeTranscodeProcs.delete(key);
+      }
+    }
+  }
+  while (driveStreamTickets.size > 200) {
+    const oldest = driveStreamTickets.keys().next().value;
+    if (!oldest) break;
+    driveStreamTickets.delete(oldest);
+    const proc = activeTranscodeProcs.get(oldest);
+    if (proc) {
+      proc.kill('SIGKILL');
+      activeTranscodeProcs.delete(oldest);
+    }
+  }
+}
+
+function getValidDriveTicket(ticket: string): DriveStreamTicket | null {
+  const entry = driveStreamTickets.get(ticket);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    driveStreamTickets.delete(ticket);
+    return null;
+  }
+  // Sliding expiration while watching
+  entry.expiresAt = Date.now() + DRIVE_STREAM_TICKET_TTL_MS;
+  return entry;
+}
+
+function buildDriveMediaDownloadUrl(fileId: string): string {
+  return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+    fileId
+  )}?alt=media&supportsAllDrives=true`;
+}
+
+app.post('/api/drive/stream-ticket', (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Missing Google Drive authorization token.' });
+    return;
+  }
+  const accessToken = authHeader.slice('Bearer '.length).trim();
+  const fileId =
+    typeof req.body?.fileId === 'string' ? req.body.fileId.trim() : '';
+  const fileName =
+    typeof req.body?.fileName === 'string'
+      ? req.body.fileName.trim().slice(0, 255)
+      : '';
+  const mimeType =
+    typeof req.body?.mimeType === 'string'
+      ? req.body.mimeType.trim().slice(0, 120)
+      : '';
+
+  if (
+    !accessToken ||
+    HEADER_INJECTION_PATTERN.test(accessToken) ||
+    !DRIVE_FILE_ID_PATTERN.test(fileId)
+  ) {
+    res.status(400).json({ error: 'Invalid Google Drive file identifier.' });
+    return;
+  }
+
+  pruneExpiredDriveTickets();
+  const ticket = randomBytes(24).toString('hex');
+  driveStreamTickets.set(ticket, {
+    fileId,
+    accessToken,
+    fileName,
+    mimeType,
+    expiresAt: Date.now() + DRIVE_STREAM_TICKET_TTL_MS,
+  });
+
+  res.json({
+    ticket,
+    streamUrl: `/api/drive/stream/${ticket}`,
+    transcodeUrl: `/api/drive/transcode/${ticket}`,
+    probeUrl: `/api/drive/probe/${ticket}`,
+    subtitleBaseUrl: `/api/drive/subtitle/${ticket}`,
+    thumbBaseUrl: `/api/drive/thumb/${ticket}`,
+  });
+});
+
+async function handleDriveDirectStream(
+  req: express.Request,
+  res: express.Response
+) {
+  const ticket = String(req.params.ticket ?? '').trim();
+  const entry = getValidDriveTicket(ticket);
+
+  if (!entry) {
+    res.status(401).json({ error: 'Stream session expired.' });
+    return;
+  }
+
+  const controller = new AbortController();
+  let nodeStream: Readable | null = null;
+
+  // IMPORTANT: On Node 18+/22+, req.on('close') fires immediately on GET
+  // requests with no body. Always watch res.on('close') + !res.writableEnded
+  // to detect genuine client disconnect or media seek aborts.
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      controller.abort();
+      if (nodeStream && !nodeStream.destroyed) {
+        nodeStream.destroy();
+      }
+    }
+  });
+
+  try {
+    const upstreamHeaders: Record<string, string> = {
+      Authorization: `Bearer ${entry.accessToken}`,
+    };
+    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      upstreamHeaders.Range = req.headers.range;
+    }
+
+    const upstream = await fetch(buildDriveMediaDownloadUrl(entry.fileId), {
+      headers: upstreamHeaders,
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      if (upstream.status === 401 || upstream.status === 403) {
+        driveStreamTickets.delete(ticket);
+      }
+      res.status(upstream.status).end();
+      return;
+    }
+
+    const playableContentType = resolvePlayableVideoMimeType(
+      upstream.headers.get('content-type'),
+      entry.fileName,
+      entry.mimeType
+    );
+
+    res.status(upstream.status);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader(
+      'Accept-Ranges',
+      upstream.headers.get('accept-ranges') || 'bytes'
+    );
+    res.setHeader('Content-Type', playableContentType);
+
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+
+    if (req.method === 'HEAD' || !upstream.body) {
+      controller.abort();
+      res.end();
+      return;
+    }
+
+    nodeStream = Readable.fromWeb(
+      upstream.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+    );
+    nodeStream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(502).end();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    nodeStream.pipe(res);
+  } catch (err) {
+    if ((err as Error).name !== 'AbortError') {
+      console.error('GET /api/drive/stream/:ticket error:', err);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Unable to stream Google Drive media.' });
+      }
+    }
+  }
+}
+
+app.head('/api/drive/stream/:ticket', (req, res) => {
+  void handleDriveDirectStream(req, res);
+});
+
+app.get('/api/drive/stream/:ticket', (req, res) => {
+  void handleDriveDirectStream(req, res);
+});
+
+const TEXT_SUBTITLE_CODECS = new Set([
+  'subrip',
+  'srt',
+  'ass',
+  'ssa',
+  'webvtt',
+  'mov_text',
+  'text',
+]);
+
+app.get('/api/drive/probe/:ticket', (req, res) => {
+  const ticket = String(req.params.ticket ?? '').trim();
+  const entry = getValidDriveTicket(ticket);
+
+  if (!entry) {
+    res.status(401).json({ error: 'Stream session expired.' });
+    return;
+  }
+
+  const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+  const probe = spawn(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-headers',
+      `Authorization: Bearer ${entry.accessToken}\r\n`,
+      '-show_entries',
+      'format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title',
+      '-of',
+      'json',
+      driveUrl,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let stdout = '';
+  let settled = false;
+  const timeout = setTimeout(() => {
+    if (!settled) {
+      settled = true;
+      probe.kill('SIGKILL');
+      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+    }
+  }, 9000);
+
+  probe.stdout.on('data', (chunk: Buffer) => {
+    if (stdout.length < 65_536) {
+      stdout += chunk.toString('utf8');
+    }
+  });
+
+  probe.on('error', () => {
+    clearTimeout(timeout);
+    if (!settled) {
+      settled = true;
+      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+    }
+  });
+
+  probe.on('close', () => {
+    clearTimeout(timeout);
+    if (settled) return;
+    settled = true;
+    try {
+      const parsed = JSON.parse(stdout) as {
+        format?: { duration?: string };
+        streams?: Array<{
+          index?: number;
+          codec_type?: string;
+          codec_name?: string;
+          channels?: number;
+          tags?: { language?: string; title?: string };
+        }>;
+      };
+      const sec = Number(parsed?.format?.duration);
+      const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
+      const audioTracks = streams
+        .filter((s) => s.codec_type === 'audio' && typeof s.index === 'number')
+        .slice(0, 12)
+        .map((s) => ({
+          streamIndex: s.index!,
+          language: typeof s.tags?.language === 'string' ? s.tags.language : null,
+          title: typeof s.tags?.title === 'string' ? s.tags.title : null,
+          codec: typeof s.codec_name === 'string' ? s.codec_name : null,
+          channels: typeof s.channels === 'number' ? s.channels : null,
+        }));
+      const subtitleTracks = streams
+        .filter((s) => s.codec_type === 'subtitle' && typeof s.index === 'number')
+        .slice(0, 20)
+        .map((s) => {
+          const codec = typeof s.codec_name === 'string' ? s.codec_name.toLowerCase() : null;
+          return {
+            streamIndex: s.index!,
+            language: typeof s.tags?.language === 'string' ? s.tags.language : null,
+            title: typeof s.tags?.title === 'string' ? s.tags.title : null,
+            codec,
+            isTextBased: codec ? TEXT_SUBTITLE_CODECS.has(codec) : false,
+          };
+        });
+      res.json({
+        duration: Number.isFinite(sec) && sec > 0 ? sec : null,
+        audioTracks,
+        subtitleTracks,
+      });
+    } catch {
+      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+    }
+  });
+
+  res.on('close', () => {
+    if (!res.writableEnded && !settled) {
+      settled = true;
+      clearTimeout(timeout);
+      probe.kill('SIGKILL');
+    }
+  });
+});
+
+app.get('/api/drive/subtitle/:ticket/:streamIndex', (req, res) => {
+  const ticket = String(req.params.ticket ?? '').trim();
+  const entry = getValidDriveTicket(ticket);
+
+  if (!entry) {
+    res.status(401).json({ error: 'Stream session expired.' });
+    return;
+  }
+
+  const streamIndex = Number.parseInt(String(req.params.streamIndex ?? ''), 10);
+  if (!Number.isInteger(streamIndex) || streamIndex < 0 || streamIndex > 64) {
+    res.status(400).json({ error: 'Invalid subtitle stream index.' });
+    return;
+  }
+
+  const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+  const ff = spawn(
+    'ffmpeg',
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-headers',
+      `Authorization: Bearer ${entry.accessToken}\r\n`,
+      '-i',
+      driveUrl,
+      '-map',
+      `0:${streamIndex}`,
+      '-f',
+      'webvtt',
+      'pipe:1',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let sentFirstByte = false;
+  const timeout = setTimeout(() => {
+    if (!ff.killed) ff.kill('SIGKILL');
+    if (!res.headersSent) {
+      res.status(504).end();
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }, 25_000);
+
+  ff.stdout.on('data', (chunk: Buffer) => {
+    if (!sentFirstByte) {
+      sentFirstByte = true;
+      res.status(200);
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, max-age=600');
+    }
+    if (!res.writableEnded) {
+      res.write(chunk);
+    }
+  });
+
+  ff.on('error', () => {
+    clearTimeout(timeout);
+    if (!res.headersSent) {
+      res.status(502).end();
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  ff.on('close', () => {
+    clearTimeout(timeout);
+    if (!sentFirstByte && !res.headersSent) {
+      res.status(422).end();
+      return;
+    }
+    if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  res.on('close', () => {
+    clearTimeout(timeout);
+    if (!res.writableEnded && !ff.killed) {
+      ff.kill('SIGKILL');
+    }
+  });
+});
+
+const driveThumbCache = new Map<string, { buf: Buffer; expiresAt: number }>();
+
+app.get('/api/drive/thumb/:ticket', (req, res) => {
+  const ticket = String(req.params.ticket ?? '').trim();
+  const entry = getValidDriveTicket(ticket);
+
+  if (!entry) {
+    res.status(401).end();
+    return;
+  }
+
+  const seekSeconds = Math.floor(sanitizeSeekStartSeconds(req.query.t) / 4) * 4;
+  const cacheKey = `${entry.fileId}:${seekSeconds}`;
+  const cached = driveThumbCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.send(cached.buf);
+    return;
+  }
+
+  const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+  const ff = spawn(
+    'ffmpeg',
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-headers',
+      `Authorization: Bearer ${entry.accessToken}\r\n`,
+      '-ss',
+      String(seekSeconds),
+      '-i',
+      driveUrl,
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=240:-1',
+      '-q:v',
+      '5',
+      '-f',
+      'image2',
+      '-vcodec',
+      'mjpeg',
+      'pipe:1',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  const timeout = setTimeout(() => {
+    if (!ff.killed) ff.kill('SIGKILL');
+    if (!res.headersSent) res.status(504).end();
+  }, 12_000);
+
+  ff.stdout.on('data', (chunk: Buffer) => {
+    totalBytes += chunk.length;
+    if (totalBytes <= 250_000) {
+      chunks.push(chunk);
+    }
+  });
+
+  ff.on('error', () => {
+    clearTimeout(timeout);
+    if (!res.headersSent) res.status(502).end();
+  });
+
+  ff.on('close', () => {
+    clearTimeout(timeout);
+    if (res.headersSent) return;
+    if (chunks.length === 0) {
+      res.status(404).end();
+      return;
+    }
+    const buf = Buffer.concat(chunks);
+    if (driveThumbCache.size >= 160) {
+      const oldestKey = driveThumbCache.keys().next().value;
+      if (oldestKey) driveThumbCache.delete(oldestKey);
+    }
+    driveThumbCache.set(cacheKey, {
+      buf,
+      expiresAt: Date.now() + 10 * 60_000,
+    });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.send(buf);
+  });
+
+  res.on('close', () => {
+    clearTimeout(timeout);
+    if (!res.writableEnded && !ff.killed) {
+      ff.kill('SIGKILL');
+    }
+  });
+});
+
+app.get('/api/drive/transcode/:ticket', (req, res) => {
+  const ticket = String(req.params.ticket ?? '').trim();
+  const entry = getValidDriveTicket(ticket);
+
+  if (!entry) {
+    res.status(401).json({ error: 'Stream session expired.' });
+    return;
+  }
+
+  const startSeconds = sanitizeSeekStartSeconds(req.query.start);
+  const rawAudio = req.query.audio !== undefined ? Number.parseInt(String(req.query.audio), 10) : NaN;
+  const audioStreamIndex =
+    Number.isInteger(rawAudio) && rawAudio >= 0 && rawAudio <= 64
+      ? rawAudio
+      : null;
+
+  // Stop any previous active transcode for this ticket (e.g. rapid scrubbing)
+  const existing = activeTranscodeProcs.get(ticket);
+  if (existing && !existing.killed) {
+    existing.kill('SIGKILL');
+    activeTranscodeProcs.delete(ticket);
+  }
+
+  const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+  const args: string[] = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-reconnect',
+    '1',
+    '-reconnect_streamed',
+    '1',
+    '-reconnect_delay_max',
+    '4',
+    '-headers',
+    `Authorization: Bearer ${entry.accessToken}\r\n`,
+  ];
+
+  if (startSeconds > 0) {
+    args.push('-ss', String(startSeconds));
+  }
+
+  args.push(
+    '-i',
+    driveUrl,
+    '-map',
+    '0:v:0?',
+    '-map',
+    audioStreamIndex !== null ? `0:${audioStreamIndex}` : '0:a:0?',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-tune',
+    'zerolatency',
+    '-crf',
+    '23',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-ac',
+    '2',
+    '-b:a',
+    '160k',
+    '-movflags',
+    'frag_keyframe+empty_moov+default_base_moof',
+    '-f',
+    'mp4',
+    'pipe:1'
+  );
+
+  const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  activeTranscodeProcs.set(ticket, ff);
+
+  let sentFirstByte = false;
+  let stderrTail = '';
+
+  ff.stderr.on('data', (chunk: Buffer) => {
+    if (stderrTail.length < 2048) {
+      stderrTail += chunk.toString('utf8');
+    }
+  });
+
+  ff.stdout.on('data', (chunk: Buffer) => {
+    if (!sentFirstByte) {
+      sentFirstByte = true;
+      res.status(200);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Disposition', 'inline');
+    }
+    if (!res.writableEnded) {
+      const ok = res.write(chunk);
+      if (!ok) {
+        ff.stdout.pause();
+        res.once('drain', () => {
+          if (!ff.killed) ff.stdout.resume();
+        });
+      }
+    }
+  });
+
+  ff.on('error', (err) => {
+    if (activeTranscodeProcs.get(ticket) === ff) {
+      activeTranscodeProcs.delete(ticket);
+    }
+    console.error('GET /api/drive/transcode/:ticket spawn error:', err);
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'Live transcoding is unavailable.' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  ff.on('close', (code) => {
+    if (activeTranscodeProcs.get(ticket) === ff) {
+      activeTranscodeProcs.delete(ticket);
+    }
+    if (!sentFirstByte && !res.headersSent) {
+      if (stderrTail.trim()) {
+        console.error('FFmpeg transcode exited before output:', code, stderrTail.trim());
+      }
+      res.status(502).json({ error: 'Unable to transcode video stream.' });
+      return;
+    }
+    if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      if (activeTranscodeProcs.get(ticket) === ff) {
+        activeTranscodeProcs.delete(ticket);
+      }
+      if (!ff.killed) {
+        ff.kill('SIGKILL');
+      }
+    }
+  });
+});
+
 async function startServer() {
+  // Serve GitHub Pages landing & interactive demo site locally at /docs
+  const docsPath = path.resolve(__dirname, 'docs');
+  app.use('/docs', express.static(docsPath));
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

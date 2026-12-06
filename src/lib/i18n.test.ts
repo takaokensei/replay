@@ -63,6 +63,9 @@ test('all locale dictionaries have exact recursive key parity and non-empty stri
       enKeys,
       `Translation keys mismatch for locale ${descriptor.code}`
     );
+    assert.ok(TRANSLATIONS[descriptor.code].media.anime.length > 0);
+    assert.ok(TRANSLATIONS[descriptor.code].profile.viewProfile.length > 0);
+    assert.ok(TRANSLATIONS[descriptor.code].animeStatuses.playing.label.length > 0);
   }
 });
 

@@ -15,6 +15,7 @@ import {
   Maximize2,
   Minus,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
   Sparkles,
@@ -25,7 +26,13 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { GameCover } from '@/src/components/GameCover';
 import { GameAchievementsSection } from '@/src/components/GameAchievementsSection';
+import { AnimeDetailInsights } from '@/src/components/AnimeDetailInsights';
+import { AnimeWatchDriveModal } from '@/src/components/AnimeWatchDriveModal';
 import { PlatformPlaytimeChart } from '@/src/components/PlatformPlaytimeChart';
+import {
+  loadLinkedDriveSource,
+  type LinkedDriveSource,
+} from '@/src/lib/google-drive';
 import { Button } from '@/src/components/ui/button';
 import {
   ContextMenu,
@@ -54,8 +61,11 @@ import {
 import {
   buildSteamHeroUrl,
   extractSteamAppId,
+  formatMalScore,
   GAME_STATUS_LIST,
+  getItemMediaType,
   STATUS_META,
+  type AnimeDetailsPayload,
   type CatalogGameDetails,
   type GameFormInput,
   type GameGoal,
@@ -104,8 +114,13 @@ export function GameDetailView({
   onRequestDelete,
 }: GameDetailViewProps) {
   const { locale, t } = useI18n();
+  const isAnime = getItemMediaType(game) === 'anime';
+  const statusLabels = isAnime ? t.animeStatuses : t.statuses;
   const [notesDraft, setNotesDraft] = useState(game.notes);
   const [hoursDraft, setHoursDraft] = useState(String(game.hoursPlayed));
+  const [episodesDraft, setEpisodesDraft] = useState(
+    String(game.episodesWatched ?? 0)
+  );
   const [hoverStar, setHoverStar] = useState<number | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSavedFeedback, setNotesSavedFeedback] = useState(false);
@@ -119,35 +134,96 @@ export function GameDetailView({
   const [goalDraft, setGoalDraft] = useState('');
   const [addingGoal, setAddingGoal] = useState(false);
 
-  // Enriched Official Steam Media (Hero Backdrop + Screenshots + Metadata)
+  // Enriched Official Media (Steam for games, AniList/Tenrai for anime)
   const [steamDetails, setSteamDetails] = useState<CatalogGameDetails | null>(null);
+  const [animeDetails, setAnimeDetails] = useState<AnimeDetailsPayload | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [heroSrcIndex, setHeroSrcIndex] = useState(0);
   const [heroLoaded, setHeroLoaded] = useState(false);
   const heroImgRef = useRef<HTMLImageElement | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [watchModalOpen, setWatchModalOpen] = useState(false);
 
   const directAppId = useMemo(
-    () => extractSteamAppId(game.coverUrl),
-    [game.coverUrl]
+    () => (isAnime ? null : extractSteamAppId(game.coverUrl)),
+    [game.coverUrl, isAnime]
   );
 
+  const malId = useMemo(() => {
+    if (!isAnime || !game.externalId) return null;
+    const match = game.externalId.match(/^mal:(\d+)$/);
+    return match ? match[1] : null;
+  }, [game.externalId, isAnime]);
+
+  const animeDriveKey = malId ? `mal-${malId}` : `item-${game.id}`;
+  const [linkedDriveSource, setLinkedDriveSource] =
+    useState<LinkedDriveSource | null>(() =>
+      isAnime ? loadLinkedDriveSource(animeDriveKey) : null
+    );
+
+  const sameMediaItems = useMemo(
+    () =>
+      allGames.filter(
+        (item) => getItemMediaType(item) === (isAnime ? 'anime' : 'game')
+      ),
+    [allGames, isAnime]
+  );
+
+  // Keep inline draft fields synchronized with external updates
   useEffect(() => {
     setNotesDraft(game.notes);
     setHoursDraft(String(game.hoursPlayed));
+    setEpisodesDraft(String(game.episodesWatched ?? 0));
+  }, [game.id, game.notes, game.hoursPlayed, game.episodesWatched]);
+
+  // Reset transient modals, lightboxes, and linked Drive source only when switching titles
+  useEffect(() => {
     setNotesSavedFeedback(false);
     setSessionNote('');
     setSessionHours('1');
     setGoalDraft('');
     setLightboxIndex(null);
-  }, [game.id, game.notes, game.hoursPlayed]);
+    setWatchModalOpen(false);
+    setLinkedDriveSource(
+      isAnime ? loadLinkedDriveSource(animeDriveKey) : null
+    );
+  }, [game.id, isAnime, animeDriveKey]);
 
-  // Fetch rich Steam metadata & screenshots in background
+  // Fetch rich Steam metadata (games) or AniList/Tenrai banner & studio (anime)
   useEffect(() => {
-    const controller = new AbortController();
     setSteamDetails(null);
+    setAnimeDetails(null);
     setHeroSrcIndex(0);
     setHeroLoaded(false);
+
+    const controller = new AbortController();
+
+    if (isAnime) {
+      setLoadingMedia(false);
+      if (!malId) return;
+
+      (async () => {
+        try {
+          const res = await fetch(buildApiUrl(`/api/anime/details/${malId}`), {
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              details?: AnimeDetailsPayload;
+            };
+            if (data.details && !controller.signal.aborted) {
+              setAnimeDetails(data.details);
+              setHeroSrcIndex(0);
+            }
+          }
+        } catch {
+          // Graceful fallback if offline or aborted
+        }
+      })();
+
+      return () => controller.abort();
+    }
+
     setLoadingMedia(true);
 
     (async () => {
@@ -198,7 +274,7 @@ export function GameDetailView({
     })();
 
     return () => controller.abort();
-  }, [game.id, game.title, directAppId]);
+  }, [game.id, game.title, directAppId, isAnime, malId]);
 
   // Lightbox keyboard navigation
   useEffect(() => {
@@ -217,8 +293,22 @@ export function GameDetailView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxIndex, steamDetails?.screenshots.length]);
 
+  const hasWideAnimeBanner = Boolean(isAnime && animeDetails?.bannerUrl);
+
   const heroCandidates = useMemo(() => {
     const list: string[] = [];
+    if (isAnime) {
+      if (animeDetails?.bannerUrl) {
+        list.push(animeDetails.bannerUrl);
+      }
+      if (
+        game.coverUrl &&
+        (game.coverUrl.startsWith('https://') || game.coverUrl.startsWith('http://'))
+      ) {
+        list.push(game.coverUrl);
+      }
+      return list;
+    }
     if (directAppId) list.push(buildSteamHeroUrl(directAppId));
     if (steamDetails?.heroUrl && !list.includes(steamDetails.heroUrl)) {
       list.push(steamDetails.heroUrl);
@@ -230,21 +320,38 @@ export function GameDetailView({
       list.push(steamDetails.backgroundUrl);
     }
     return list;
-  }, [directAppId, steamDetails]);
+  }, [animeDetails?.bannerUrl, directAppId, game.coverUrl, isAnime, steamDetails]);
 
   const activeHeroUrl = heroCandidates[heroSrcIndex] ?? null;
+  const usingWideBanner = !isAnime || (hasWideAnimeBanner && heroSrcIndex === 0);
+
+  const resolvedDeveloper =
+    isAnime &&
+    animeDetails?.studio &&
+    (game.developer === 'MyAnimeList' || game.developer === 'AniList')
+      ? animeDetails.studio
+      : game.developer;
+  const resolvedYear =
+    isAnime && animeDetails?.releaseYear ? animeDetails.releaseYear : game.releaseYear;
+  const resolvedSummary =
+    game.summary || (isAnime ? animeDetails?.summary : steamDetails?.summary) || '';
 
   useLayoutEffect(() => {
-    if (!activeHeroUrl) return;
+    if (!activeHeroUrl) {
+      setHeroLoaded(false);
+      return;
+    }
     if (isImageUrlLoaded(activeHeroUrl)) {
       setHeroLoaded(true);
       return;
     }
     const img = heroImgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
+    if (img && img.complete && img.naturalWidth > 0 && img.currentSrc === activeHeroUrl) {
       markImageUrlLoaded(activeHeroUrl);
       setHeroLoaded(true);
+      return;
     }
+    setHeroLoaded(false);
   }, [activeHeroUrl]);
 
   const notesDirty = notesDraft.trim() !== game.notes.trim();
@@ -267,6 +374,31 @@ export function GameDetailView({
     setHoursDraft(String(clamped));
     if (clamped !== game.hoursPlayed) {
       await onUpdate(game.id, { hoursPlayed: clamped });
+    }
+  };
+
+  const handleEpisodesCommit = async (nextEpisodes: number) => {
+    const resolvedTotal =
+      typeof game.totalEpisodes === 'number' && game.totalEpisodes > 0
+        ? game.totalEpisodes
+        : animeDetails?.totalEpisodes ?? null;
+    const maxEpisodes = resolvedTotal ?? 99999;
+    const clamped = Math.max(0, Math.min(maxEpisodes, Math.round(nextEpisodes)));
+    setEpisodesDraft(String(clamped));
+    if (clamped !== (game.episodesWatched ?? 0)) {
+      const minutesPerEp = animeDetails?.durationMinutes ?? 24;
+      const estimatedHours = Math.round((clamped * minutesPerEp) / 60);
+      const nextStatus: GameStatus =
+        resolvedTotal && clamped >= resolvedTotal
+          ? 'completed'
+          : clamped > 0 && game.status === 'wishlist'
+            ? 'playing'
+            : game.status;
+      await onUpdate(game.id, {
+        episodesWatched: clamped,
+        hoursPlayed: estimatedHours,
+        status: nextStatus,
+      });
     }
   };
 
@@ -381,9 +513,12 @@ export function GameDetailView({
               setHeroSrcIndex((idx) => idx + 1);
             }}
             className={cn(
-              'h-full w-full object-cover object-center transition-opacity duration-500 ease-out scale-[1.01]',
+              'h-full w-full object-cover object-center transition-opacity duration-500 ease-out',
+              usingWideBanner ? 'scale-[1.01]' : 'scale-105 blur-md',
               heroLoaded
-                ? 'opacity-50 dark:opacity-55'
+                ? usingWideBanner
+                  ? 'opacity-55 dark:opacity-55'
+                  : 'opacity-22 dark:opacity-28'
                 : 'opacity-0'
             )}
           />
@@ -475,7 +610,7 @@ export function GameDetailView({
                               STATUS_META[status].dotClass
                             )}
                           />
-                          <span>{t.statuses[status].label}</span>
+                          <span>{statusLabels[status].label}</span>
                         </ContextMenuRadioItem>
                       ))}
                     </ContextMenuRadioGroup>
@@ -483,13 +618,19 @@ export function GameDetailView({
                 </ContextMenuSub>
 
                 <ContextMenuItem
-                  onSelect={() => void handleHoursCommit(game.hoursPlayed + 1)}
+                  onSelect={() =>
+                    void (isAnime
+                      ? handleEpisodesCommit((game.episodesWatched ?? 0) + 1)
+                      : handleHoursCommit(game.hoursPlayed + 1))
+                  }
                 >
                   <Clock
                     className="h-3.5 w-3.5 shrink-0 opacity-80"
                     strokeWidth={1.85}
                   />
-                  <span>{t.gameActions.addOneHour}</span>
+                  <span>
+                    {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
+                  </span>
                 </ContextMenuItem>
 
                 <ContextMenuSeparator />
@@ -510,7 +651,9 @@ export function GameDetailView({
                         className="h-3.5 w-3.5 shrink-0"
                         strokeWidth={1.85}
                       />
-                      <span>{t.toolbar.deleteGame}</span>
+                      <span>
+                        {isAnime ? t.media.deleteAnime : t.toolbar.deleteGame}
+                      </span>
                     </ContextMenuItem>
                   </>
                 )}
@@ -526,15 +669,15 @@ export function GameDetailView({
           >
             <div className="space-y-2 text-center md:text-left">
               <p className="text-[13px] font-medium text-[var(--text-secondary)]">
-                <span>{game.developer}</span>
+                <span>{resolvedDeveloper}</span>
                 <span
                   aria-hidden="true"
                   className="mx-2 text-[var(--text-tertiary)]"
                 >
                   ·
                 </span>
-                <span className="tabular-nums">{game.releaseYear}</span>
-                {steamDetails?.metacriticScore ? (
+                <span className="tabular-nums">{resolvedYear}</span>
+                {!isAnime && steamDetails?.metacriticScore ? (
                   <>
                     <span
                       aria-hidden="true"
@@ -546,12 +689,35 @@ export function GameDetailView({
                       Metacritic {steamDetails.metacriticScore}
                     </span>
                   </>
+                ) : isAnime && formatMalScore(animeDetails?.malScore) ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mx-2 text-[var(--text-tertiary)]"
+                    >
+                      ·
+                    </span>
+                    <span
+                      data-testid="anime-mal-score"
+                      className="tabular-nums text-[var(--text-secondary)]"
+                    >
+                      MAL {formatMalScore(animeDetails?.malScore)}
+                    </span>
+                  </>
                 ) : null}
               </p>
 
               <h1 className="apple-display text-[28px] sm:text-[38px] font-semibold leading-[1.1] text-[var(--text-primary)]">
                 {game.title}
               </h1>
+
+              {isAnime &&
+                animeDetails?.nativeTitle &&
+                animeDetails.nativeTitle !== game.title && (
+                  <p className="text-[13.5px] text-[var(--text-tertiary)]">
+                    {animeDetails.nativeTitle}
+                  </p>
+                )}
 
               <p className="text-[14px] text-[var(--text-secondary)]">
                 <span>{game.platform}</span>
@@ -569,15 +735,47 @@ export function GameDetailView({
                   ·
                 </span>
                 <span className={cn('font-medium', statusInfo.textClass)}>
-                  {t.statuses[game.status].label}
+                  {statusLabels[game.status].label}
                 </span>
               </p>
             </div>
 
-            {(game.summary || steamDetails?.summary) && (
+            {resolvedSummary && (
               <p className="mx-auto md:mx-0 max-w-[64ch] text-center md:text-left text-[15px] leading-[1.6] text-[var(--text-secondary)]">
-                {game.summary || steamDetails?.summary}
+                {resolvedSummary}
               </p>
+            )}
+
+            {isAnime && (
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => setWatchModalOpen(true)}
+                  data-testid="anime-watch-button"
+                  className="h-10 px-5 text-[14px] font-medium"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>
+                    {linkedDriveSource &&
+                    (game.totalEpisodes === null ||
+                      game.totalEpisodes === undefined ||
+                      (game.episodesWatched ?? 0) < game.totalEpisodes)
+                      ? interpolate(t.driveWatch.watchEpisodeButton, {
+                          episode: (game.episodesWatched ?? 0) + 1,
+                        })
+                      : t.driveWatch.watchButton}
+                  </span>
+                </Button>
+
+                {linkedDriveSource && (
+                  <span className="text-[12.5px] text-[var(--text-tertiary)] truncate max-w-[260px]">
+                    {interpolate(t.driveWatch.linkedToDriveCaption, {
+                      name: linkedDriveSource.name,
+                    })}
+                  </span>
+                )}
+              </div>
             )}
 
             <hr className="border-0 border-t border-[var(--border-hairline)]" />
@@ -595,14 +793,16 @@ export function GameDetailView({
                 <Select value={game.status} onValueChange={handleStatusChange}>
                   <SelectTrigger
                     id="detail-status-select"
-                    aria-label={t.detail.gameStatusAria}
+                    aria-label={
+                      isAnime ? t.media.animeStatusAria : t.detail.gameStatusAria
+                    }
                   >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {GAME_STATUS_LIST.map((status) => (
                       <SelectItem key={status} value={status}>
-                        {t.statuses[status].label}
+                        {statusLabels[status].label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -662,57 +862,116 @@ export function GameDetailView({
                 </div>
               </div>
 
-              {/* Hours Played */}
-              <div className="space-y-2">
-                <label
-                  htmlFor="detail-hours-input"
-                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
-                >
-                  {t.detail.playtimeHours}
-                </label>
-                <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.86 }}
-                    onClick={() => handleHoursCommit(game.hoursPlayed - 1)}
-                    aria-label={t.detail.decreaseHour}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              {/* Hours Played (Games) or Episodes Watched (Anime) */}
+              {isAnime ? (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="detail-episodes-input"
+                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
                   >
-                    <Minus className="h-3.5 w-3.5" />
-                  </motion.button>
-                  <div className="flex flex-1 items-center justify-center gap-1">
-                    <input
-                      id="detail-hours-input"
-                      type="number"
-                      min={0}
-                      max={99999}
-                      value={hoursDraft}
-                      onChange={(e) => setHoursDraft(e.target.value)}
-                      onBlur={() => {
-                        const parsed = Number(hoursDraft);
-                        if (Number.isFinite(parsed)) {
-                          void handleHoursCommit(parsed);
-                        } else {
-                          setHoursDraft(String(game.hoursPlayed));
-                        }
-                      }}
-                      className="w-12 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
-                    />
-                    <span className="text-[12px] text-[var(--text-tertiary)]">
-                      h
-                    </span>
+                    {t.media.episodeCountLabel}
+                  </label>
+                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.86 }}
+                      onClick={() =>
+                        void handleEpisodesCommit((game.episodesWatched ?? 0) - 1)
+                      }
+                      aria-label={t.media.decreaseEpisode}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </motion.button>
+                    <div className="flex flex-1 items-center justify-center gap-1">
+                      <input
+                        id="detail-episodes-input"
+                        type="number"
+                        min={0}
+                        max={game.totalEpisodes ?? 99999}
+                        value={episodesDraft}
+                        onChange={(e) => setEpisodesDraft(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(episodesDraft);
+                          if (Number.isFinite(parsed)) {
+                            void handleEpisodesCommit(parsed);
+                          } else {
+                            setEpisodesDraft(String(game.episodesWatched ?? 0));
+                          }
+                        }}
+                        className="w-11 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                      />
+                      <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                        {game.totalEpisodes
+                          ? `/ ${game.totalEpisodes} ${t.media.episodesShort}`
+                          : t.media.episodesShort}
+                      </span>
+                    </div>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.86 }}
+                      onClick={() =>
+                        void handleEpisodesCommit((game.episodesWatched ?? 0) + 1)
+                      }
+                      aria-label={t.media.increaseEpisode}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </motion.button>
                   </div>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.86 }}
-                    onClick={() => handleHoursCommit(game.hoursPlayed + 1)}
-                    aria-label={t.detail.increaseHour}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </motion.button>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="detail-hours-input"
+                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  >
+                    {t.detail.playtimeHours}
+                  </label>
+                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.86 }}
+                      onClick={() => handleHoursCommit(game.hoursPlayed - 1)}
+                      aria-label={t.detail.decreaseHour}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </motion.button>
+                    <div className="flex flex-1 items-center justify-center gap-1">
+                      <input
+                        id="detail-hours-input"
+                        type="number"
+                        min={0}
+                        max={99999}
+                        value={hoursDraft}
+                        onChange={(e) => setHoursDraft(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(hoursDraft);
+                          if (Number.isFinite(parsed)) {
+                            void handleHoursCommit(parsed);
+                          } else {
+                            setHoursDraft(String(game.hoursPlayed));
+                          }
+                        }}
+                        className="w-12 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                      />
+                      <span className="text-[12px] text-[var(--text-tertiary)]">
+                        h
+                      </span>
+                    </div>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.86 }}
+                      onClick={() => handleHoursCommit(game.hoursPlayed + 1)}
+                      aria-label={t.detail.increaseHour}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </motion.button>
+                  </div>
+                </div>
+              )}
             </div>
           </motion.div>
         </div>
@@ -728,16 +987,28 @@ export function GameDetailView({
         >
           {/* Left Main Column: Personal Diary, Notes & Official Media */}
           <div className="min-w-0 space-y-10">
-            {/* 1. Imported Achievements & Trophies (Only shown when imported from Steam, PSN, Xbox, etc.) */}
-            <GameAchievementsSection achievements={game.achievements ?? []} />
+            {/* 1. Imported Achievements & Trophies (Games only — shown when imported from Steam, PSN, Xbox, etc.) */}
+            {!isAnime && (
+              <GameAchievementsSection achievements={game.achievements ?? []} />
+            )}
 
-            {/* 2. Playtime by Platform (Recharts Bar Chart) */}
-            <PlatformPlaytimeChart
-              games={allGames}
-              currentPlatform={game.platform}
-            />
+            {/* 2. Games: Playtime by Platform Bar Chart | Anime: Episode Progress, Runtime & Main Cast */}
+            {isAnime ? (
+              <AnimeDetailInsights
+                anime={game}
+                animeDetails={animeDetails}
+                onSetEpisodes={handleEpisodesCommit}
+              />
+            ) : (
+              <PlatformPlaytimeChart
+                games={sameMediaItems}
+                currentPlatform={game.platform}
+                mediaType="game"
+              />
+            )}
 
-            {/* 3. Personal Play Diary (Sessions) */}
+            {/* 3. Personal Play Diary (Sessions — Games only) */}
+            {!isAnime && (
             <section aria-labelledby="diary-heading" className="space-y-4">
               <div className="flex items-baseline justify-between gap-4">
                 <div className="flex items-center gap-2">
@@ -771,7 +1042,11 @@ export function GameDetailView({
                   type="text"
                   value={sessionNote}
                   onChange={(e) => setSessionNote(e.target.value)}
-                  placeholder={t.detail.diaryPlaceholder}
+                  placeholder={
+                    isAnime
+                      ? t.detail.animeDiaryPlaceholder
+                      : t.detail.diaryPlaceholder
+                  }
                   aria-label={t.detail.diaryInputAria}
                   maxLength={400}
                   className="w-full bg-transparent text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
@@ -814,7 +1089,9 @@ export function GameDetailView({
 
               {sessions.length === 0 ? (
                 <p className="text-[13.5px] text-[var(--text-tertiary)] px-1">
-                  {t.detail.noSessionsYet}
+                  {isAnime
+                    ? t.detail.animeNoSessionsYet
+                    : t.detail.noSessionsYet}
                 </p>
               ) : (
                 <ol className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
@@ -888,6 +1165,7 @@ export function GameDetailView({
                 </ol>
               )}
             </section>
+            )}
 
             {/* 4. Personal Notes */}
             <section
@@ -942,11 +1220,19 @@ export function GameDetailView({
 
               <textarea
                 id="detail-notes-textarea"
-                aria-label={t.detail.notesTextareaAria}
+                aria-label={
+                  isAnime
+                    ? t.media.animeNotesTextareaAria
+                    : t.detail.notesTextareaAria
+                }
                 value={notesDraft}
                 onChange={(e) => setNotesDraft(e.target.value)}
                 rows={5}
-                placeholder={t.detail.notesPlaceholder}
+                placeholder={
+                  isAnime
+                    ? t.detail.animeNotesPlaceholder
+                    : t.detail.notesPlaceholder
+                }
                 className="w-full resize-y rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 text-[16px] sm:text-[14.5px] leading-[1.65] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
               />
             </section>
@@ -1027,9 +1313,10 @@ export function GameDetailView({
             )}
           </div>
 
-          {/* Right Quiet Sidebar Column: Personal Goals + Apple Technical Info Table */}
+          {/* Right Quiet Sidebar Column: Personal Goals (Games only) + Apple Technical Info Table */}
           <aside className="space-y-8">
-            {/* Personal Goals (Playthrough Checklist) */}
+            {/* Personal Goals (Playthrough Checklist — Games only) */}
+            {!isAnime && (
             <section aria-labelledby="goals-heading" className="space-y-3.5">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1181,6 +1468,7 @@ export function GameDetailView({
                 </form>
               </div>
             </section>
+            )}
 
             {/* Technical Information Table */}
             <section aria-labelledby="specs-heading" className="space-y-3">
@@ -1194,10 +1482,10 @@ export function GameDetailView({
               <dl className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)] text-[13px]">
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
                   <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
-                    {t.detail.developer}
+                    {isAnime ? t.media.studioLabel : t.detail.developer}
                   </dt>
                   <dd className="text-right font-medium text-[var(--text-primary)]">
-                    {game.developer}
+                    {resolvedDeveloper}
                   </dd>
                 </div>
 
@@ -1217,13 +1505,15 @@ export function GameDetailView({
                     {t.detail.release}
                   </dt>
                   <dd className="text-right tabular-nums text-[var(--text-primary)]">
-                    {steamDetails?.releaseDate || game.releaseYear}
+                    {!isAnime && steamDetails?.releaseDate
+                      ? steamDetails.releaseDate
+                      : resolvedYear}
                   </dd>
                 </div>
 
                 <div className="flex items-baseline justify-between gap-4 py-2.5">
                   <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
-                    {t.detail.platform}
+                    {isAnime ? t.media.serviceLabel : t.detail.platform}
                   </dt>
                   <dd className="text-right text-[var(--text-primary)]">
                     {game.platform}
@@ -1238,6 +1528,79 @@ export function GameDetailView({
                     {translateGenre(game.genre, locale)}
                   </dd>
                 </div>
+
+                {isAnime && (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.media.episodeCountLabel}
+                    </dt>
+                    <dd className="text-right tabular-nums text-[var(--text-primary)]">
+                      {game.totalEpisodes || animeDetails?.totalEpisodes
+                        ? interpolate(t.media.episodesProgress, {
+                            watched: game.episodesWatched ?? 0,
+                            total:
+                              game.totalEpisodes ||
+                              animeDetails?.totalEpisodes ||
+                              0,
+                          })
+                        : `${game.episodesWatched ?? 0} ${t.media.episodesShort}`}
+                    </dd>
+                  </div>
+                )}
+
+                {isAnime && animeDetails?.season && (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.animeInsights.seasonLabel}
+                    </dt>
+                    <dd className="text-right tabular-nums text-[var(--text-primary)]">
+                      {`${
+                        t.animeInsights.seasons[
+                          animeDetails.season as keyof typeof t.animeInsights.seasons
+                        ] ?? animeDetails.season
+                      } ${resolvedYear}`}
+                    </dd>
+                  </div>
+                )}
+
+                {isAnime && animeDetails?.format && (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.animeInsights.formatLabel}
+                    </dt>
+                    <dd className="text-right text-[var(--text-primary)]">
+                      {t.animeInsights.formats[
+                        animeDetails.format as keyof typeof t.animeInsights.formats
+                      ] ?? animeDetails.format}
+                    </dd>
+                  </div>
+                )}
+
+                {isAnime && animeDetails?.sourceMaterial && (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.animeInsights.sourceLabel}
+                    </dt>
+                    <dd className="text-right text-[var(--text-primary)]">
+                      {t.animeInsights.sources[
+                        animeDetails.sourceMaterial as keyof typeof t.animeInsights.sources
+                      ] ?? animeDetails.sourceMaterial}
+                    </dd>
+                  </div>
+                )}
+
+                {isAnime && animeDetails?.durationMinutes && (
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 whitespace-nowrap text-[var(--text-tertiary)]">
+                      {t.animeInsights.durationLabel}
+                    </dt>
+                    <dd className="text-right tabular-nums text-[var(--text-primary)]">
+                      {interpolate(t.animeInsights.perEpisodeCaption, {
+                        minutes: animeDetails.durationMinutes,
+                      })}
+                    </dd>
+                  </div>
+                )}
 
                 {steamDetails?.categories?.length ? (
                   <div className="flex items-baseline justify-between gap-4 py-2.5">
@@ -1271,7 +1634,7 @@ export function GameDetailView({
                 </div>
               </dl>
 
-              {steamDetails?.storeUrl && (
+              {!isAnime && steamDetails?.storeUrl && (
                 <a
                   href={steamDetails.storeUrl}
                   target="_blank"
@@ -1285,6 +1648,24 @@ export function GameDetailView({
                   className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] hover:underline"
                 >
                   <span>{t.detail.viewOnSteam}</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+
+              {isAnime && malId && (
+                <a
+                  href={`https://myanimelist.net/anime/${malId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isTauriRuntime()) {
+                      e.preventDefault();
+                      void openExternalUrl(`https://myanimelist.net/anime/${malId}`);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] hover:underline"
+                >
+                  <span>{t.media.viewOnMal}</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}
@@ -1366,6 +1747,23 @@ export function GameDetailView({
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Google Drive Anime Watch Modal */}
+      {isAnime && (
+        <AnimeWatchDriveModal
+          open={watchModalOpen}
+          onOpenChange={setWatchModalOpen}
+          animeKey={animeDriveKey}
+          animeTitle={game.title}
+          coverUrl={game.coverUrl}
+          episodesWatched={game.episodesWatched ?? 0}
+          totalEpisodes={
+            game.totalEpisodes ?? animeDetails?.totalEpisodes ?? null
+          }
+          linkedSource={linkedDriveSource}
+          onLinkedSourceChange={setLinkedDriveSource}
+          onMarkEpisodeWatched={handleEpisodesCommit}
+        />
+      )}
     </motion.div>
   );
 }

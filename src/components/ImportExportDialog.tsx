@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Gamepad2,
   Loader2,
+  Tv,
   Upload,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -21,7 +22,6 @@ import {
 import { GameCover } from '@/src/components/GameCover';
 import { buildApiUrl, getPublicApiOrigin } from '@/src/lib/api';
 import {
-  STATUS_META,
   type GameFormInput,
   type GameItem,
 } from '@/src/lib/games-logic';
@@ -29,6 +29,7 @@ import {
   parseImportFileContent,
   partitionImportCandidates,
 } from '@/src/lib/import-export';
+import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_SPRING } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
@@ -46,7 +47,7 @@ interface ImportExportDialogProps {
 }
 
 type ModalTab = 'import' | 'export';
-type ImportMode = 'file' | 'steam';
+type ImportMode = 'file' | 'steam' | 'mal' | 'anilist';
 
 export function ImportExportDialog({
   open,
@@ -57,6 +58,7 @@ export function ImportExportDialog({
   onExportJson,
   onExportCsv,
 }: ImportExportDialogProps) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<ModalTab>('import');
   const [importMode, setImportMode] = useState<ImportMode>('file');
   const [previewLabel, setPreviewLabel] = useState<string | null>(null);
@@ -65,7 +67,9 @@ export function ImportExportDialog({
     'skip' | 'update-hours'
   >('skip');
   const [steamProfileInput, setSteamProfileInput] = useState('');
+  const [animeUsernameInput, setAnimeUsernameInput] = useState('');
   const [loadingSteam, setLoadingSteam] = useState(false);
+  const [loadingAnimeAccount, setLoadingAnimeAccount] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -76,6 +80,32 @@ export function ImportExportDialog({
     () => partitionImportCandidates(candidates, existingGames),
     [candidates, existingGames]
   );
+
+  const isAnimeBatch = useMemo(
+    () =>
+      importMode === 'mal' ||
+      importMode === 'anilist' ||
+      (candidates.length > 0 &&
+        candidates.every((item) => item.mediaType === 'anime')),
+    [importMode, candidates]
+  );
+
+  const isMixedBatch = useMemo(
+    () =>
+      !isAnimeBatch && candidates.some((item) => item.mediaType === 'anime'),
+    [isAnimeBatch, candidates]
+  );
+
+  const unitSingular = isAnimeBatch
+    ? 'anime'
+    : isMixedBatch
+      ? 'título'
+      : 'jogo';
+  const unitPlural = isAnimeBatch
+    ? 'animes'
+    : isMixedBatch
+      ? 'títulos'
+      : 'jogos';
 
   const resetPreview = () => {
     setCandidates([]);
@@ -88,6 +118,7 @@ export function ImportExportDialog({
     if (!nextOpen) {
       resetPreview();
       setSteamProfileInput('');
+      setAnimeUsernameInput('');
     }
     onOpenChange(nextOpen);
   };
@@ -157,6 +188,53 @@ export function ImportExportDialog({
     }
   };
 
+  const handleFetchAnimeAccount = async (
+    e: React.FormEvent,
+    provider: 'mal' | 'anilist'
+  ) => {
+    e.preventDefault();
+    const trimmed = animeUsernameInput.trim();
+    if (!trimmed) return;
+    setError(null);
+    setSuccessMessage(null);
+    setLoadingAnimeAccount(true);
+
+    try {
+      const endpoint =
+        provider === 'anilist' ? '/api/import/anilist' : '/api/import/mal';
+      const res = await fetch(buildApiUrl(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: trimmed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        games?: GameFormInput[];
+        totalFound?: number;
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.games)) {
+        throw new Error(
+          data.error ||
+            `Não foi possível carregar animes desta conta ${
+              provider === 'anilist' ? 'AniList' : 'MyAnimeList'
+            }.`
+        );
+      }
+      setCandidates(data.games);
+      setPreviewLabel(
+        `${provider === 'anilist' ? 'AniList' : 'MyAnimeList'} (${data.totalFound ?? data.games.length} animes encontrados)`
+      );
+    } catch (err: unknown) {
+      setCandidates([]);
+      setPreviewLabel(null);
+      setError(
+        err instanceof Error ? err.message : 'Erro ao consultar conta de anime.'
+      );
+    } finally {
+      setLoadingAnimeAccount(false);
+    }
+  };
+
   const handleConfirmImport = async () => {
     if (candidates.length === 0) return;
     setImporting(true);
@@ -166,24 +244,34 @@ export function ImportExportDialog({
       const parts: string[] = [];
       if (result.added > 0) {
         parts.push(
-          `${result.added} ${result.added === 1 ? 'jogo importado' : 'jogos importados'}`
+          `${result.added} ${
+            result.added === 1
+              ? `${unitSingular} importado`
+              : `${unitPlural} importados`
+          }`
         );
       }
       if (result.updated > 0) {
         parts.push(
-          `${result.updated} ${result.updated === 1 ? 'jogo atualizado' : 'jogos atualizados'}`
+          `${result.updated} ${
+            result.updated === 1
+              ? `${unitSingular} atualizado`
+              : `${unitPlural} atualizados`
+          }`
         );
       }
       setSuccessMessage(
         parts.length > 0
           ? `${parts.join(' e ')} com sucesso.`
-          : 'Todos os jogos deste arquivo já estavam na biblioteca.'
+          : `Todos os ${unitPlural} desta lista já estavam na biblioteca.`
       );
       setCandidates([]);
       setPreviewLabel(null);
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : 'Falha ao importar jogos.'
+        err instanceof Error
+          ? err.message
+          : `Falha ao importar ${unitPlural}.`
       );
     } finally {
       setImporting(false);
@@ -211,8 +299,8 @@ export function ImportExportDialog({
         <DialogHeader>
           <DialogTitle>Importar e exportar biblioteca</DialogTitle>
           <DialogDescription>
-            Traga sua coleção do Playnite, Steam, Epic/Heroic ou faça backup em
-            JSON e CSV.
+            Traga sua coleção do Playnite, Steam, MyAnimeList, AniList ou faça
+            backup em JSON e CSV.
           </DialogDescription>
         </DialogHeader>
 
@@ -263,7 +351,7 @@ export function ImportExportDialog({
         {activeTab === 'import' ? (
           <div className="mt-5 space-y-4">
             {/* Import Source Switcher */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -271,14 +359,14 @@ export function ImportExportDialog({
                   resetPreview();
                 }}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
                   importMode === 'file'
                     ? 'bg-[var(--bg-active)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 )}
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Arquivo (Playnite, Epic, JSON/CSV)</span>
+                <span>Arquivo (JSON/CSV)</span>
               </button>
 
               <button
@@ -288,14 +376,50 @@ export function ImportExportDialog({
                   resetPreview();
                 }}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
                   importMode === 'steam'
                     ? 'bg-[var(--bg-active)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 )}
               >
                 <Gamepad2 className="h-3.5 w-3.5" />
-                <span>Perfil Steam</span>
+                <span>Steam</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="import-source-mal"
+                onClick={() => {
+                  setImportMode('mal');
+                  resetPreview();
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
+                  importMode === 'mal'
+                    ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                )}
+              >
+                <Tv className="h-3.5 w-3.5" />
+                <span>MyAnimeList</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="import-source-anilist"
+                onClick={() => {
+                  setImportMode('anilist');
+                  resetPreview();
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
+                  importMode === 'anilist'
+                    ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                )}
+              >
+                <Tv className="h-3.5 w-3.5" />
+                <span>AniList</span>
               </button>
             </div>
 
@@ -352,7 +476,7 @@ export function ImportExportDialog({
                   </div>
                 </button>
               </div>
-            ) : (
+            ) : importMode === 'steam' ? (
               <form onSubmit={handleFetchSteamProfile} className="space-y-2.5">
                 <label
                   htmlFor="steam-profile-input"
@@ -386,6 +510,57 @@ export function ImportExportDialog({
                 <p className="text-[12px] text-[var(--text-tertiary)]">
                   O perfil Steam precisa estar com “Detalhes dos jogos” definido
                   como Público nas configurações de privacidade.
+                </p>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) =>
+                  void handleFetchAnimeAccount(
+                    e,
+                    importMode === 'anilist' ? 'anilist' : 'mal'
+                  )
+                }
+                className="space-y-2.5"
+              >
+                <label
+                  htmlFor="anime-account-input"
+                  className="block text-[12.5px] font-medium text-[var(--text-primary)]"
+                >
+                  {importMode === 'anilist'
+                    ? 'Nome de usuário do AniList'
+                    : 'Nome de usuário do MyAnimeList'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="anime-account-input"
+                    type="text"
+                    value={animeUsernameInput}
+                    onChange={(e) => setAnimeUsernameInput(e.target.value)}
+                    placeholder={
+                      importMode === 'anilist'
+                        ? 'Ex: seu_usuario_anilist'
+                        : 'Ex: seu_usuario_mal'
+                    }
+                    className="h-10 sm:h-9 flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="md"
+                    disabled={loadingAnimeAccount || !animeUsernameInput.trim()}
+                    className="h-9 shrink-0"
+                  >
+                    {loadingAnimeAccount ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <span>Buscar</span>
+                    )}
+                  </Button>
+                </div>
+                <p className="text-[12px] text-[var(--text-tertiary)]">
+                  {importMode === 'anilist'
+                    ? 'Importa capas, sinopses, episódios assistidos e notas diretamente da API pública do AniList.'
+                    : 'Importa sua lista pública do MyAnimeList com capas em alta resolução e progresso de episódios.'}
                 </p>
               </form>
             )}
@@ -425,15 +600,26 @@ export function ImportExportDialog({
                           {item.title}
                         </p>
                         <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
-                          {item.platform} · {STATUS_META[item.status].shortLabel}
-                          {item.hoursPlayed > 0 ? ` · ${item.hoursPlayed}h` : ''}
+                          {item.platform} ·{' '}
+                          {item.mediaType === 'anime'
+                            ? t.animeStatuses[item.status].shortLabel
+                            : t.statuses[item.status].shortLabel}
+                          {item.mediaType === 'anime'
+                            ? item.totalEpisodes
+                              ? ` · ${item.episodesWatched ?? 0}/${item.totalEpisodes} ${t.media.episodesShort}`
+                              : (item.episodesWatched ?? 0) > 0
+                                ? ` · ${item.episodesWatched} ${t.media.episodesShort}`
+                                : ''
+                            : item.hoursPlayed > 0
+                              ? ` · ${item.hoursPlayed}h`
+                              : ''}
                         </p>
                       </div>
                     </li>
                   ))}
                   {candidates.length > 25 && (
                     <li className="px-3 py-2 text-center text-[12px] text-[var(--text-tertiary)]">
-                      + {candidates.length - 25} jogos adicionais
+                      + {candidates.length - 25} {unitPlural} adicionais
                     </li>
                   )}
                 </ul>
@@ -451,8 +637,10 @@ export function ImportExportDialog({
                       className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                     />
                     <span>
-                      Atualizar horas jogadas dos {partition.duplicates.length}{' '}
-                      jogos já existentes
+                      Atualizar{' '}
+                      {isAnimeBatch ? 'episódios assistidos' : 'horas jogadas'}{' '}
+                      dos {partition.duplicates.length} {unitPlural} já
+                      existentes
                     </span>
                   </label>
                 )}
@@ -477,14 +665,16 @@ export function ImportExportDialog({
                         duplicateStrategy === 'skip')
                     }
                   >
-                    {importing
-                      ? 'Importando...'
-                      : `Importar ${
-                          duplicateStrategy === 'update-hours'
-                            ? partition.fresh.length +
-                              partition.duplicates.length
-                            : partition.fresh.length
-                        } jogos`}
+                    {(() => {
+                      const count =
+                        duplicateStrategy === 'update-hours'
+                          ? partition.fresh.length + partition.duplicates.length
+                          : partition.fresh.length;
+                      const label = count === 1 ? unitSingular : unitPlural;
+                      return importing
+                        ? `Importando ${count} ${label}...`
+                        : `Importar ${count} ${label}`;
+                    })()}
                   </Button>
                 </div>
               </div>
@@ -507,7 +697,7 @@ export function ImportExportDialog({
                   </p>
                   <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
                     Inclui notas, diário de sessões, objetivos, avaliações e
-                    capas ({existingGames.length} jogos).
+                    capas ({existingGames.length} títulos).
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent)]">

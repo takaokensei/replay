@@ -1,34 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  SEED_ANIME,
+  SEED_GAMES,
   buildSteamHeaderFallbackUrl,
   buildSteamLibraryCoverUrl,
+  computeAnimeProgressMetrics,
   computeCollectionCounts,
   computeHoursByPlatform,
+  computeProfileStats,
   createInitialSeedGames,
   filterAndSortGames,
+  formatDurationCompact,
+  formatMalScore,
+  getItemMediaType,
   isSafeAchievementIconUrl,
   isSafeCoverUrl,
   migrateLegacyGameCovers,
+  normalizeCharacterNameKey,
+  parseAniListDescription,
+  parseMalDateYear,
   sanitizeAchievements,
+  sortAnimeCharactersByMalFavorites,
   validateGameInput,
   type GameFormInput,
 } from './games-logic';
 
-test('seed library contains 8 distinct curated games with real Steam CDN cover URLs', () => {
-  const games = createInitialSeedGames();
+test('seed library contains 8 curated games (Steam CDN) and 4 curated anime (MAL CDN)', () => {
+  const all = createInitialSeedGames();
+  const games = all.filter((item) => getItemMediaType(item) === 'game');
+  const anime = all.filter((item) => getItemMediaType(item) === 'anime');
+
   assert.equal(games.length, 8);
-  const titles = new Set(games.map((g) => g.title));
-  assert.equal(titles.size, 8);
+  assert.equal(anime.length, 4);
+  assert.equal(all.length, SEED_GAMES.length + SEED_ANIME.length);
+
+  const titles = new Set(all.map((g) => g.title));
+  assert.equal(titles.size, 12);
+
   for (const game of games) {
     assert.ok(
       game.coverUrl?.startsWith('https://shared.fastly.steamstatic.com/'),
       `Expected official Steam cover URL for ${game.title}`
     );
   }
+
+  for (const entry of anime) {
+    assert.ok(
+      entry.coverUrl?.startsWith('https://cdn.myanimelist.net/images/anime/'),
+      `Expected official MAL cover URL for ${entry.title}`
+    );
+    assert.ok(entry.externalId?.startsWith('mal:'));
+    assert.ok((entry.totalEpisodes ?? 0) > 0);
+  }
 });
 
-test('Steam cover helpers and legacy cover migration work deterministically', () => {
+test('Steam cover helpers, legacy cover migration, and starter anime backfill work deterministically', () => {
   const url = buildSteamLibraryCoverUrl(1091500);
   assert.equal(
     url,
@@ -39,77 +66,126 @@ test('Steam cover helpers and legacy cover migration work deterministically', ()
     'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1091500/header.jpg'
   );
 
-  const legacy = createInitialSeedGames().map((g) =>
-    g.title === 'Elden Ring'
-      ? { ...g, coverUrl: '/src/assets/images/cover_elden_horizon_123.jpg' }
-      : g
-  );
-  const migrated = migrateLegacyGameCovers(legacy);
+  // Games-only legacy list should migrate covers AND backfill starter anime samples once
+  const legacyGamesOnly = createInitialSeedGames()
+    .filter((g) => getItemMediaType(g) === 'game')
+    .map((g) =>
+      g.title === 'Elden Ring'
+        ? { ...g, coverUrl: '/src/assets/images/cover_elden_horizon_123.jpg' }
+        : g
+    );
+  const migrated = migrateLegacyGameCovers(legacyGamesOnly);
   const elden = migrated.find((g) => g.title === 'Elden Ring');
   assert.equal(elden?.coverUrl, buildSteamLibraryCoverUrl(1245620));
+  assert.equal(
+    migrated.filter((g) => getItemMediaType(g) === 'anime').length,
+    SEED_ANIME.length
+  );
 });
 
-test('filterAndSortGames filters by status, favorites, platform, genre, and accent-insensitive search', () => {
-  const games = createInitialSeedGames();
+test('filterAndSortGames filters by mediaType, status, favorites, platform, genre, and accent-insensitive search', () => {
+  const all = createInitialSeedGames();
 
-  const playing = filterAndSortGames(games, {
+  const playingGames = filterAndSortGames(all, {
     collection: 'playing',
     query: '',
     platform: 'all',
     genre: 'all',
     sortBy: 'title',
+    mediaType: 'game',
   });
-  assert.equal(playing.length, 3);
+  assert.equal(playingGames.length, 3);
   assert.deepEqual(
-    playing.map((g) => g.title),
+    playingGames.map((g) => g.title),
     ['Balatro', 'Hades II', 'Hollow Knight: Silksong']
   );
 
-  const favorites = filterAndSortGames(games, {
+  const watchingAnime = filterAndSortGames(all, {
+    collection: 'playing',
+    query: '',
+    platform: 'all',
+    genre: 'all',
+    sortBy: 'title',
+    mediaType: 'anime',
+  });
+  assert.equal(watchingAnime.length, 1);
+  assert.equal(watchingAnime[0].title, 'Vinland Saga');
+
+  const favoritesGames = filterAndSortGames(all, {
     collection: 'favorites',
     query: '',
     platform: 'all',
     genre: 'all',
     sortBy: 'hours',
+    mediaType: 'game',
   });
-  assert.equal(favorites.length, 5);
-  assert.equal(favorites[0].title, 'Elden Ring');
+  assert.equal(favoritesGames.length, 5);
+  assert.equal(favoritesGames[0].title, 'Elden Ring');
 
   // Accent-insensitive query matching notes ("bênçãos" -> "bencaos")
-  const byNote = filterAndSortGames(games, {
+  const byNote = filterAndSortGames(all, {
     collection: 'all',
     query: 'bencaos',
     platform: 'all',
     genre: 'all',
     sortBy: 'updated',
+    mediaType: 'game',
   });
   assert.equal(byNote.length, 1);
   assert.equal(byNote[0].title, 'Hades II');
 
   // Combined platform + genre filter
-  const macRpg = filterAndSortGames(games, {
+  const macRpg = filterAndSortGames(all, {
     collection: 'all',
     query: '',
     platform: 'macOS',
     genre: 'RPG',
     sortBy: 'year',
+    mediaType: 'game',
   });
   assert.equal(macRpg.length, 1);
   assert.equal(macRpg[0].title, 'Disco Elysium');
 });
 
-test('computeCollectionCounts accurately totals statuses, favorites, and hours', () => {
-  const games = createInitialSeedGames();
-  const counts = computeCollectionCounts(games);
+test('computeCollectionCounts accurately totals statuses, favorites, hours, and episodes', () => {
+  const all = createInitialSeedGames();
+  const games = all.filter((i) => getItemMediaType(i) === 'game');
+  const anime = all.filter((i) => getItemMediaType(i) === 'anime');
 
-  assert.equal(counts.all, 8);
-  assert.equal(counts.favorites, 5);
-  assert.equal(counts.playing, 3);
-  assert.equal(counts.completed, 3);
-  assert.equal(counts.paused, 1);
-  assert.equal(counts.wishlist, 1);
-  assert.equal(counts.dropped, 0);
-  assert.equal(counts.totalHours, 118 + 42 + 19 + 28 + 36 + 14 + 51 + 0);
+  const gameCounts = computeCollectionCounts(games);
+  assert.equal(gameCounts.all, 8);
+  assert.equal(gameCounts.favorites, 5);
+  assert.equal(gameCounts.playing, 3);
+  assert.equal(gameCounts.completed, 3);
+  assert.equal(gameCounts.paused, 1);
+  assert.equal(gameCounts.wishlist, 1);
+  assert.equal(gameCounts.dropped, 0);
+  assert.equal(gameCounts.totalHours, 118 + 42 + 19 + 28 + 36 + 14 + 51 + 0);
+
+  const animeCounts = computeCollectionCounts(anime);
+  assert.equal(animeCounts.all, 4);
+  assert.equal(animeCounts.completed, 2);
+  assert.equal(animeCounts.playing, 1);
+  assert.equal(animeCounts.wishlist, 1);
+  assert.equal(animeCounts.totalEpisodes, 28 + 24 + 18 + 0);
+});
+
+test('computeProfileStats aggregates games, anime, hours, episodes, trophies, and pinned favorites', () => {
+  const all = createInitialSeedGames();
+  const stats = computeProfileStats(all);
+
+  assert.equal(stats.totalItems, 12);
+  assert.equal(stats.gamesCount, 8);
+  assert.equal(stats.animeCount, 4);
+  assert.equal(stats.gamesCompleted, 3);
+  assert.equal(stats.animeCompleted, 2);
+  assert.equal(stats.totalHours, 308);
+  assert.equal(stats.totalEpisodesWatched, 70);
+  assert.equal(stats.totalAchievements, 10);
+  assert.ok(stats.averageRating !== null && stats.averageRating >= 4.5);
+  assert.ok(stats.topPlatform !== null);
+  assert.ok(stats.topGenre !== null);
+  assert.equal(stats.recentFavorites.length, 4);
 });
 
 test('validateGameInput catches invalid fields and blocks unsafe URL schemes', () => {
@@ -215,8 +291,8 @@ test('sanitizeAchievements strictly requires allowlisted external platform sourc
 });
 
 test('computeHoursByPlatform aggregates library hours descending and highlights current platform', () => {
-  const seed = createInitialSeedGames();
-  const chartData = computeHoursByPlatform(seed, 'PlayStation 5');
+  const games = createInitialSeedGames().filter((i) => getItemMediaType(i) === 'game');
+  const chartData = computeHoursByPlatform(games, 'PlayStation 5');
 
   assert.ok(chartData.length >= 4);
   assert.equal(chartData[0].platform, 'PlayStation 5');
@@ -235,3 +311,132 @@ test('computeHoursByPlatform aggregates library hours descending and highlights 
     assert.ok(chartData[i - 1].hours >= chartData[i].hours);
   }
 });
+
+test('parseMalDateYear parses 4-digit ISO/text years and 2-digit MAL MM-DD-YY strings accurately', () => {
+  assert.equal(parseMalDateYear('01-09-24', 2026), 2024);
+  assert.equal(parseMalDateYear('10-07-11', 2026), 2011);
+  assert.equal(parseMalDateYear('04-03-98', 2026), 1998);
+  assert.equal(parseMalDateYear('07-16-88', 2026), 1988);
+  assert.equal(parseMalDateYear('2023-09-29', 2026), 2023);
+  assert.equal(parseMalDateYear('Oct 7, 2011', 2026), 2011);
+  assert.equal(parseMalDateYear('', 2026), 2026);
+  assert.equal(parseMalDateYear(null, 2025), 2025);
+});
+
+test('computeAnimeProgressMetrics and formatDurationCompact compute per-anime runtime and completion accurately', () => {
+  const inProgress = computeAnimeProgressMetrics({
+    episodesWatched: 3,
+    totalEpisodes: 12,
+    durationMinutes: 24,
+  });
+  assert.equal(inProgress.watchedEpisodes, 3);
+  assert.equal(inProgress.remainingEpisodes, 9);
+  assert.equal(inProgress.percent, 25);
+  assert.equal(inProgress.watchedMinutes, 72);
+  assert.equal(inProgress.remainingMinutes, 216);
+  assert.equal(inProgress.totalMinutes, 288);
+  assert.equal(inProgress.isComplete, false);
+  assert.equal(formatDurationCompact(inProgress.watchedMinutes), '1h 12min');
+  assert.equal(formatDurationCompact(inProgress.remainingMinutes ?? 0), '3h 36min');
+  assert.equal(formatDurationCompact(inProgress.totalMinutes ?? 0), '4h 48min');
+
+  const movie = computeAnimeProgressMetrics({
+    episodesWatched: 1,
+    totalEpisodes: 1,
+    durationMinutes: 120,
+  });
+  assert.equal(movie.isComplete, true);
+  assert.equal(movie.percent, 100);
+  assert.equal(formatDurationCompact(movie.totalMinutes ?? 0), '2h');
+  assert.equal(formatDurationCompact(45), '45 min');
+  assert.equal(formatDurationCompact(0), '0 min');
+
+  const ongoing = computeAnimeProgressMetrics({
+    episodesWatched: 5,
+    totalEpisodes: null,
+    durationMinutes: null,
+  });
+  assert.equal(ongoing.minutesPerEpisode, 24);
+  assert.equal(ongoing.totalEpisodes, null);
+  assert.equal(ongoing.percent, null);
+  assert.equal(ongoing.watchedMinutes, 120);
+  assert.equal(ongoing.isComplete, false);
+});
+
+test('parseAniListDescription cleans markdown/HTML and isolates spoiler blocks safely', () => {
+  const parsed = parseAniListDescription(
+    '__Thorfinn__ is the son of [Thors](https://anilist.co/character/1).\n\nHe travels with *Askeladd*.<br>~!Later in the story, he vows never to kill again.!~'
+  );
+  assert.deepEqual(parsed.paragraphs, [
+    'Thorfinn is the son of Thors.',
+    'He travels with Askeladd.',
+  ]);
+  assert.deepEqual(parsed.spoilers, [
+    'Later in the story, he vows never to kill again.',
+  ]);
+
+  const empty = parseAniListDescription(null);
+  assert.deepEqual(empty, { paragraphs: [], spoilers: [] });
+});
+
+test('normalizeCharacterNameKey and sortAnimeCharactersByMalFavorites rank cast by MAL favorites with AniList fallback', () => {
+  assert.equal(
+    normalizeCharacterNameKey('Karlsefni, Thorfinn'),
+    normalizeCharacterNameKey('Thorfinn Karlsefni')
+  );
+  assert.equal(normalizeCharacterNameKey('Askeladd'), 'askeladd');
+
+  const malFavs = new Map<string, number>([
+    [normalizeCharacterNameKey('Askeladd'), 18500],
+    [normalizeCharacterNameKey('Karlsefni, Thorfinn'), 24200],
+    [normalizeCharacterNameKey('Canute'), 4100],
+  ]);
+
+  const sorted = sortAnimeCharactersByMalFavorites(
+    [
+      { id: 1, name: 'Canute', role: 'MAIN', imageUrl: null, favourites: 5000 },
+      { id: 2, name: 'Thorkell', role: 'SUPPORTING', imageUrl: null, favourites: 3200 },
+      { id: 3, name: 'Askeladd', role: 'MAIN', imageUrl: null, favourites: 9000 },
+      { id: 4, name: 'Thorfinn Karlsefni', role: 'MAIN', imageUrl: null, favourites: 8000 },
+    ],
+    malFavs,
+    6
+  );
+
+  assert.deepEqual(
+    sorted.map((c) => c.name),
+    ['Thorfinn Karlsefni', 'Askeladd', 'Canute', 'Thorkell']
+  );
+});
+
+test('filterAndSortGames sorts anime by episodesWatched descending when sortBy is hours', () => {
+  const anime = createInitialSeedGames().filter(
+    (item) => getItemMediaType(item) === 'anime'
+  );
+  const sorted = filterAndSortGames(anime, {
+    collection: 'all',
+    query: '',
+    platform: 'all',
+    genre: 'all',
+    sortBy: 'hours',
+    mediaType: 'anime',
+  });
+  assert.deepEqual(
+    sorted.map((item) => item.episodesWatched),
+    [28, 24, 18, 0]
+  );
+});
+
+test('formatMalScore formats valid 0-10 MAL scores with two decimals and comma separator', () => {
+  assert.equal(formatMalScore(9.2), '9,20');
+  assert.equal(formatMalScore(9.29), '9,29');
+  assert.equal(formatMalScore(6.94), '6,94');
+  assert.equal(formatMalScore(10), '10,00');
+  assert.equal(formatMalScore(0), null);
+  assert.equal(formatMalScore(-1), null);
+  assert.equal(formatMalScore(11), null);
+  assert.equal(formatMalScore(null), null);
+  assert.equal(formatMalScore(undefined), null);
+});
+
+

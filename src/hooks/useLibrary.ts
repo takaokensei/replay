@@ -142,6 +142,13 @@ export function useLibrary() {
           sessions: input.sessions ?? [],
           goals: input.goals ?? [],
           achievements: input.achievements ?? [],
+          mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
+          episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
+          totalEpisodes:
+            typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
+              ? Math.round(input.totalEpisodes)
+              : null,
+          externalId: input.externalId ?? null,
           createdAt: now,
           updatedAt: now,
         };
@@ -244,24 +251,29 @@ export function useLibrary() {
         if (!token) throw new Error('Sessão expirada.');
 
         if (fresh.length > 0) {
-          const res = await fetch(buildApiUrl('/api/games/import'), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ games: fresh }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data.error || 'Falha ao importar jogos.');
+          const CHUNK_SIZE = 150;
+          const allCreated: GameItem[] = [];
+          for (let i = 0; i < fresh.length; i += CHUNK_SIZE) {
+            const chunk = fresh.slice(i, i + CHUNK_SIZE);
+            const res = await fetch(buildApiUrl('/api/games/import'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ games: chunk }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(data.error || 'Falha ao importar títulos.');
+            }
+            if (Array.isArray(data.games)) {
+              allCreated.push(...(data.games as GameItem[]));
+            }
           }
-          const createdList = Array.isArray(data.games)
-            ? (data.games as GameItem[])
-            : [];
-          addedCount = createdList.length;
-          if (createdList.length > 0) {
-            setGames((prev) => [...createdList, ...prev]);
+          addedCount = allCreated.length;
+          if (allCreated.length > 0) {
+            setGames((prev) => [...allCreated, ...prev]);
           }
         }
 
@@ -269,13 +281,20 @@ export function useLibrary() {
           for (const pair of duplicates) {
             const hasMoreHours =
               pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
+            const hasMoreEpisodes =
+              pair.incoming.mediaType === 'anime' &&
+              (pair.incoming.episodesWatched ?? 0) >
+                (pair.existing.episodesWatched ?? 0);
             const hasImportedAchievements =
               (pair.incoming.achievements?.length ?? 0) > 0 &&
               pair.existing.achievements.length === 0;
-            if (hasMoreHours || hasImportedAchievements) {
+            if (hasMoreHours || hasMoreEpisodes || hasImportedAchievements) {
               await updateGame(pair.existing.id, {
                 ...(hasMoreHours
                   ? { hoursPlayed: pair.incoming.hoursPlayed }
+                  : {}),
+                ...(hasMoreEpisodes
+                  ? { episodesWatched: pair.incoming.episodesWatched }
                   : {}),
                 ...(hasImportedAchievements
                   ? { achievements: pair.incoming.achievements }
@@ -313,6 +332,13 @@ export function useLibrary() {
             sessions: input.sessions ?? [],
             goals: input.goals ?? [],
             achievements: input.achievements ?? [],
+            mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
+            episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
+            totalEpisodes:
+              typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
+                ? Math.round(input.totalEpisodes)
+                : null,
+            externalId: input.externalId ?? null,
             createdAt: now,
             updatedAt: now,
           };

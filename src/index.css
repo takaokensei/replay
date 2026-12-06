@@ -310,6 +310,61 @@ html[data-reduce-transparency='true'] .replay-glass-tabbar {
 }
 
 /* ==========================================================================
+   Cinema Player OSD — macOS Tahoe (AVKit / Apple TV+) Liquid Glass Materials
+   ========================================================================== */
+
+.replay-cinema-glass {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.05) 45%,
+      rgba(0, 0, 0, 0.04) 100%
+    ),
+    rgba(32, 32, 40, 0.36);
+  -webkit-backdrop-filter: blur(32px) saturate(210%);
+  backdrop-filter: blur(32px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 12px 34px rgba(0, 0, 0, 0.42);
+}
+
+.replay-cinema-popover {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.025) 38%,
+      rgba(0, 0, 0, 0.04) 100%
+    ),
+    rgba(24, 24, 30, 0.76);
+  -webkit-backdrop-filter: blur(38px) saturate(210%);
+  backdrop-filter: blur(38px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 24px 60px rgba(0, 0, 0, 0.62);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .replay-cinema-glass,
+  .replay-cinema-popover {
+    background: #18181b;
+  }
+}
+
+html[data-reduce-transparency='true'] .replay-cinema-glass,
+html[data-reduce-transparency='true'] .replay-cinema-popover {
+  background: #18181b;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+}
+
+/* ==========================================================================
    Apple HIG Motion Keyframes & Popover Transitions
    ========================================================================== */
 

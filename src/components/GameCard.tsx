@@ -42,7 +42,6 @@ import {
 import { useI18n } from '@/src/hooks/useI18n';
 import {
   APPLE_EASE,
-  APPLE_SPRING,
   APPLE_SPRING_SNAPPY,
 } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
@@ -61,7 +60,6 @@ interface GameCardProps {
 
 export function GameCard({
   game,
-  index = 0,
   onSelect,
   onToggleFavorite,
   onEdit,
@@ -71,10 +69,12 @@ export function GameCard({
   onFilterGenre,
 }: GameCardProps) {
   const { t, format, translateGenre } = useI18n();
+  const isAnime = game.mediaType === 'anime';
   const statusInfo = STATUS_META[game.status];
-  const localizedStatus = t.statuses[game.status];
+  const localizedStatus = isAnime
+    ? t.animeStatuses[game.status]
+    : t.statuses[game.status];
   const localizedGenre = translateGenre(game.genre);
-  const staggerDelay = Math.min(index, 7) * 0.028;
 
   const handleCopyTitle = () => {
     try {
@@ -87,23 +87,7 @@ export function GameCard({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <motion.article
-          layout="position"
-          initial={{ opacity: 0, y: 10, scale: 0.975 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{
-            opacity: 0,
-            scale: 0.96,
-            transition: { duration: 0.14, ease: APPLE_EASE },
-          }}
-          transition={{
-            layout: APPLE_SPRING,
-            opacity: { duration: 0.22, delay: staggerDelay, ease: APPLE_EASE },
-            y: { duration: 0.24, delay: staggerDelay, ease: APPLE_EASE },
-            scale: { duration: 0.22, delay: staggerDelay, ease: APPLE_EASE },
-          }}
-          className="group relative flex flex-col"
-        >
+        <article className="group relative flex flex-col">
           <div className="relative">
             <motion.button
               type="button"
@@ -217,13 +201,24 @@ export function GameCard({
                     {onUpdate && (
                       <DropdownMenuItem
                         onSelect={() =>
-                          void onUpdate(game.id, {
-                            hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                          })
+                          isAnime
+                            ? void onUpdate(game.id, {
+                                episodesWatched: Math.min(
+                                  game.totalEpisodes ?? 99999,
+                                  (game.episodesWatched ?? 0) + 1
+                                ),
+                              })
+                            : void onUpdate(game.id, {
+                                hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                              })
                         }
                       >
                         <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
-                        <span>{t.gameActions.addOneHour}</span>
+                        <span>
+                          {isAnime
+                            ? t.media.addOneEpisode
+                            : t.gameActions.addOneHour}
+                        </span>
                       </DropdownMenuItem>
                     )}
                     {onRequestDelete && (
@@ -234,7 +229,9 @@ export function GameCard({
                           onSelect={() => onRequestDelete(game)}
                         >
                           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                          <span>{t.toolbar.deleteGame}</span>
+                          <span>
+                            {isAnime ? t.media.deleteAnime : t.toolbar.deleteGame}
+                          </span>
                         </DropdownMenuItem>
                       </>
                     )}
@@ -261,7 +258,11 @@ export function GameCard({
               </span>
 
               <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] tabular-nums shrink-0">
-                {game.rating !== null ? (
+                {isAnime && (game.episodesWatched ?? 0) > 0 && game.totalEpisodes ? (
+                  <span className="text-[var(--text-tertiary)]">
+                    {game.episodesWatched}/{game.totalEpisodes} {t.media.episodesShort}
+                  </span>
+                ) : game.rating !== null ? (
                   <>
                     <Star
                       className="h-3 w-3 fill-[var(--favorite)] text-[var(--favorite)]"
@@ -273,15 +274,17 @@ export function GameCard({
                   </>
                 ) : (
                   <span className="text-[var(--text-tertiary)]">
-                    {game.hoursPlayed > 0
-                      ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
-                      : `${game.releaseYear}`}
+                    {isAnime && game.totalEpisodes
+                      ? `${game.totalEpisodes} ${t.media.episodesShort}`
+                      : game.hoursPlayed > 0
+                        ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
+                        : `${game.releaseYear}`}
                   </span>
                 )}
               </span>
             </div>
           </div>
-        </motion.article>
+        </article>
       </ContextMenuTrigger>
 
       <ContextMenuContent
@@ -339,7 +342,9 @@ export function GameCard({
                           STATUS_META[status].dotClass
                         )}
                       />
-                      <span>{t.statuses[status].label}</span>
+                      <span>
+                        {(isAnime ? t.animeStatuses : t.statuses)[status].label}
+                      </span>
                     </ContextMenuRadioItem>
                   ))}
                 </ContextMenuRadioGroup>
@@ -386,13 +391,22 @@ export function GameCard({
 
             <ContextMenuItem
               onSelect={() =>
-                void onUpdate(game.id, {
-                  hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                })
+                isAnime
+                  ? void onUpdate(game.id, {
+                      episodesWatched: Math.min(
+                        game.totalEpisodes ?? 99999,
+                        (game.episodesWatched ?? 0) + 1
+                      ),
+                    })
+                  : void onUpdate(game.id, {
+                      hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                    })
               }
             >
               <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
-              <span>{t.gameActions.addOneHour}</span>
+              <span>
+                {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
+              </span>
             </ContextMenuItem>
           </>
         )}
@@ -426,7 +440,9 @@ export function GameCard({
               onSelect={() => onRequestDelete(game)}
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-              <span>{t.toolbar.deleteGame}</span>
+              <span>
+                {isAnime ? t.media.deleteAnime : t.toolbar.deleteGame}
+              </span>
             </ContextMenuItem>
           </>
         )}

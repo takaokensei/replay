@@ -28,18 +28,21 @@ import {
 import { GameCover } from '@/src/components/GameCover';
 import { buildApiUrl } from '@/src/lib/api';
 import {
+  ANIME_GENRES,
+  ANIME_PLATFORMS,
   COVER_PRESETS,
   GAME_STATUS_LIST,
   GENRES,
   PLATFORMS,
-  STATUS_META,
   validateGameInput,
+  type AnimeCatalogSearchResult,
   type CatalogGameDetails,
   type CatalogSearchResult,
   type GameFormInput,
   type GameItem,
   type GameStatus,
   type GameValidationErrors,
+  type MediaType,
 } from '@/src/lib/games-logic';
 import {
   APPLE_EASE,
@@ -47,6 +50,7 @@ import {
   APPLE_SPRING_SNAPPY,
   APPLE_TRANSITION_FAST,
 } from '@/src/lib/motion';
+import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
 interface GameFormDialogProps {
@@ -54,6 +58,7 @@ interface GameFormDialogProps {
   onOpenChange: (open: boolean) => void;
   editingGame: GameItem | null;
   initialPreset?: Partial<GameFormInput> | null;
+  defaultMediaType?: MediaType;
   onSubmit: (input: GameFormInput) => Promise<void>;
 }
 
@@ -64,6 +69,13 @@ const QUICK_SEARCH_SUGGESTIONS = [
   'Cyberpunk 2077',
   'Hollow Knight',
   'Portal 2',
+];
+
+const QUICK_ANIME_SUGGESTIONS = [
+  'Frieren',
+  'Steins;Gate',
+  'Cowboy Bebop',
+  'Mob Psycho 100',
 ];
 
 const DEFAULT_FORM: GameFormInput = {
@@ -80,6 +92,10 @@ const DEFAULT_FORM: GameFormInput = {
   accentTone: 'indigo',
   summary: '',
   notes: '',
+  mediaType: 'game',
+  episodesWatched: 0,
+  totalEpisodes: null,
+  externalId: null,
 };
 
 export function GameFormDialog({
@@ -87,8 +103,10 @@ export function GameFormDialog({
   onOpenChange,
   editingGame,
   initialPreset,
+  defaultMediaType = 'game',
   onSubmit,
 }: GameFormDialogProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<SheetMode>('search');
   const [form, setForm] = useState<GameFormInput>(DEFAULT_FORM);
   const [errors, setErrors] = useState<GameValidationErrors>({});
@@ -97,14 +115,16 @@ export function GameFormDialog({
   const [showMoreDetails, setShowMoreDetails] = useState(false);
   const [selectedFromSteam, setSelectedFromSteam] = useState(false);
 
-  // Live Steam real game catalog search state
+  // Live Steam / Tenrai (MyAnimeList) real catalog search state
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogResults, setCatalogResults] = useState<CatalogSearchResult[]>([]);
+  const [animeResults, setAnimeResults] = useState<AnimeCatalogSearchResult[]>([]);
   const [searchingCatalog, setSearchingCatalog] = useState(false);
   const [loadingDetailsId, setLoadingDetailsId] = useState<number | null>(null);
   const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const isAnime = form.mediaType === 'anime';
 
   useEffect(() => {
     if (!open) return;
@@ -123,12 +143,26 @@ export function GameFormDialog({
         accentTone: editingGame.accentTone,
         summary: editingGame.summary,
         notes: editingGame.notes,
+        mediaType: editingGame.mediaType ?? 'game',
+        episodesWatched: editingGame.episodesWatched ?? 0,
+        totalEpisodes: editingGame.totalEpisodes ?? null,
+        externalId: editingGame.externalId ?? null,
       });
       setMode('details');
       setShowMoreDetails(false);
       setSelectedFromSteam(false);
     } else {
-      setForm(initialPreset ? { ...DEFAULT_FORM, ...initialPreset } : DEFAULT_FORM);
+      const targetMedia = initialPreset?.mediaType ?? defaultMediaType;
+      const baseDefaults: GameFormInput =
+        targetMedia === 'anime'
+          ? {
+              ...DEFAULT_FORM,
+              mediaType: 'anime',
+              platform: 'Crunchyroll',
+              genre: 'Fantasia',
+            }
+          : DEFAULT_FORM;
+      setForm(initialPreset ? { ...baseDefaults, ...initialPreset } : baseDefaults);
       setMode('search');
       setShowMoreDetails(false);
       setSelectedFromSteam(false);
@@ -137,15 +171,17 @@ export function GameFormDialog({
     setSubmitError(null);
     setCatalogQuery('');
     setCatalogResults([]);
+    setAnimeResults([]);
     setCatalogMessage(null);
     setLoadingDetailsId(null);
-  }, [open, editingGame, initialPreset]);
+  }, [open, editingGame, initialPreset, defaultMediaType]);
 
   useEffect(() => {
     if (!open) return;
     const trimmed = catalogQuery.trim();
     if (trimmed.length < 2) {
       setCatalogResults([]);
+      setAnimeResults([]);
       setCatalogMessage(null);
       setSearchingCatalog(false);
       return;
@@ -156,16 +192,34 @@ export function GameFormDialog({
       setSearchingCatalog(true);
       setCatalogMessage(null);
       try {
-        const res = await fetch(
-          buildApiUrl(`/api/catalog/search?q=${encodeURIComponent(trimmed)}`),
-          { signal: controller.signal }
-        );
-        if (!res.ok) throw new Error('Falha na busca');
-        const data = (await res.json()) as { results?: CatalogSearchResult[] };
-        const items = data.results ?? [];
-        setCatalogResults(items);
-        if (items.length === 0) {
-          setCatalogMessage('Nenhum título encontrado no catálogo Steam.');
+        if (isAnime) {
+          const res = await fetch(
+            buildApiUrl(`/api/anime/search?q=${encodeURIComponent(trimmed)}`),
+            { signal: controller.signal }
+          );
+          if (!res.ok) throw new Error('Falha na busca');
+          const data = (await res.json()) as {
+            results?: AnimeCatalogSearchResult[];
+          };
+          const items = data.results ?? [];
+          setAnimeResults(items);
+          setCatalogResults([]);
+          if (items.length === 0) {
+            setCatalogMessage('Nenhum anime encontrado no catálogo MyAnimeList / Tenrai.');
+          }
+        } else {
+          const res = await fetch(
+            buildApiUrl(`/api/catalog/search?q=${encodeURIComponent(trimmed)}`),
+            { signal: controller.signal }
+          );
+          if (!res.ok) throw new Error('Falha na busca');
+          const data = (await res.json()) as { results?: CatalogSearchResult[] };
+          const items = data.results ?? [];
+          setCatalogResults(items);
+          setAnimeResults([]);
+          if (items.length === 0) {
+            setCatalogMessage('Nenhum título encontrado no catálogo Steam.');
+          }
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
@@ -180,7 +234,27 @@ export function GameFormDialog({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [catalogQuery, open]);
+  }, [catalogQuery, open, isAnime]);
+
+  const handleSelectAnimeResult = (result: AnimeCatalogSearchResult) => {
+    setErrors((prev) => ({ ...prev, title: undefined, developer: undefined }));
+    setForm((prev) => ({
+      ...prev,
+      mediaType: 'anime',
+      title: result.title,
+      developer: result.studio || prev.developer,
+      genre: result.genre || prev.genre,
+      releaseYear: result.releaseYear || prev.releaseYear,
+      summary: result.summary || prev.summary,
+      coverUrl: result.coverUrl || prev.coverUrl,
+      totalEpisodes: result.totalEpisodes,
+      externalId: `mal:${result.malId}`,
+    }));
+    setCatalogQuery('');
+    setAnimeResults([]);
+    setSelectedFromSteam(true);
+    setMode('details');
+  };
 
   const handleSelectCatalogGame = async (result: CatalogSearchResult) => {
     setLoadingDetailsId(result.appId);
@@ -263,18 +337,26 @@ export function GameFormDialog({
         <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 pt-2 pb-4 sm:px-6 sm:pt-5 space-y-3.5">
           <DialogHeader>
             <DialogTitle>
-              {editingGame ? 'Editar jogo' : 'Adicionar à biblioteca'}
+              {editingGame
+                ? isAnime
+                  ? 'Editar anime'
+                  : 'Editar jogo'
+                : isAnime
+                  ? 'Adicionar anime'
+                  : 'Adicionar à biblioteca'}
             </DialogTitle>
             <DialogDescription>
               {editingGame
                 ? 'Atualize status, capa ou informações pessoais deste título.'
                 : mode === 'search'
-                  ? 'Encontre a capa oficial e os dados no catálogo Steam.'
+                  ? isAnime
+                    ? 'Busque capas, sinopses e episódios via Tenrai / MyAnimeList.'
+                    : 'Encontre a capa oficial e os dados no catálogo Steam.'
                   : 'Revise os detalhes essenciais antes de salvar na sua coleção.'}
             </DialogDescription>
           </DialogHeader>
 
-          {/* Apple Segmented Control: Buscar na Steam | Detalhes */}
+          {/* Apple Segmented Control: Buscar | Detalhes */}
           <div
             role="tablist"
             aria-label="Modo de cadastro"
@@ -284,7 +366,11 @@ export function GameFormDialog({
               [
                 {
                   id: 'search',
-                  label: editingGame ? 'Buscar capa' : 'Buscar na Steam',
+                  label: editingGame
+                    ? 'Buscar capa'
+                    : isAnime
+                      ? 'Buscar no MAL (Tenrai)'
+                      : 'Buscar na Steam',
                 },
                 {
                   id: 'details',
@@ -344,8 +430,16 @@ export function GameFormDialog({
                     type="search"
                     value={catalogQuery}
                     onChange={(e) => setCatalogQuery(e.target.value)}
-                    placeholder="Buscar título (ex: Elden Ring, Hades, Portal 2)"
-                    aria-label="Buscar capa e dados no catálogo Steam"
+                    placeholder={
+                      isAnime
+                        ? 'Buscar anime (ex: Frieren, Steins;Gate, Vinland Saga)'
+                        : 'Buscar título (ex: Elden Ring, Hades, Portal 2)'
+                    }
+                    aria-label={
+                      isAnime
+                        ? 'Buscar capa e dados no catálogo MyAnimeList via Tenrai'
+                        : 'Buscar capa e dados no catálogo Steam'
+                    }
                     className="h-11 w-full rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors hover:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
                   />
                   {searchingCatalog ? (
@@ -362,7 +456,43 @@ export function GameFormDialog({
                   ) : null}
                 </div>
 
-                {catalogResults.length > 0 ? (
+                {isAnime && animeResults.length > 0 ? (
+                  <ul
+                    role="listbox"
+                    aria-label="Resultados do catálogo MyAnimeList"
+                    className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45"
+                  >
+                    {animeResults.map((item) => (
+                      <li key={item.malId}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAnimeResult(item)}
+                          className="flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <img
+                            src={item.thumbnailUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-12 w-9 shrink-0 rounded-md object-cover bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                              {item.title}
+                            </p>
+                            <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                              {item.studio} · {item.releaseYear}
+                              {item.totalEpisodes ? ` · ${item.totalEpisodes} ep` : ''}
+                              {item.score ? ` · ★ ${item.score}` : ''}
+                            </p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent)] shrink-0">
+                            Escolher
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : !isAnime && catalogResults.length > 0 ? (
                   <ul
                     role="listbox"
                     aria-label="Resultados do catálogo Steam"
@@ -429,13 +559,17 @@ export function GameFormDialog({
                         Preenchimento automático
                       </p>
                       <p className="mx-auto max-w-[34ch] text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                        Digite o nome de qualquer jogo para importar capa em alta
-                        resolução, estúdio, gênero e sinopse.
+                        {isAnime
+                          ? 'Digite o nome de qualquer anime para importar capa oficial do MyAnimeList, estúdio, episódios e sinopse via Tenrai.'
+                          : 'Digite o nome de qualquer jogo para importar capa em alta resolução, estúdio, gênero e sinopse.'}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      {QUICK_SEARCH_SUGGESTIONS.map((suggestion) => (
+                      {(isAnime
+                        ? QUICK_ANIME_SUGGESTIONS
+                        : QUICK_SEARCH_SUGGESTIONS
+                      ).map((suggestion) => (
                         <button
                           key={suggestion}
                           type="button"
@@ -604,7 +738,7 @@ export function GameFormDialog({
                           <SelectContent>
                             {GAME_STATUS_LIST.map((status) => (
                               <SelectItem key={status} value={status}>
-                                {STATUS_META[status].label}
+                                {(isAnime ? t.animeStatuses : t.statuses)[status].label}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -618,7 +752,7 @@ export function GameFormDialog({
                         htmlFor="game-platform-select"
                         className="text-[13.5px] font-medium text-[var(--text-primary)]"
                       >
-                        Plataforma
+                        {isAnime ? 'Serviço / Plataforma' : 'Plataforma'}
                       </label>
                       <div className="w-[178px] sm:w-[196px]">
                         <Select
@@ -634,7 +768,7 @@ export function GameFormDialog({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {PLATFORMS.map((platform) => (
+                            {(isAnime ? ANIME_PLATFORMS : PLATFORMS).map((platform) => (
                               <SelectItem key={platform} value={platform}>
                                 {platform}
                               </SelectItem>
@@ -666,7 +800,7 @@ export function GameFormDialog({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {GENRES.map((genre) => (
+                            {(isAnime ? ANIME_GENRES : GENRES).map((genre) => (
                               <SelectItem key={genre} value={genre}>
                                 {genre}
                               </SelectItem>
@@ -803,33 +937,89 @@ export function GameFormDialog({
                               )}
                             </div>
 
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="game-hours-input"
-                                className="block text-[12px] font-medium text-[var(--text-secondary)]"
-                              >
-                                Horas jogadas
-                              </label>
-                              <input
-                                id="game-hours-input"
-                                type="number"
-                                min={0}
-                                max={99999}
-                                value={form.hoursPlayed}
-                                onChange={(e) =>
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    hoursPlayed: Number(e.target.value),
-                                  }))
-                                }
-                                className={cn(inputBaseClass, 'tabular-nums')}
-                              />
-                              {errors.hoursPlayed && (
-                                <p className="text-[12px] text-[var(--danger)]">
-                                  {errors.hoursPlayed}
-                                </p>
-                              )}
-                            </div>
+                            {isAnime ? (
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor="anime-ep-watched-input"
+                                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                                  >
+                                    Eps. vistos
+                                  </label>
+                                  <input
+                                    id="anime-ep-watched-input"
+                                    type="number"
+                                    min={0}
+                                    max={99999}
+                                    value={form.episodesWatched ?? 0}
+                                    onChange={(e) =>
+                                      setForm((prev) => ({
+                                        ...prev,
+                                        episodesWatched: Math.max(
+                                          0,
+                                          Number(e.target.value) || 0
+                                        ),
+                                      }))
+                                    }
+                                    className={cn(inputBaseClass, 'tabular-nums')}
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor="anime-ep-total-input"
+                                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                                  >
+                                    Total eps.
+                                  </label>
+                                  <input
+                                    id="anime-ep-total-input"
+                                    type="number"
+                                    min={1}
+                                    max={99999}
+                                    value={form.totalEpisodes ?? ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value.trim();
+                                      setForm((prev) => ({
+                                        ...prev,
+                                        totalEpisodes: val
+                                          ? Math.max(1, Number(val) || 1)
+                                          : null,
+                                      }));
+                                    }}
+                                    placeholder="24"
+                                    className={cn(inputBaseClass, 'tabular-nums')}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor="game-hours-input"
+                                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                                >
+                                  Horas jogadas
+                                </label>
+                                <input
+                                  id="game-hours-input"
+                                  type="number"
+                                  min={0}
+                                  max={99999}
+                                  value={form.hoursPlayed}
+                                  onChange={(e) =>
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      hoursPlayed: Number(e.target.value),
+                                    }))
+                                  }
+                                  className={cn(inputBaseClass, 'tabular-nums')}
+                                />
+                                {errors.hoursPlayed && (
+                                  <p className="text-[12px] text-[var(--danger)]">
+                                    {errors.hoursPlayed}
+                                  </p>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           {/* Custom Cover URL & Editorial Sleeves */}

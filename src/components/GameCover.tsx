@@ -171,6 +171,7 @@ export function GameCover({
             src={activeSrc}
             alt={`Capa oficial de ${title}`}
             referrerPolicy="no-referrer"
+            loading="lazy"
             decoding="async"
             onLoad={() => {
               markImageUrlLoaded(activeSrc);
