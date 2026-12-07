@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="REPLAY — Sua biblioteca de jogos e animes, no seu ritmo.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="REPLAY — Your personal library for games and anime, at your pace.">
   <defs>
     <linearGradient id="bg-dark" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#141416"/>
@@ -43,8 +43,8 @@
     <!-- Floating subtle bottom glass pill -->
     <rect x="34" y="182" width="256" height="44" rx="22" fill="#232326" fill-opacity="0.92" stroke="#38383D" stroke-width="1.2"/>
     <rect x="42" y="189" width="114" height="30" rx="15" fill="#0A84FF"/>
-    <text x="99" y="209" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">Jogos</text>
-    <text x="222" y="209" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#A1A1A6">Animes</text>
+    <text x="99" y="209" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">Games</text>
+    <text x="222" y="209" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#A1A1A6">Anime</text>
   </g>
 
   <!-- App Icon -->
@@ -56,8 +56,8 @@
   <!-- Wordmark & Tagline -->
   <text x="160" y="114" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="44" font-weight="700" letter-spacing="-0.03em" fill="#F5F5F7">REPLAY</text>
 
-  <text x="72" y="186" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="25" font-weight="500" letter-spacing="-0.015em" fill="#F5F5F7">Sua biblioteca pessoal de jogos e animes, no seu ritmo.</text>
-  <text x="72" y="220" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="16" font-weight="400" fill="#A1A1A6">Catalogo Steam &amp; MyAnimeList · Importacao AniList · Perfil lateral · Desktop e Mobile em Tauri 2</text>
+  <text x="72" y="186" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="25" font-weight="500" letter-spacing="-0.015em" fill="#F5F5F7">Your personal library for games and anime, at your pace.</text>
+  <text x="72" y="220" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="16" font-weight="400" fill="#A1A1A6">Steam + Playnite · MyAnimeList + AniList · Profile insights · Desktop and mobile</text>
 
   <!-- Quiet metadata footer strip -->
   <g transform="translate(72, 250)">
