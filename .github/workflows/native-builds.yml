@@ -218,8 +218,12 @@ jobs:
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.replay.library' versionName='$APP_VERSION'"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "native-code: 'arm64-v8a'"
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+          package=$(grep -m1 '^package:' <<< "$badging")
+          printf '%s\n' "$package"
+          grep -Fq "name='com.replay.library'" <<< "$package"
+          grep -Fq "versionName='$APP_VERSION'" <<< "$package"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libreplay_lib.so'
           mkdir -p "$RUNNER_TEMP/replay-android"
           cp "$apk" "$RUNNER_TEMP/replay-android/replay-android-arm64-debug.apk"
       - name: Configure Android TV launcher and banner
