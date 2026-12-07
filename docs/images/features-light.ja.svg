@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 410" width="1200" height="410" role="img" aria-label="REPLAYの主な機能">
+  <defs>
+    <style>
+      .card-bg { fill: #FFFFFF; stroke: #E5E5EA; stroke-width: 1.25; }
+      .icon-bg { fill: #EDF4FC; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, sans-serif; font-size: 18px; font-weight: 600; fill: #1D1D1F; letter-spacing: -0.015em; }
+      .desc { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, sans-serif; font-size: 14px; font-weight: 400; fill: #6E6E73; }
+    </style>
+  </defs>
+
+  <!-- 1段目 -->
+  <g transform="translate(8, 8)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="2" width="8" height="8" rx="2"/><rect x="12" y="2" width="8" height="8" rx="2"/>
+      <rect x="2" y="12" width="8" height="8" rx="2"/><rect x="12" y="12" width="8" height="8" rx="2"/>
+    </g>
+    <text x="24" y="100" class="title">ゲームとアニメを一元管理</text>
+    <text x="24" y="128" class="desc">ゲームとアニメをまとめて管理。</text>
+    <text x="24" y="149" class="desc">ステータスやジャンルで絞り込めます。</text>
+  </g>
+
+  <g transform="translate(409, 8)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="10" cy="10" r="7"/><path d="M20 20L15.2 15.2"/>
+    </g>
+    <text x="24" y="100" class="title">Steam・Tenrai・MALカタログ</text>
+    <text x="24" y="128" class="desc">公式アート、あらすじ、スタジオ、</text>
+    <text x="24" y="149" class="desc">エピソード数をすぐに確認。</text>
+  </g>
+
+  <g transform="translate(810, 8)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11 3V14"/><path d="M7 10L11 14L15 10"/><path d="M3 16V18A2 2 0 0 0 5 20H17A2 2 0 0 0 19 18V16"/>
+    </g>
+    <text x="24" y="100" class="title">外部アカウントからインポート</text>
+    <text x="24" y="128" class="desc">Steam、MyAnimeList、AniList、</text>
+    <text x="24" y="149" class="desc">Playnite、JSON、CSVに対応。</text>
+  </g>
+
+  <!-- 2段目 -->
+  <g transform="translate(8, 212)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="7.5" r="3.8"/><path d="M4 19.5C4.8 15.8 7.5 14 11 14C14.5 14 17.2 15.8 18 19.5"/>
+    </g>
+    <text x="24" y="100" class="title">プロフィールサイドバー</text>
+    <text x="24" y="128" class="desc">プレイ時間や視聴話数、</text>
+    <text x="24" y="149" class="desc">お気に入りや実績を一覧表示。</text>
+  </g>
+
+  <g transform="translate(409, 212)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19V11"/><path d="M11 19V5"/><path d="M18 19V9"/>
+    </g>
+    <text x="24" y="100" class="title">グラフ、日記、実績</text>
+    <text x="24" y="128" class="desc">プラットフォーム別に時間を比較し、</text>
+    <text x="24" y="149" class="desc">プレイ記録やトロフィーを確認。</text>
+  </g>
+
+  <g transform="translate(810, 212)">
+    <rect width="382" height="186" rx="22" class="card-bg"/>
+    <rect x="24" y="24" width="42" height="42" rx="12" class="icon-bg"/>
+    <g transform="translate(34, 34)" stroke="#0071E3" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="3" width="18" height="12" rx="2.5"/><path d="M7 19H15"/><path d="M11 15V19"/>
+    </g>
+    <text x="24" y="100" class="title">Desktop・Android・Web</text>
+    <text x="24" y="128" class="desc">Tauri 2のネイティブアプリ。</text>
+    <text x="24" y="149" class="desc">テーマ切替・EN・JA・PTに対応。</text>
+  </g>
+</svg>

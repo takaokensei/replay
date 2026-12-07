@@ -1,4 +1,4 @@
-<p align="right"><a href="./README.md">English</a> · <strong>Português (Brasil)</strong></p>
+<p align="right"><a href="./README.md">English</a> · <a href="./README.ja.md">日本語</a> · <strong>Português (Brasil)</strong></p>
 
 <div align="center">
   <picture>
