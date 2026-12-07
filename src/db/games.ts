@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import { games, type DbGame } from './schema.ts';
 import {
@@ -251,6 +251,44 @@ export async function updateGameForUser(
   } catch (error) {
     console.error('Database query failed in updateGameForUser:', error);
     throw new Error('Não foi possível atualizar o jogo.', { cause: error });
+  }
+}
+
+export async function bulkUpdateFavoritesForUser(
+  userId: number,
+  patches: Array<{ id: number; isFavorite: boolean }>
+): Promise<number> {
+  if (patches.length === 0) return 0;
+  try {
+    const now = new Date();
+    const toFav = patches
+      .filter((p) => p.isFavorite && Number.isInteger(p.id) && p.id > 0)
+      .map((p) => p.id);
+    const toUnfav = patches
+      .filter((p) => !p.isFavorite && Number.isInteger(p.id) && p.id > 0)
+      .map((p) => p.id);
+
+    let updatedCount = 0;
+    if (toFav.length > 0) {
+      const rows = await db
+        .update(games)
+        .set({ isFavorite: true, updatedAt: now })
+        .where(and(eq(games.userId, userId), inArray(games.id, toFav)))
+        .returning({ id: games.id });
+      updatedCount += rows.length;
+    }
+    if (toUnfav.length > 0) {
+      const rows = await db
+        .update(games)
+        .set({ isFavorite: false, updatedAt: now })
+        .where(and(eq(games.userId, userId), inArray(games.id, toUnfav)))
+        .returning({ id: games.id });
+      updatedCount += rows.length;
+    }
+    return updatedCount;
+  } catch (error) {
+    console.error('Database query failed in bulkUpdateFavoritesForUser:', error);
+    throw new Error('Não foi possível atualizar os favoritos.', { cause: error });
   }
 }
 

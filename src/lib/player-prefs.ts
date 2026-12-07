@@ -7,11 +7,31 @@ import {
 export const SEEK_INTERVAL_OPTIONS = [5, 10, 15] as const;
 export type SeekIntervalSeconds = (typeof SEEK_INTERVAL_OPTIONS)[number];
 
-export const SUBTITLE_SIZE_OPTIONS = ['small', 'medium', 'large'] as const;
+export const SUBTITLE_SIZE_OPTIONS = ['small', 'medium', 'large', 'xlarge'] as const;
 export type SubtitleFontSize = (typeof SUBTITLE_SIZE_OPTIONS)[number];
 
-export const SUBTITLE_STYLE_OPTIONS = ['shadow', 'glass', 'high-contrast'] as const;
+export const SUBTITLE_STYLE_OPTIONS = [
+  'shadow',
+  'outline',
+  'glass',
+  'high-contrast',
+] as const;
 export type SubtitleVisualStyle = (typeof SUBTITLE_STYLE_OPTIONS)[number];
+
+export const SUBTITLE_FONT_OPTIONS = [
+  'system',
+  'rounded',
+  'serif',
+  'cinema',
+  'mono',
+] as const;
+export type SubtitleFontFamily = (typeof SUBTITLE_FONT_OPTIONS)[number];
+
+export const SUBTITLE_COLOR_OPTIONS = ['white', 'yellow', 'ice'] as const;
+export type SubtitleTextColor = (typeof SUBTITLE_COLOR_OPTIONS)[number];
+
+export const SUBTITLE_POSITION_OPTIONS = ['low', 'normal', 'high'] as const;
+export type SubtitleBottomPosition = (typeof SUBTITLE_POSITION_OPTIONS)[number];
 
 export const VIDEO_FIT_OPTIONS = ['contain', 'cover'] as const;
 export type VideoFitMode = (typeof VIDEO_FIT_OPTIONS)[number];
@@ -24,6 +44,9 @@ export interface PlayerPreferences {
   seekIntervalSeconds: SeekIntervalSeconds;
   subtitleSize: SubtitleFontSize;
   subtitleStyle: SubtitleVisualStyle;
+  subtitleFontFamily: SubtitleFontFamily;
+  subtitleColor: SubtitleTextColor;
+  subtitleBottomPosition: SubtitleBottomPosition;
   videoFitMode: VideoFitMode;
   preferredAudioLang: string;
   preferredSubtitleLang: string;
@@ -47,6 +70,7 @@ export interface MediaTrackSummary {
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 const PREFS_STORAGE_KEY = 'replay:player-prefs:v1';
@@ -63,9 +87,28 @@ export const DEFAULT_PLAYER_PREFERENCES: PlayerPreferences = {
   seekIntervalSeconds: 10,
   subtitleSize: 'medium',
   subtitleStyle: 'shadow',
+  subtitleFontFamily: 'system',
+  subtitleColor: 'white',
+  subtitleBottomPosition: 'normal',
   videoFitMode: 'contain',
   preferredAudioLang: 'auto',
   preferredSubtitleLang: 'auto',
+};
+
+export const SUBTITLE_FONT_CSS_MAP: Record<SubtitleFontFamily, string> = {
+  system:
+    '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif',
+  rounded:
+    '"SF Pro Rounded", ui-rounded, "Nunito", "Segoe UI", system-ui, sans-serif',
+  serif: 'Georgia, "New York", "Times New Roman", serif',
+  cinema: '"Trebuchet MS", "Avenir Next", "Helvetica Neue", sans-serif',
+  mono: '"SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+};
+
+export const SUBTITLE_COLOR_HEX_MAP: Record<SubtitleTextColor, string> = {
+  white: '#FFFFFF',
+  yellow: '#FDE047',
+  ice: '#E0F2FE',
 };
 
 function getBrowserStorage(storage?: StorageLike | null): StorageLike | null {
@@ -76,6 +119,12 @@ function getBrowserStorage(storage?: StorageLike | null): StorageLike | null {
   } catch {
     return null;
   }
+}
+
+function getPrefsStorageKey(profileId?: string): string {
+  const clean = profileId?.trim();
+  if (!clean || clean === 'profile-default') return PREFS_STORAGE_KEY;
+  return `${PREFS_STORAGE_KEY}:${clean}`;
 }
 
 export function sanitizePlayerPreferences(
@@ -105,6 +154,32 @@ export function sanitizePlayerPreferences(
     ? (rawSubStyle as SubtitleVisualStyle)
     : DEFAULT_PLAYER_PREFERENCES.subtitleStyle;
 
+  const rawSubFont =
+    typeof obj.subtitleFontFamily === 'string' ? obj.subtitleFontFamily : '';
+  const subtitleFontFamily = (SUBTITLE_FONT_OPTIONS as readonly string[]).includes(
+    rawSubFont
+  )
+    ? (rawSubFont as SubtitleFontFamily)
+    : DEFAULT_PLAYER_PREFERENCES.subtitleFontFamily;
+
+  const rawSubColor =
+    typeof obj.subtitleColor === 'string' ? obj.subtitleColor : '';
+  const subtitleColor = (SUBTITLE_COLOR_OPTIONS as readonly string[]).includes(
+    rawSubColor
+  )
+    ? (rawSubColor as SubtitleTextColor)
+    : DEFAULT_PLAYER_PREFERENCES.subtitleColor;
+
+  const rawSubPos =
+    typeof obj.subtitleBottomPosition === 'string'
+      ? obj.subtitleBottomPosition
+      : '';
+  const subtitleBottomPosition = (
+    SUBTITLE_POSITION_OPTIONS as readonly string[]
+  ).includes(rawSubPos)
+    ? (rawSubPos as SubtitleBottomPosition)
+    : DEFAULT_PLAYER_PREFERENCES.subtitleBottomPosition;
+
   const rawFitMode = typeof obj.videoFitMode === 'string' ? obj.videoFitMode : '';
   const videoFitMode = (VIDEO_FIT_OPTIONS as readonly string[]).includes(rawFitMode)
     ? (rawFitMode as VideoFitMode)
@@ -127,6 +202,9 @@ export function sanitizePlayerPreferences(
     seekIntervalSeconds,
     subtitleSize,
     subtitleStyle,
+    subtitleFontFamily,
+    subtitleColor,
+    subtitleBottomPosition,
     videoFitMode,
     preferredAudioLang:
       typeof obj.preferredAudioLang === 'string' && obj.preferredAudioLang.trim()
@@ -140,12 +218,16 @@ export function sanitizePlayerPreferences(
 }
 
 export function loadPlayerPreferences(
-  storage?: StorageLike | null
+  storage?: StorageLike | null,
+  profileId?: string
 ): PlayerPreferences {
   const store = getBrowserStorage(storage);
   if (!store) return { ...DEFAULT_PLAYER_PREFERENCES };
   try {
-    const raw = store.getItem(PREFS_STORAGE_KEY);
+    const key = getPrefsStorageKey(profileId);
+    const raw =
+      store.getItem(key) ??
+      (key !== PREFS_STORAGE_KEY ? store.getItem(PREFS_STORAGE_KEY) : null);
     if (!raw) return { ...DEFAULT_PLAYER_PREFERENCES };
     return sanitizePlayerPreferences(JSON.parse(raw));
   } catch {
@@ -155,14 +237,15 @@ export function loadPlayerPreferences(
 
 export function savePlayerPreferences(
   patch: Partial<PlayerPreferences>,
-  storage?: StorageLike | null
+  storage?: StorageLike | null,
+  profileId?: string
 ): PlayerPreferences {
-  const current = loadPlayerPreferences(storage);
+  const current = loadPlayerPreferences(storage, profileId);
   const next = sanitizePlayerPreferences({ ...current, ...patch });
   const store = getBrowserStorage(storage);
   if (store) {
     try {
-      store.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+      store.setItem(getPrefsStorageKey(profileId), JSON.stringify(next));
     } catch {
       // Ignore quota errors
     }

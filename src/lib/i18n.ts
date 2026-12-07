@@ -609,6 +609,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     sort: {
       updated: 'Recently Updated',
       title: 'Title (A–Z)',
+      mal_score: 'MAL Score',
       rating: 'Highest Rated',
       hours: 'Most Played',
       year: 'Release Year',
@@ -616,7 +617,8 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeSort: {
       updated: 'Recently Updated',
       title: 'Title (A–Z)',
-      rating: 'Highest Rated',
+      mal_score: 'MAL Score',
+      rating: 'Your Rating',
       hours: 'Most Episodes',
       year: 'Air Year',
     },
@@ -1158,6 +1160,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     sort: {
       updated: '最近の更新順',
       title: 'タイトル順 (A–Z)',
+      mal_score: 'MALスコア順',
       rating: '評価の高い順',
       hours: 'プレイ時間順',
       year: '発売年順',
@@ -1165,7 +1168,8 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeSort: {
       updated: '最近の更新順',
       title: 'タイトル順 (A–Z)',
-      rating: '評価の高い順',
+      mal_score: 'MALスコア順',
+      rating: '自分の評価順',
       hours: '視聴話数順',
       year: '放送年順',
     },
@@ -1707,6 +1711,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     sort: {
       updated: 'Recentes',
       title: 'Título (A–Z)',
+      mal_score: 'Nota do MAL',
       rating: 'Melhor avaliação',
       hours: 'Mais horas jogadas',
       year: 'Ano de lançamento',
@@ -1714,7 +1719,8 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeSort: {
       updated: 'Recentes',
       title: 'Título (A–Z)',
-      rating: 'Melhor avaliação',
+      mal_score: 'Nota do MAL',
+      rating: 'Sua avaliação',
       hours: 'Mais episódios',
       year: 'Ano de exibição',
     },

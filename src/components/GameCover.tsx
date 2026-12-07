@@ -149,15 +149,13 @@ export function GameCover({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSrc, isEditorialSleeve]);
 
-  return (
-    <motion.div
-      layoutId={layoutId}
-      transition={APPLE_SPRING_GENTLE}
-      className={cn(
-        'relative aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] select-none',
-        className
-      )}
-    >
+  const frameClassName = cn(
+    'relative aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] select-none',
+    className
+  );
+
+  const innerContent = (
+    <>
       {!isEditorialSleeve && activeSrc ? (
         <>
           {!imageLoaded && (
@@ -338,6 +336,20 @@ export function GameCover({
         className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-[var(--cover-ring)]"
         aria-hidden="true"
       />
-    </motion.div>
+    </>
   );
+
+  if (layoutId) {
+    return (
+      <motion.div
+        layoutId={layoutId}
+        transition={APPLE_SPRING_GENTLE}
+        className={frameClassName}
+      >
+        {innerContent}
+      </motion.div>
+    );
+  }
+
+  return <div className={frameClassName}>{innerContent}</div>;
 }

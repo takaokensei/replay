@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Clapperboard, Plus, Users } from 'lucide-react';
+import { Check, Clapperboard, Heart, Plus, Users } from 'lucide-react';
 import { Button } from '@/src/components/ui/button';
 import {
   computeAnimeProgressMetrics,
@@ -8,6 +8,10 @@ import {
   type AnimeDetailsPayload,
   type GameItem,
 } from '@/src/lib/games-logic';
+import {
+  isCharacterFavorited,
+  type FavoriteCharacterItem,
+} from '@/src/lib/mal-favorites';
 import { interpolate } from '@/src/lib/i18n';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
@@ -17,14 +21,19 @@ import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 interface AnimeDetailInsightsProps {
   anime: GameItem;
   animeDetails: AnimeDetailsPayload | null;
+  loadingDetails?: boolean;
   onSetEpisodes: (nextEpisodes: number) => Promise<void> | void;
+  favoriteCharacters?: FavoriteCharacterItem[];
+  onToggleFavoriteCharacter?: (character: FavoriteCharacterItem) => void;
 }
 
 function CharacterPortrait({
   character,
+  isFavorited = false,
   onSelect,
 }: {
   character: AnimeCharacterItem;
+  isFavorited?: boolean;
   onSelect: () => void;
 }) {
   const { t } = useI18n();
@@ -67,6 +76,14 @@ function CharacterPortrait({
             {initials}
           </div>
         )}
+        {isFavorited && (
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-[#FF453A] backdrop-blur-xs"
+          >
+            <Heart className="h-3 w-3 fill-current" />
+          </span>
+        )}
       </div>
 
       <div className="min-w-0 space-y-0.5">
@@ -84,7 +101,10 @@ function CharacterPortrait({
 export function AnimeDetailInsights({
   anime,
   animeDetails,
+  loadingDetails = false,
   onSetEpisodes,
+  favoriteCharacters = [],
+  onToggleFavoriteCharacter,
 }: AnimeDetailInsightsProps) {
   const { t } = useI18n();
   const [selectedCharacterIndex, setSelectedCharacterIndex] = useState<
@@ -256,9 +276,9 @@ export function AnimeDetailInsights({
                     className={cn(
                       'inline-flex h-8 items-center justify-center rounded-[8px] text-[12px] font-medium tabular-nums transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                       watched
-                        ? 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
+                        ? 'border border-[var(--accent)]/25 bg-[var(--bg-active)] text-[var(--accent)] hover:bg-[var(--accent)]/18'
                         : isNext
-                          ? 'border border-[var(--accent)]/55 bg-[var(--bg-active)] text-[var(--accent)] hover:bg-[var(--accent)]/15'
+                          ? 'border border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)] font-semibold hover:bg-[var(--bg-active)]'
                           : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     )}
                   >
@@ -345,8 +365,8 @@ export function AnimeDetailInsights({
         </div>
       </section>
 
-      {/* 2. Apple TV+ Style Main Cast Strip (from AniList) */}
-      {characters.length > 0 && (
+      {/* 2. Apple TV+ Style Main Cast Strip (with calm reserved skeleton while loading) */}
+      {(characters.length > 0 || loadingDetails) && (
         <section aria-labelledby="anime-cast-heading" className="space-y-3.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -362,29 +382,55 @@ export function AnimeDetailInsights({
               </h2>
             </div>
 
-            <span className="text-[12px] text-[var(--text-tertiary)]">
-              {t.animeInsights.castHint}
-            </span>
+            {characters.length > 0 && (
+              <span className="text-[12px] text-[var(--text-tertiary)]">
+                {t.animeInsights.castHint}
+              </span>
+            )}
           </div>
 
-          <div
-            data-testid="anime-main-cast-grid"
-            className="grid grid-cols-3 sm:grid-cols-6 items-start gap-3.5 sm:gap-4"
-          >
-            {characters.map((character, idx) => (
-              <CharacterPortrait
-                key={character.id}
-                character={character}
-                onSelect={() => setSelectedCharacterIndex(idx)}
-              />
-            ))}
-          </div>
+          {characters.length > 0 ? (
+            <div
+              data-testid="anime-main-cast-grid"
+              className="grid grid-cols-3 sm:grid-cols-6 items-start gap-3.5 sm:gap-4"
+            >
+              {characters.map((character, idx) => (
+                <CharacterPortrait
+                  key={character.id}
+                  character={character}
+                  isFavorited={isCharacterFavorited(favoriteCharacters, {
+                    id: String(character.id),
+                    name: character.name,
+                  })}
+                  onSelect={() => setSelectedCharacterIndex(idx)}
+                />
+              ))}
+            </div>
+          ) : (
+            <div
+              aria-hidden="true"
+              data-testid="anime-main-cast-skeleton"
+              className="grid grid-cols-3 sm:grid-cols-6 items-start gap-3.5 sm:gap-4"
+            >
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="flex flex-col gap-2">
+                  <div className="aspect-[3/4] w-full rounded-[12px] bg-[var(--bg-subtle)] animate-pulse ring-1 ring-inset ring-[var(--border-hairline)]" />
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="h-3 w-4/5 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                    <div className="h-2.5 w-1/2 rounded bg-[var(--bg-subtle)]/75 animate-pulse" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           <AnimeCharacterModal
             characters={characters}
             selectedIndex={selectedCharacterIndex}
             animeTitle={anime.title}
             onSelectIndex={setSelectedCharacterIndex}
+            favoriteCharacters={favoriteCharacters}
+            onToggleFavoriteCharacter={onToggleFavoriteCharacter}
           />
         </section>
       )}

@@ -375,6 +375,72 @@ export async function listDriveFolderVideos(
   return fetchDriveFiles(accessToken, parts, 100, signal);
 }
 
+/**
+ * Lists sidecar subtitle files (.srt, .vtt, .ass, .ssa) inside a Google Drive folder
+ * so fansub external subtitles load automatically alongside episodes.
+ */
+export async function listDriveFolderSubtitles(
+  accessToken: string,
+  folderId: string,
+  signal?: AbortSignal
+): Promise<GoogleDriveItem[]> {
+  const parts = [
+    'trashed = false',
+    `(name contains '.srt' or name contains '.vtt' or name contains '.ass' or name contains '.ssa')`,
+    `'${escapeDriveQueryValue(folderId)}' in parents`,
+  ];
+  const items = await fetchDriveFiles(accessToken, parts, 100, signal);
+  return items.filter((item) => !item.isFolder && /\.(vtt|srt|ass|ssa)$/i.test(item.name));
+}
+
+/**
+ * Fetches raw UTF-8 text of a sidecar subtitle file from Google Drive.
+ */
+export async function fetchDriveSubtitleText(
+  accessToken: string,
+  fileId: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const url = `${DRIVE_API_BASE}/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    signal,
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new GoogleDriveAuthExpiredError();
+  }
+
+  if (!response.ok) {
+    throw new Error(`Subtitle download failed (${response.status})`);
+  }
+
+  return response.text();
+}
+
+/**
+ * Lists subfolders inside a Google Drive directory (or root Drive folders when parentId is null)
+ * for selecting and indexing the user's Root Anime Library folder.
+ */
+export async function listDriveSubfolders(
+  accessToken: string,
+  parentId?: string | null,
+  signal?: AbortSignal
+): Promise<GoogleDriveItem[]> {
+  const parts = [
+    'trashed = false',
+    `mimeType = '${DRIVE_FOLDER_MIME}'`,
+  ];
+  if (parentId) {
+    parts.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
+  } else {
+    parts.push(`'root' in parents`);
+  }
+  return fetchDriveFiles(accessToken, parts, 100, signal);
+}
+
 function getStorageKey(animeKey: string): string {
   return `${STORAGE_PREFIX}${animeKey}`;
 }

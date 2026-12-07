@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -16,7 +16,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AuthProvider, useAuth } from '@/src/hooks/useAuth';
 import { I18nProvider, useI18n } from '@/src/hooks/useI18n';
 import { useTheme } from '@/src/hooks/useTheme';
@@ -32,6 +32,7 @@ import { GameDetailView } from '@/src/components/GameDetailView';
 import { GameFormDialog } from '@/src/components/GameFormDialog';
 import { ImportExportDialog } from '@/src/components/ImportExportDialog';
 import { ProfileDrawer } from '@/src/components/ProfileDrawer';
+import { ProfileSwitcherModal } from '@/src/components/ProfileSwitcherModal';
 import { UpdateDialog } from '@/src/components/UpdateDialog';
 import { Button } from '@/src/components/ui/button';
 import {
@@ -72,13 +73,77 @@ import {
   type SidebarCollection,
   type SortOption,
 } from '@/src/lib/games-logic';
+import {
+  loadDriveIndexSnapshot,
+  matchAnimeToIndexedDriveFolder,
+  saveDriveIndexSnapshot,
+  type DriveIndexSnapshot,
+} from '@/src/lib/drive-indexer';
+import {
+  canAddFavoriteAnime,
+  computeMalFavoritePatches,
+  loadFavoriteCharacters,
+  MAX_MAL_FAVORITE_ANIME,
+  MAX_MAL_FAVORITE_CHARACTERS,
+  saveFavoriteCharacters,
+  toggleFavoriteCharacter,
+  type FavoriteCharacterItem,
+  type MalFavoritesSyncPayload,
+} from '@/src/lib/mal-favorites';
+import {
+  loadActiveProfileId,
+  loadProfiles,
+  saveActiveProfileId,
+  saveProfiles,
+  type UserProfile,
+} from '@/src/lib/profiles';
+import {
+  extractMalIdFromExternalId,
+  fetchAnimeBannersBatch,
+  fetchMalScoresBatch,
+  getCachedAnimeBannerMap,
+  getCachedAnimeDetails,
+  getCachedMalScoresMap,
+} from '@/src/lib/anime-details-cache';
+import {
+  buildMediaWallpaperKey,
+  getSelectedMediaWallpaperUrl,
+} from '@/src/lib/wallpapers';
 import { shouldShowCustomTrafficLights } from '@/src/lib/api';
-import { APPLE_EASE, APPLE_TRANSITION_FAST } from '@/src/lib/motion';
+import { APPLE_EASE } from '@/src/lib/motion';
 
 const LIBRARY_PAGE_SIZE = 48;
 
+function readScrollOffset(container: HTMLElement | null): number {
+  if (container) return container.scrollTop;
+  if (typeof window === 'undefined') return 0;
+  return (
+    window.scrollY ||
+    document.documentElement.scrollTop ||
+    document.body.scrollTop ||
+    0
+  );
+}
+
+function writeScrollOffset(container: HTMLElement | null, top: number): void {
+  const safeTop = Math.max(0, Math.round(top));
+  if (container) {
+    container.scrollTop = safeTop;
+  }
+  if (typeof window !== 'undefined') {
+    if (document.documentElement) {
+      document.documentElement.scrollTop = safeTop;
+    }
+    if (document.body) {
+      document.body.scrollTop = safeTop;
+    }
+    window.scrollTo({ top: safeTop, left: 0, behavior: 'auto' });
+  }
+}
+
 function ReplayShell() {
-  const { t, format, translateGenre } = useI18n();
+  const { locale, t, format, translateGenre } = useI18n();
+  const isPt = locale === 'pt-BR';
   const {
     theme,
     toggleTheme,
@@ -87,6 +152,9 @@ function ReplayShell() {
   } = useTheme();
   const updater = useAppUpdater();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedLibraryScrollRef = useRef<number>(0);
+  const wasShowingDetailRef = useRef<boolean>(false);
   const {
     user,
     authLoading,
@@ -101,11 +169,51 @@ function ReplayShell() {
     error,
     addGame,
     updateGame,
+    syncFavoriteStates,
     deleteGame,
     importGames,
     exportLibraryJson,
     exportLibraryCsv,
   } = useLibrary();
+
+  // Multi-profile system (Makimono-inspired, macOS Tahoe calm)
+  const [profiles, setProfiles] = useState<UserProfile[]>(() => loadProfiles());
+  const [activeProfileId, setActiveProfileId] = useState<string>(() =>
+    loadActiveProfileId(loadProfiles())
+  );
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
+    [profiles, activeProfileId]
+  );
+
+  const [favoriteCharacters, setFavoriteCharacters] = useState<
+    FavoriteCharacterItem[]
+  >(() => loadFavoriteCharacters(activeProfile.id));
+  const [driveIndexSnapshot, setDriveIndexSnapshot] =
+    useState<DriveIndexSnapshot | null>(() =>
+      loadDriveIndexSnapshot(activeProfile.id)
+    );
+  const [profileHubOpen, setProfileHubOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('autostart') !== '1';
+  });
+  const [isStartupProfileGate, setIsStartupProfileGate] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('autostart') !== '1';
+  });
+  const [profileHubMode, setProfileHubMode] =
+    useState<'switcher' | 'preferences'>('switcher');
+  const [appNotice, setAppNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!appNotice) return;
+    const timer = window.setTimeout(() => {
+      setAppNotice(null);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [appNotice]);
 
   const [activeMediaType, setActiveMediaType] = useState<MediaType>(() => {
     if (typeof window === 'undefined') return 'game';
@@ -123,8 +231,15 @@ function ReplayShell() {
   const [platformFilter, setPlatformFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sortBy, setSortBy] = useState<SortOption>('updated');
+  const [animeBannerMap, setAnimeBannerMap] = useState<Record<string, string>>(
+    () => getCachedAnimeBannerMap()
+  );
+  const [malScoresMap, setMalScoresMap] = useState<Record<string, number>>(() =>
+    getCachedMalScoresMap()
+  );
 
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  const [isDetailExiting, setIsDetailExiting] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [formPreset, setFormPreset] = useState<Partial<GameFormInput> | null>(null);
   const [importExportOpen, setImportExportOpen] = useState(false);
@@ -177,11 +292,40 @@ function ReplayShell() {
     }
   }, [activeMediaType]);
 
+  // Apply active profile surface theme & TV focus dataset attributes
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.surfaceTheme = activeProfile.surfaceTheme;
+    document.documentElement.dataset.tvMode = String(
+      activeProfile.tvNavigationEnabled
+    );
+  }, [activeProfile.surfaceTheme, activeProfile.tvNavigationEnabled]);
+
+  // Reload profile-scoped favorites & Drive index snapshot whenever active profile switches
+  useEffect(() => {
+    setFavoriteCharacters(loadFavoriteCharacters(activeProfile.id));
+    setDriveIndexSnapshot(loadDriveIndexSnapshot(activeProfile.id));
+  }, [activeProfile.id]);
+
+  // Auto-dismiss transient app notices
+  useEffect(() => {
+    if (!appNotice) return;
+    const timer = window.setTimeout(() => setAppNotice(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [appNotice]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         setSidebarCollapsed((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setProfileHubMode('switcher');
+        setProfileHubOpen(true);
         return;
       }
 
@@ -240,6 +384,7 @@ function ReplayShell() {
         genre: genreFilter,
         sortBy,
         mediaType: activeMediaType,
+        malScores: activeMediaType === 'anime' ? malScoresMap : undefined,
       }),
     [
       mediaScopedItems,
@@ -249,6 +394,7 @@ function ReplayShell() {
       genreFilter,
       sortBy,
       activeMediaType,
+      malScoresMap,
     ]
   );
 
@@ -273,7 +419,7 @@ function ReplayShell() {
   const hasMoreGames = visibleGames.length > pagedGames.length;
 
   useEffect(() => {
-    if (!hasMoreGames) return;
+    if (!hasMoreGames || selectedGameId !== null) return;
     const node = loadMoreSentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -305,16 +451,269 @@ function ReplayShell() {
     genreFilter !== 'all' ||
     activeCollection !== 'all';
 
+  const handleSelectGame = useCallback((item: GameItem) => {
+    if (!wasShowingDetailRef.current) {
+      savedLibraryScrollRef.current = readScrollOffset(
+        scrollContainerRef.current
+      );
+    }
+    setIsDetailExiting(false);
+    setSelectedGameId(item.id);
+  }, []);
+
+  const handleBackToLibrary = useCallback(() => {
+    setSelectedGameId((prev) => {
+      if (prev !== null) {
+        setIsDetailExiting(true);
+      }
+      return null;
+    });
+  }, []);
+
+  const handleToggleFavoriteItem = useCallback(
+    (item: GameItem) => {
+      if (!item.isFavorite && !canAddFavoriteAnime(games, item)) {
+        setAppNotice(
+          isPt
+            ? `Máximo de ${MAX_MAL_FAVORITE_ANIME} animes favoritos (padrão MyAnimeList). Remova um para adicionar outro.`
+            : `Maximum of ${MAX_MAL_FAVORITE_ANIME} favorite anime (MyAnimeList standard). Remove one to add another.`
+        );
+        return;
+      }
+      void updateGame(item.id, { isFavorite: !item.isFavorite });
+    },
+    [games, updateGame, isPt]
+  );
+
+  const handleToggleFavoriteCharacter = useCallback(
+    (character: FavoriteCharacterItem) => {
+      setFavoriteCharacters((prev) => {
+        const result = toggleFavoriteCharacter(prev, character);
+        if (result.limitReached) {
+          setAppNotice(
+            isPt
+              ? `Máximo de ${MAX_MAL_FAVORITE_CHARACTERS} personagens favoritos (padrão MyAnimeList).`
+              : `Maximum of ${MAX_MAL_FAVORITE_CHARACTERS} favorite characters (MyAnimeList standard).`
+          );
+          return prev;
+        }
+        return saveFavoriteCharacters(result.next, activeProfile.id);
+      });
+    },
+    [activeProfile.id, isPt]
+  );
+
+  const handleRemoveFavoriteCharacter = useCallback(
+    (characterId: string) => {
+      setFavoriteCharacters((prev) =>
+        saveFavoriteCharacters(
+          prev.filter((c) => c.id !== characterId),
+          activeProfile.id
+        )
+      );
+    },
+    [activeProfile.id]
+  );
+
+  const handleSelectProfile = useCallback((profileId: string) => {
+    setActiveProfileId(profileId);
+    saveActiveProfileId(profileId);
+  }, []);
+
+  const handleCreateProfile = useCallback((created: UserProfile) => {
+    setProfiles((prev) => saveProfiles([...prev, created]));
+    setActiveProfileId(created.id);
+    saveActiveProfileId(created.id);
+  }, []);
+
+  const handleUpdateProfile = useCallback(
+    (profileId: string, patch: Partial<UserProfile>) => {
+      setProfiles((prev) =>
+        saveProfiles(
+          prev.map((p) => (p.id === profileId ? { ...p, ...patch } : p))
+        )
+      );
+    },
+    []
+  );
+
+  const handleApplyProfileWallpaper = useCallback(
+    (wallpaperUrl: string) => {
+      handleUpdateProfile(activeProfile.id, { wallpaperUrl });
+      setAppNotice(
+        isPt
+          ? `Papel de parede aplicado ao perfil ${activeProfile.name}.`
+          : `Wallpaper applied to ${activeProfile.name} profile.`
+      );
+    },
+    [activeProfile.id, activeProfile.name, handleUpdateProfile, isPt]
+  );
+
+  const handleDeleteProfile = useCallback(
+    (profileId: string) => {
+      setProfiles((prev) => {
+        if (prev.length <= 1) return prev;
+        const remaining = saveProfiles(prev.filter((p) => p.id !== profileId));
+        if (activeProfileId === profileId && remaining[0]) {
+          setActiveProfileId(remaining[0].id);
+          saveActiveProfileId(remaining[0].id);
+        }
+        return remaining;
+      });
+    },
+    [activeProfileId]
+  );
+
+  const handleSaveDriveIndex = useCallback(
+    (snapshot: DriveIndexSnapshot | null) => {
+      saveDriveIndexSnapshot(snapshot, activeProfile.id);
+      setDriveIndexSnapshot(snapshot);
+    },
+    [activeProfile.id]
+  );
+
+  const gamesRef = useRef(games);
+  gamesRef.current = games;
+
+  const handleApplyMalFavorites = useCallback(
+    async (payload: MalFavoritesSyncPayload, username: string) => {
+      const latestGames = gamesRef.current;
+      const patches = computeMalFavoritePatches(
+        latestGames,
+        payload.anime.map((a) => a.malId),
+        payload.anime.map((a) => a.title)
+      );
+      if (patches.length > 0) {
+        await syncFavoriteStates(patches);
+      }
+
+      const nextChars: FavoriteCharacterItem[] = payload.characters
+        .slice(0, MAX_MAL_FAVORITE_CHARACTERS)
+        .map((c) => ({
+          id: `mal-char-${c.malId}`,
+          malId: c.malId,
+          name: c.name,
+          imageUrl: c.imageUrl,
+        }));
+      const savedChars = saveFavoriteCharacters(nextChars, activeProfile.id);
+      setFavoriteCharacters(savedChars);
+      if (activeProfile.malUsername !== username) {
+        handleUpdateProfile(activeProfile.id, { malUsername: username });
+      }
+
+      const matchedAnime = latestGames.filter((item) => {
+        if (getItemMediaType(item) !== 'anime') return false;
+        const patched = patches.find((p) => p.id === item.id);
+        return patched ? patched.isFavorite : item.isFavorite;
+      }).length;
+
+      return { matchedAnime, charactersCount: savedChars.length };
+    },
+    [syncFavoriteStates, activeProfile.id, activeProfile.malUsername, handleUpdateProfile]
+  );
+
+  const continueWatchingAnime = useMemo(() => {
+    if (activeMediaType !== 'anime') return [];
+    return mediaScopedItems
+      .filter((item) => {
+        if (item.status === 'completed') return false;
+        const watched = item.episodesWatched ?? 0;
+        const total = item.totalEpisodes ?? null;
+        if (total && total > 0 && watched >= total) return false;
+        return (
+          item.status === 'playing' ||
+          Boolean(matchAnimeToIndexedDriveFolder(item.title, driveIndexSnapshot))
+        );
+      })
+      .sort((a, b) => {
+        const aPlaying = a.status === 'playing' ? 1 : 0;
+        const bPlaying = b.status === 'playing' ? 1 : 0;
+        if (aPlaying !== bPlaying) return bPlaying - aPlaying;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      })
+      .slice(0, 8);
+  }, [activeMediaType, mediaScopedItems, driveIndexSnapshot]);
+
+  // Auto-fetch official horizontal 16:9 banners for Continue Watching anime
+  const continueWatchingMalKey = useMemo(
+    () =>
+      continueWatchingAnime
+        .map((item) => extractMalIdFromExternalId(item.externalId))
+        .filter((id): id is string => Boolean(id))
+        .join(','),
+    [continueWatchingAnime]
+  );
+
+  useEffect(() => {
+    if (!continueWatchingMalKey) return;
+    const ids = continueWatchingMalKey.split(',').filter(Boolean);
+    let cancelled = false;
+    void fetchAnimeBannersBatch(ids).then((resolved) => {
+      if (!cancelled) {
+        setAnimeBannerMap((prev) => ({ ...prev, ...resolved }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [continueWatchingMalKey]);
+
+  // Auto-fetch exact 2-decimal official MAL scores for sorting by MAL Score or tie-breaking Your Rating
+  const animeMalIdsKey = useMemo(() => {
+    if (activeMediaType !== 'anime') return '';
+    return mediaScopedItems
+      .map((item) => extractMalIdFromExternalId(item.externalId))
+      .filter((id): id is string => Boolean(id))
+      .slice(0, 200)
+      .join(',');
+  }, [activeMediaType, mediaScopedItems]);
+
+  useEffect(() => {
+    if (activeMediaType !== 'anime') return;
+    const malIds = animeMalIdsKey ? animeMalIdsKey.split(',').filter(Boolean) : [];
+    const username = activeProfile.malUsername?.trim() || null;
+    if (!username && malIds.length === 0) return;
+
+    let cancelled = false;
+    void fetchMalScoresBatch({ username, malIds }).then((scores) => {
+      if (!cancelled && Object.keys(scores).length > 0) {
+        setMalScoresMap((prev) => ({ ...prev, ...scores }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMediaType, activeProfile.malUsername, animeMalIdsKey]);
+
+  const handleRequestDeleteItem = useCallback((item: GameItem) => {
+    setDeleteTarget(item);
+  }, []);
+
+  const handleFilterPlatform = useCallback((platform: string) => {
+    setPlatformFilter(platform);
+  }, []);
+
+  const handleFilterGenre = useCallback((genre: string) => {
+    setGenreFilter(genre);
+  }, []);
+
   const handleSelectMediaType = (nextMedia: MediaType) => {
+    savedLibraryScrollRef.current = 0;
     setActiveMediaType(nextMedia);
+    setIsDetailExiting(false);
     setSelectedGameId(null);
     setPlatformFilter('all');
     setGenreFilter('all');
     setSearchQuery('');
+    if (nextMedia === 'game' && sortBy === 'mal_score') {
+      setSortBy('rating');
+    }
   };
 
   const handleSelectCollection = (collection: SidebarCollection) => {
+    savedLibraryScrollRef.current = 0;
     setActiveCollection(collection);
+    setIsDetailExiting(false);
     setSelectedGameId(null);
   };
 
@@ -337,11 +736,11 @@ function ReplayShell() {
     setFormOpen(true);
   };
 
-  const handleOpenEditGame = (game: GameItem) => {
+  const handleOpenEditGame = useCallback((game: GameItem) => {
     setEditingGame(game);
     setFormPreset(null);
     setFormOpen(true);
-  };
+  }, []);
 
   const handleSaveForm = async (input: GameFormInput) => {
     if (editingGame) {
@@ -366,8 +765,44 @@ function ReplayShell() {
 
   const hasCustomTitlebar = shouldShowCustomTrafficLights();
 
+  const activeDetailId = selectedGame?.id ?? null;
+  const isLibraryHidden = Boolean(selectedGame) || isDetailExiting;
+
+  // Safety fallback in case prefers-reduced-motion skips AnimatePresence onExitComplete
+  useEffect(() => {
+    if (!isDetailExiting) return;
+    const timer = window.setTimeout(() => setIsDetailExiting(false), 260);
+    return () => window.clearTimeout(timer);
+  }, [isDetailExiting]);
+
+  useLayoutEffect(() => {
+    const isShowingDetail = activeDetailId !== null;
+    const container = hasCustomTitlebar ? scrollContainerRef.current : null;
+    let rafId: number | null = null;
+    if (isShowingDetail) {
+      writeScrollOffset(container, 0);
+      rafId = window.requestAnimationFrame(() => {
+        writeScrollOffset(container, 0);
+      });
+      wasShowingDetailRef.current = true;
+    } else if (!isLibraryHidden && wasShowingDetailRef.current) {
+      const targetTop = savedLibraryScrollRef.current;
+      writeScrollOffset(container, targetTop);
+      rafId = window.requestAnimationFrame(() => {
+        writeScrollOffset(container, targetTop);
+      });
+      wasShowingDetailRef.current = false;
+    }
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [activeDetailId, isLibraryHidden, hasCustomTitlebar]);
+
+  const isSwitcherCoveringApp = profileHubOpen && profileHubMode === 'switcher';
+
   return (
-    <LayoutGroup>
       <div
         className={
           hasCustomTitlebar
@@ -385,11 +820,20 @@ function ReplayShell() {
           onOpenUpdateDialog={() => updater.setDialogOpen(true)}
         />
 
-        <div
+        <motion.div
+          ref={hasCustomTitlebar ? scrollContainerRef : undefined}
+          initial={false}
+          animate={
+            isSwitcherCoveringApp
+              ? { opacity: 0.4, scale: 0.986 }
+              : { opacity: 1, scale: 1 }
+          }
+          transition={{ duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
+          style={{ transformOrigin: 'center top' }}
           className={
             hasCustomTitlebar
-              ? 'flex flex-1 min-h-0 min-w-0 w-full overflow-y-auto items-start'
-              : 'flex flex-1 min-w-0 w-full'
+              ? 'flex flex-1 min-h-0 min-w-0 w-full overflow-y-auto items-start [overflow-anchor:none]'
+              : 'flex flex-1 min-w-0 w-full [overflow-anchor:none]'
           }
         >
           <Sidebar
@@ -427,6 +871,15 @@ function ReplayShell() {
               onOpenNewGame={handleOpenNewGame}
               onOpenImportExport={() => setImportExportOpen(true)}
               onOpenProfile={() => setProfileOpen(true)}
+              activeProfile={activeProfile}
+              onOpenProfileSwitcher={() => {
+                setProfileHubMode('switcher');
+                setProfileHubOpen(true);
+              }}
+              onOpenProfilePreferences={() => {
+                setProfileHubMode('preferences');
+                setProfileHubOpen(true);
+              }}
               theme={theme}
               onToggleTheme={toggleTheme}
               reduceTransparency={reduceTransparency}
@@ -437,13 +890,10 @@ function ReplayShell() {
               onSignOut={signOut}
               onSelectCollection={handleSelectCollection}
               selectedGame={selectedGame}
-              onBackToLibrary={() => setSelectedGameId(null)}
+              onBackToLibrary={handleBackToLibrary}
               onToggleFavoriteSelected={
                 selectedGame
-                  ? () =>
-                      void updateGame(selectedGame.id, {
-                        isFavorite: !selectedGame.isFavorite,
-                      })
+                  ? () => handleToggleFavoriteItem(selectedGame)
                   : undefined
               }
               onEditSelected={
@@ -464,9 +914,13 @@ function ReplayShell() {
               }
             />
 
-          <main className="flex-1">
+          <main className="flex-1 [overflow-anchor:none]">
             {(error || authError) && (
-              <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-4">
+              <div
+                className={`mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-8 ${
+                  selectedGame ? 'pt-16' : 'pt-4'
+                }`}
+              >
                 <div
                   role="alert"
                   className="flex items-center justify-between gap-3 rounded-xl border border-[var(--danger)]/25 bg-[var(--danger)]/10 px-4 py-2.5 text-[13px] text-[var(--danger)]"
@@ -475,9 +929,9 @@ function ReplayShell() {
                   {authError && (
                     <button
                       type="button"
-                      onClick={clearAuthError}
+                      onClick={() => clearAuthError()}
                       aria-label={t.library.closeNotice}
-                      className="rounded-md p-1 hover:bg-[var(--danger)]/10 cursor-pointer"
+                      className="rounded-md p-1 hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -486,24 +940,40 @@ function ReplayShell() {
               </div>
             )}
 
-            <AnimatePresence mode="wait" initial={false}>
-              {selectedGame ? (
+            <AnimatePresence
+              mode="wait"
+              onExitComplete={() => setIsDetailExiting(false)}
+            >
+              {selectedGame && (
                 <GameDetailView
                   key={`detail-${selectedGame.id}`}
                   game={selectedGame}
                   allGames={games}
+                  profileId={activeProfile.id}
+                  activeProfileWallpaperUrl={activeProfile.wallpaperUrl}
+                  driveIndexSnapshot={driveIndexSnapshot}
+                  favoriteCharacters={favoriteCharacters}
+                  onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                  onApplyProfileWallpaper={handleApplyProfileWallpaper}
                   onUpdate={updateGame}
                   onEdit={() => handleOpenEditGame(selectedGame)}
                   onRequestDelete={() => setDeleteTarget(selectedGame)}
                 />
-              ) : (
-                <motion.div
-                  key="library-view"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={APPLE_TRANSITION_FAST}
-                >
+              )}
+            </AnimatePresence>
+
+            <motion.div
+              hidden={isLibraryHidden}
+              aria-hidden={isLibraryHidden || undefined}
+              initial={false}
+              animate={
+                isLibraryHidden
+                  ? { opacity: 0, scale: 0.988, y: 10 }
+                  : { opacity: 1, scale: 1, y: 0 }
+              }
+              transition={{ duration: 0.24, ease: APPLE_EASE }}
+              style={{ transformOrigin: '50% 180px' }}
+            >
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <div className="mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7">
@@ -654,11 +1124,16 @@ function ReplayShell() {
                                     <SelectItem value="updated">
                                       {sortLabels.updated}
                                     </SelectItem>
-                                    <SelectItem value="title">
-                                      {sortLabels.title}
-                                    </SelectItem>
+                                    {isAnimeMedia && (
+                                      <SelectItem value="mal_score">
+                                        {sortLabels.mal_score}
+                                      </SelectItem>
+                                    )}
                                     <SelectItem value="rating">
                                       {sortLabels.rating}
+                                    </SelectItem>
+                                    <SelectItem value="title">
+                                      {sortLabels.title}
                                     </SelectItem>
                                     <SelectItem value="hours">
                                       {sortLabels.hours}
@@ -695,6 +1170,122 @@ function ReplayShell() {
                             </AnimatePresence>
                           </div>
                         </div>
+
+                  {/* Apple TV+ "Up Next" Widescreen Continue Watching Shelf */}
+                  {activeMediaType === 'anime' &&
+                    activeCollection === 'all' &&
+                    !hasActiveFilters &&
+                    !loading &&
+                    continueWatchingAnime.length > 0 && (
+                      <section
+                        aria-label={
+                          isPt ? 'Continuar assistindo' : 'Continue Watching'
+                        }
+                        data-testid="continue-watching-shelf"
+                        className="space-y-3.5"
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h2 className="apple-display text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                            {isPt ? 'Continuar assistindo' : 'Continue Watching'}
+                          </h2>
+                          {driveIndexSnapshot && (
+                            <span className="text-[12px] text-[var(--text-tertiary)]">
+                              Drive · {driveIndexSnapshot.rootFolderName}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
+                          {continueWatchingAnime.map((anime) => {
+                            const watched = anime.episodesWatched ?? 0;
+                            const total = anime.totalEpisodes ?? null;
+                            const pct =
+                              total && total > 0
+                                ? Math.min(100, Math.round((watched / total) * 100))
+                                : 0;
+                            const malId = extractMalIdFromExternalId(
+                              anime.externalId
+                            );
+                            const mediaKey = buildMediaWallpaperKey({
+                              id: anime.id,
+                              externalId: anime.externalId,
+                            });
+                            const widescreenArt =
+                              getSelectedMediaWallpaperUrl(mediaKey) ||
+                              (malId ? animeBannerMap[malId] : undefined) ||
+                              (malId
+                                ? getCachedAnimeDetails(malId)?.bannerUrl
+                                : undefined) ||
+                              null;
+                            const nextEp = total
+                              ? Math.min(watched + 1, total)
+                              : watched + 1;
+
+                            return (
+                              <button
+                                key={anime.id}
+                                type="button"
+                                onClick={() => handleSelectGame(anime)}
+                                data-testid={`continue-watching-card-${anime.id}`}
+                                className="group flex w-[248px] sm:w-[272px] shrink-0 flex-col gap-2 text-left cursor-pointer focus-visible:outline-none"
+                              >
+                                <div className="relative aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_6px_20px_rgba(0,0,0,0.16)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018] group-active:scale-[0.985]">
+                                  {widescreenArt ? (
+                                    <img
+                                      src={widescreenArt}
+                                      alt={anime.title}
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                      data-art-kind="widescreen"
+                                      className="h-full w-full object-cover object-center"
+                                    />
+                                  ) : anime.coverUrl ? (
+                                    <img
+                                      src={anime.coverUrl}
+                                      alt={anime.title}
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                      data-art-kind="fallback-crop"
+                                      className="h-full w-full object-cover object-[center_22%] scale-[1.03]"
+                                    />
+                                  ) : null}
+
+                                  {/* Subtle cinema bottom scrim for progress bar legibility */}
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-black/70 via-black/25 to-transparent"
+                                  />
+
+                                  {/* Sleek Apple TV+ bottom inner progress bar */}
+                                  {total && total > 0 && (
+                                    <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/25">
+                                      <div
+                                        className="h-full rounded-full bg-white transition-[width] duration-300"
+                                        style={{ width: `${Math.max(pct, watched > 0 ? 4 : 0)}%` }}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="min-w-0 px-0.5 space-y-0.5">
+                                  <p className="truncate text-[13.5px] font-medium leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                                    {anime.title}
+                                  </p>
+                                  <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                                    {total
+                                      ? isPt
+                                        ? `Episódio ${nextEp} · ${watched}/${total}`
+                                        : `Episode ${nextEp} · ${watched}/${total}`
+                                      : isPt
+                                        ? `Episódio ${nextEp}`
+                                        : `Episode ${nextEp}`}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
 
                   {/* Library Grid / Loading / Empty State */}
                   {loading ? (
@@ -777,25 +1368,24 @@ function ReplayShell() {
                           <span className="text-right">{t.library.tableRating}</span>
                           <span className="sr-only">{t.library.tableActions}</span>
                         </div>
-                        {pagedGames.map((game) => (
-                          <GameListRow
-                            key={game.id}
-                            game={game}
-                            onSelect={(item) => setSelectedGameId(item.id)}
-                            onToggleFavorite={(item) =>
-                              void updateGame(item.id, {
-                                isFavorite: !item.isFavorite,
-                              })
-                            }
-                            onEdit={handleOpenEditGame}
-                            onUpdate={updateGame}
-                            onRequestDelete={(item) => setDeleteTarget(item)}
-                            onFilterPlatform={(platform) =>
-                              setPlatformFilter(platform)
-                            }
-                            onFilterGenre={(genre) => setGenreFilter(genre)}
-                          />
-                        ))}
+                        {pagedGames.map((game) => {
+                          const itemMalId = extractMalIdFromExternalId(game.externalId);
+                          return (
+                            <GameListRow
+                              key={game.id}
+                              game={game}
+                              malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
+                              highlightMalScore={sortBy === 'mal_score'}
+                              onSelect={handleSelectGame}
+                              onToggleFavorite={handleToggleFavoriteItem}
+                              onEdit={handleOpenEditGame}
+                              onUpdate={updateGame}
+                              onRequestDelete={handleRequestDeleteItem}
+                              onFilterPlatform={handleFilterPlatform}
+                              onFilterGenre={handleFilterGenre}
+                            />
+                          );
+                        })}
                       </section>
 
                       {hasMoreGames && (
@@ -839,25 +1429,26 @@ function ReplayShell() {
                             : 'xl:grid-cols-5'
                         }`}
                       >
-                        {pagedGames.map((game) => (
-                          <GameCard
-                            key={game.id}
-                            game={game}
-                            onSelect={(item) => setSelectedGameId(item.id)}
-                            onToggleFavorite={(item) =>
-                              void updateGame(item.id, {
-                                isFavorite: !item.isFavorite,
-                              })
-                            }
-                            onEdit={handleOpenEditGame}
-                            onUpdate={updateGame}
-                            onRequestDelete={(item) => setDeleteTarget(item)}
-                            onFilterPlatform={(platform) =>
-                              setPlatformFilter(platform)
-                            }
-                            onFilterGenre={(genre) => setGenreFilter(genre)}
-                          />
-                        ))}
+                        {pagedGames.map((game) => {
+                          const itemMalId = extractMalIdFromExternalId(game.externalId);
+                          return (
+                            <GameCard
+                              key={game.id}
+                              game={game}
+                              malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
+                              highlightMalScore={
+                                sortBy === 'mal_score' || sortBy === 'rating'
+                              }
+                              onSelect={handleSelectGame}
+                              onToggleFavorite={handleToggleFavoriteItem}
+                              onEdit={handleOpenEditGame}
+                              onUpdate={updateGame}
+                              onRequestDelete={handleRequestDeleteItem}
+                              onFilterPlatform={handleFilterPlatform}
+                              onFilterGenre={handleFilterGenre}
+                            />
+                          );
+                        })}
                       </section>
 
                       {hasMoreGames && (
@@ -946,11 +1537,16 @@ function ReplayShell() {
                             <ContextMenuRadioItem value="updated">
                               {sortLabels.updated}
                             </ContextMenuRadioItem>
-                            <ContextMenuRadioItem value="title">
-                              {sortLabels.title}
-                            </ContextMenuRadioItem>
+                            {isAnimeMedia && (
+                              <ContextMenuRadioItem value="mal_score">
+                                {sortLabels.mal_score}
+                              </ContextMenuRadioItem>
+                            )}
                             <ContextMenuRadioItem value="rating">
                               {sortLabels.rating}
+                            </ContextMenuRadioItem>
+                            <ContextMenuRadioItem value="title">
+                              {sortLabels.title}
                             </ContextMenuRadioItem>
                             <ContextMenuRadioItem value="hours">
                               {sortLabels.hours}
@@ -1043,12 +1639,10 @@ function ReplayShell() {
                       </ContextMenuItem>
                     </ContextMenuContent>
                   </ContextMenu>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            </motion.div>
           </main>
           </div>
-        </div>
+        </motion.div>
 
         <MobileTabBar
           activeMediaType={activeMediaType}
@@ -1127,6 +1721,9 @@ function ReplayShell() {
           existingGames={games}
           isSignedIn={Boolean(user)}
           onImportGames={importGames}
+          onMalFavoritesImported={async (favorites, username) => {
+            await handleApplyMalFavorites(favorites, username);
+          }}
           onExportJson={exportLibraryJson}
           onExportCsv={exportLibraryCsv}
         />
@@ -1135,13 +1732,51 @@ function ReplayShell() {
           open={profileOpen}
           onClose={() => setProfileOpen(false)}
           user={user}
+          activeProfile={activeProfile}
           allItems={games}
+          favoriteCharacters={favoriteCharacters}
+          onRemoveFavoriteCharacter={handleRemoveFavoriteCharacter}
+          onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
           reduceTransparency={reduceTransparency}
           theme={theme}
           onToggleTheme={toggleTheme}
           onSelectMediaType={handleSelectMediaType}
-          onSelectItem={(item) => setSelectedGameId(item.id)}
+          onSelectItem={handleSelectGame}
           onOpenImportExport={() => setImportExportOpen(true)}
+          onOpenProfileSwitcher={() => {
+            setProfileHubMode('switcher');
+            setProfileHubOpen(true);
+          }}
+          onOpenPreferences={() => {
+            setProfileHubMode('preferences');
+            setProfileHubOpen(true);
+          }}
+        />
+
+        <ProfileSwitcherModal
+          open={profileHubOpen}
+          initialMode={profileHubMode}
+          isStartupLaunch={isStartupProfileGate}
+          onClose={() => {
+            setProfileHubOpen(false);
+            setIsStartupProfileGate(false);
+          }}
+          profiles={profiles}
+          activeProfile={activeProfile}
+          allItems={games}
+          favoriteCharacters={favoriteCharacters}
+          googlePhotoUrl={user?.photoURL ?? null}
+          driveIndexSnapshot={driveIndexSnapshot}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          reduceTransparency={reduceTransparency}
+          onToggleReduceTransparency={toggleReduceTransparency}
+          onSelectProfile={handleSelectProfile}
+          onCreateProfile={handleCreateProfile}
+          onUpdateProfile={handleUpdateProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onSaveDriveIndex={handleSaveDriveIndex}
+          onApplyMalFavorites={handleApplyMalFavorites}
         />
 
         {/* Delete Confirmation Dialog */}
@@ -1180,8 +1815,38 @@ function ReplayShell() {
             </div>
           </DialogContent>
         </Dialog>
+        {/* Floating Apple Liquid Glass Toast Notification (never overlaps top nav) */}
+        <AnimatePresence>
+          {appNotice && (
+            <motion.div
+              key="app-floating-toast"
+              role="status"
+              aria-live="polite"
+              data-testid="app-floating-toast"
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.22, ease: APPLE_EASE }}
+              className="fixed bottom-6 left-1/2 z-[120] -translate-x-1/2 pointer-events-auto max-w-[calc(100vw-2rem)]"
+            >
+              <div className="glass-surface flex items-center gap-2.5 rounded-full border border-[var(--border-strong)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-[0_14px_40px_rgba(0,0,0,0.28)]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
+                  <Check className="h-3 w-3" strokeWidth={2.75} />
+                </span>
+                <span className="truncate">{appNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setAppNotice(null)}
+                  aria-label={t.library.closeNotice}
+                  className="ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-    </LayoutGroup>
   );
 }
 

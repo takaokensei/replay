@@ -115,6 +115,71 @@
   color-scheme: dark;
 }
 
+/* ==========================================================================
+   Per-Profile Surface Palettes (Restrained Neutral & Cool/Warm Variations)
+   Strictly honors REPLAY neutral surface + Apple Blue accent discipline.
+   ========================================================================== */
+
+:root[data-surface-theme='midnight'] {
+  --bg-canvas: #f8f9fb;
+  --bg-sidebar: #eff1f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ebedf2;
+}
+
+.dark[data-surface-theme='midnight'] {
+  --bg-canvas: #141518;
+  --bg-sidebar: #1c1d21;
+  --bg-surface: #1e1f24;
+  --bg-subtle: #27282e;
+  --glass-sidebar-bg: rgba(28, 29, 34, 0.78);
+  --glass-pill-bg: rgba(34, 35, 41, 0.76);
+  --glass-popover-bg: rgba(30, 31, 36, 0.86);
+  --glass-opaque-sidebar: #1c1d21;
+  --glass-opaque-pill: #23242a;
+  --glass-opaque-popover: #1f2025;
+}
+
+:root[data-surface-theme='nord'] {
+  --bg-canvas: #f7f9fb;
+  --bg-sidebar: #edf1f6;
+  --bg-surface: #ffffff;
+  --bg-subtle: #e7edf4;
+}
+
+.dark[data-surface-theme='nord'] {
+  --bg-canvas: #1e232c;
+  --bg-sidebar: #252b36;
+  --bg-surface: #272e3a;
+  --bg-subtle: #303846;
+  --glass-sidebar-bg: rgba(37, 43, 54, 0.76);
+  --glass-pill-bg: rgba(44, 51, 64, 0.74);
+  --glass-popover-bg: rgba(39, 46, 58, 0.84);
+  --glass-opaque-sidebar: #252b36;
+  --glass-opaque-pill: #2c3340;
+  --glass-opaque-popover: #272e3a;
+}
+
+:root[data-surface-theme='stone'] {
+  --bg-canvas: #faf9f7;
+  --bg-sidebar: #f2f0ec;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ece9e3;
+}
+
+.dark[data-surface-theme='stone'] {
+  --bg-canvas: #1d1c1a;
+  --bg-sidebar: #262522;
+  --bg-surface: #282623;
+  --bg-subtle: #32302c;
+  --glass-sidebar-bg: rgba(40, 38, 35, 0.76);
+  --glass-pill-bg: rgba(48, 46, 42, 0.74);
+  --glass-popover-bg: rgba(42, 40, 37, 0.84);
+  --glass-opaque-sidebar: #262522;
+  --glass-opaque-pill: #2f2d29;
+  --glass-opaque-popover: #282623;
+}
+
 @layer base {
   html {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",

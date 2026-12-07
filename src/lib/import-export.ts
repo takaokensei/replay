@@ -558,3 +558,81 @@ export function partitionImportCandidates(
 
   return { fresh, duplicates };
 }
+
+export type InlineEditorFormat = 'auto' | 'json' | 'csv';
+
+/**
+ * Parses JSON or CSV pasted directly into the integrated text editor.
+ * Automatically detects JSON vs CSV when `format === 'auto'`.
+ */
+export function parseRawImportText(
+  rawText: string,
+  preferredFormat: InlineEditorFormat = 'auto'
+): ParsedImportResult {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new Error('Cole ou digite conteúdo JSON ou CSV antes de importar.');
+  }
+
+  const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+  const resolvedFormat: 'json' | 'csv' =
+    preferredFormat === 'auto'
+      ? looksLikeJson
+        ? 'json'
+        : 'csv'
+      : preferredFormat;
+
+  return parseImportFileContent(
+    trimmed,
+    resolvedFormat === 'json' ? 'editor-input.json' : 'editor-input.csv'
+  );
+}
+
+export function buildSampleImportTemplate(format: 'json' | 'csv'): string {
+  if (format === 'csv') {
+    return [
+      'Title,MediaType,Developer,Platform,Genre,ReleaseYear,Status,Rating,HoursPlayed,EpisodesWatched,TotalEpisodes,Favorite,Summary',
+      '"Chrono Trigger",game,"Square",PC,RPG,1995,completed,5,32,0,,true,"JRPG clássico sobre viagens no tempo."',
+      '"Sousou no Frieren",anime,"MADHOUSE",Crunchyroll,Fantasy,2023,completed,5,11,28,28,true,"Jornada reflexiva após a derrota do Rei Demônio."',
+    ].join('\n');
+  }
+
+  return JSON.stringify(
+    {
+      app: 'REPLAY',
+      schemaVersion: 2,
+      games: [
+        {
+          title: 'Chrono Trigger',
+          mediaType: 'game',
+          developer: 'Square',
+          platform: 'PC',
+          genre: 'RPG',
+          releaseYear: 1995,
+          status: 'completed',
+          rating: 5,
+          hoursPlayed: 32,
+          isFavorite: true,
+          summary: 'JRPG clássico sobre viagens no tempo.',
+        },
+        {
+          title: 'Fullmetal Alchemist: Brotherhood',
+          mediaType: 'anime',
+          developer: 'Bones',
+          platform: 'Crunchyroll',
+          genre: 'Aventura',
+          releaseYear: 2009,
+          status: 'completed',
+          rating: 5,
+          episodesWatched: 64,
+          totalEpisodes: 64,
+          isFavorite: true,
+          summary: 'Dois irmãos alquimistas em busca da Pedra Filosofal.',
+        },
+      ],
+    },
+    null,
+    2
+  );
+}
+

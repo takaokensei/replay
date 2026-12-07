@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Heart,
   Maximize2,
   Mic,
   X,
@@ -24,6 +25,11 @@ import {
   parseAniListDescription,
   type AnimeCharacterItem,
 } from '@/src/lib/games-logic';
+import {
+  isCharacterFavorited,
+  MAX_MAL_FAVORITE_CHARACTERS,
+  type FavoriteCharacterItem,
+} from '@/src/lib/mal-favorites';
 import { getLocaleDescriptor, interpolate } from '@/src/lib/i18n';
 import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE } from '@/src/lib/motion';
@@ -34,6 +40,8 @@ interface AnimeCharacterModalProps {
   selectedIndex: number | null;
   animeTitle: string;
   onSelectIndex: (nextIndex: number | null) => void;
+  favoriteCharacters?: FavoriteCharacterItem[];
+  onToggleFavoriteCharacter?: (character: FavoriteCharacterItem) => void;
 }
 
 function getInitials(name: string): string {
@@ -76,8 +84,11 @@ export function AnimeCharacterModal({
   selectedIndex,
   animeTitle,
   onSelectIndex,
+  favoriteCharacters = [],
+  onToggleFavoriteCharacter,
 }: AnimeCharacterModalProps) {
   const { locale, t } = useI18n();
+  const isPt = locale === 'pt-BR';
   const [portraitFailed, setPortraitFailed] = useState(false);
   const [vaImageFailed, setVaImageFailed] = useState(false);
   const [showSpoilers, setShowSpoilers] = useState(false);
@@ -323,6 +334,64 @@ export function AnimeCharacterModal({
                           {character.alternativeNames.join(' · ')}
                         </p>
                       )}
+
+                    {onToggleFavoriteCharacter && (() => {
+                      const favActive = isCharacterFavorited(favoriteCharacters, {
+                        id: String(character.id),
+                        name: character.name,
+                      });
+                      const atLimit =
+                        !favActive &&
+                        favoriteCharacters.length >= MAX_MAL_FAVORITE_CHARACTERS;
+                      return (
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            disabled={atLimit}
+                            onClick={() =>
+                              onToggleFavoriteCharacter({
+                                id: String(character.id),
+                                name: character.name,
+                                nativeName: character.nativeName ?? null,
+                                imageUrl:
+                                  character.imageUrl ??
+                                  character.largeImageUrl ??
+                                  null,
+                                animeTitle,
+                              })
+                            }
+                            data-testid="toggle-favorite-character"
+                            aria-pressed={favActive}
+                            className={cn(
+                              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                              favActive
+                                ? 'border-[var(--danger)]/40 bg-[var(--danger)]/12 text-[var(--danger)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                            )}
+                          >
+                            <Heart
+                              className={cn(
+                                'h-3.5 w-3.5',
+                                favActive && 'fill-current'
+                              )}
+                            />
+                            <span>
+                              {favActive
+                                ? isPt
+                                  ? `Favorito (${favoriteCharacters.length}/${MAX_MAL_FAVORITE_CHARACTERS})`
+                                  : `Favorited (${favoriteCharacters.length}/${MAX_MAL_FAVORITE_CHARACTERS})`
+                                : atLimit
+                                  ? isPt
+                                    ? `Limite de ${MAX_MAL_FAVORITE_CHARACTERS} favoritos`
+                                    : `${MAX_MAL_FAVORITE_CHARACTERS} favorites limit`
+                                  : isPt
+                                    ? `Favoritar (${favoriteCharacters.length}/${MAX_MAL_FAVORITE_CHARACTERS})`
+                                    : `Favorite (${favoriteCharacters.length}/${MAX_MAL_FAVORITE_CHARACTERS})`}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </DialogHeader>
                 </div>
               </div>

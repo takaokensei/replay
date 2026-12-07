@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -28,11 +29,27 @@ import { GameCover } from '@/src/components/GameCover';
 import { GameAchievementsSection } from '@/src/components/GameAchievementsSection';
 import { AnimeDetailInsights } from '@/src/components/AnimeDetailInsights';
 import { AnimeWatchDriveModal } from '@/src/components/AnimeWatchDriveModal';
+import { MediaWallpaperGalleryDialog } from '@/src/components/MediaWallpaperGalleryDialog';
 import { PlatformPlaytimeChart } from '@/src/components/PlatformPlaytimeChart';
+import {
+  matchAnimeToIndexedDriveFolder,
+  type DriveIndexSnapshot,
+} from '@/src/lib/drive-indexer';
+import {
+  buildProviderLaunchUri,
+  GAME_LAUNCHER_PROVIDERS,
+  isSafeLaunchTarget,
+  LAUNCHER_PROVIDER_LABELS,
+  loadGameLaunchConfig,
+  saveGameLaunchConfig,
+  type GameLaunchConfig,
+  type GameLauncherProvider,
+} from '@/src/lib/game-launcher';
 import {
   loadLinkedDriveSource,
   type LinkedDriveSource,
 } from '@/src/lib/google-drive';
+import type { FavoriteCharacterItem } from '@/src/lib/mal-favorites';
 import { Button } from '@/src/components/ui/button';
 import {
   ContextMenu,
@@ -58,6 +75,22 @@ import {
   isTauriRuntime,
   openExternalUrl,
 } from '@/src/lib/api';
+import {
+  extractMalIdFromExternalId,
+  fetchAnimeDetailsCached,
+  getCachedAnimeDetails,
+} from '@/src/lib/anime-details-cache';
+import {
+  getCachedGameDetails,
+  normalizeGameDetailsCacheKey,
+  setCachedGameDetails,
+} from '@/src/lib/persistent-cache';
+import {
+  buildMediaWallpaperKey,
+  getSelectedMediaWallpaperUrl,
+  mergeMediaWallpapers,
+  type MediaWallpaperItem,
+} from '@/src/lib/wallpapers';
 import {
   buildSteamHeroUrl,
   extractSteamAppId,
@@ -90,6 +123,12 @@ import { useI18n } from '@/src/hooks/useI18n';
 interface GameDetailViewProps {
   game: GameItem;
   allGames: GameItem[];
+  profileId?: string;
+  activeProfileWallpaperUrl?: string | null;
+  driveIndexSnapshot?: DriveIndexSnapshot | null;
+  favoriteCharacters?: FavoriteCharacterItem[];
+  onToggleFavoriteCharacter?: (character: FavoriteCharacterItem) => void;
+  onApplyProfileWallpaper?: (url: string) => void;
   onUpdate: (
     gameId: number,
     patch: Partial<GameFormInput>
@@ -109,6 +148,12 @@ function copyToClipboard(text: string) {
 export function GameDetailView({
   game,
   allGames,
+  profileId,
+  activeProfileWallpaperUrl = null,
+  driveIndexSnapshot = null,
+  favoriteCharacters = [],
+  onToggleFavoriteCharacter,
+  onApplyProfileWallpaper,
   onUpdate,
   onEdit,
   onRequestDelete,
@@ -116,7 +161,7 @@ export function GameDetailView({
   const { locale, t } = useI18n();
   const isAnime = getItemMediaType(game) === 'anime';
   const statusLabels = isAnime ? t.animeStatuses : t.statuses;
-  const [notesDraft, setNotesDraft] = useState(game.notes);
+  const [notesDraft, setNotesDraft] = useState(game.notes ?? '');
   const [hoursDraft, setHoursDraft] = useState(String(game.hoursPlayed));
   const [episodesDraft, setEpisodesDraft] = useState(
     String(game.episodesWatched ?? 0)
@@ -134,32 +179,79 @@ export function GameDetailView({
   const [goalDraft, setGoalDraft] = useState('');
   const [addingGoal, setAddingGoal] = useState(false);
 
-  // Enriched Official Media (Steam for games, AniList/Tenrai for anime)
-  const [steamDetails, setSteamDetails] = useState<CatalogGameDetails | null>(null);
-  const [animeDetails, setAnimeDetails] = useState<AnimeDetailsPayload | null>(null);
+  const directAppId = useMemo(
+    () => (isAnime ? null : extractSteamAppId(game.coverUrl)),
+    [game.coverUrl, isAnime]
+  );
+
+  const malId = useMemo(
+    () => (isAnime ? extractMalIdFromExternalId(game.externalId) : null),
+    [game.externalId, isAnime]
+  );
+
+  const mediaWallpaperKey = useMemo(
+    () =>
+      buildMediaWallpaperKey({
+        id: game.id,
+        externalId: game.externalId,
+      }),
+    [game.id, game.externalId]
+  );
+
+  const gameDetailsCacheKey = useMemo(
+    () =>
+      isAnime ? null : normalizeGameDetailsCacheKey(directAppId, game.title),
+    [isAnime, directAppId, game.title]
+  );
+
+  // Enriched Official Media (Steam for games, AniList/Tenrai/MAL for anime)
+  const [steamDetails, setSteamDetails] = useState<CatalogGameDetails | null>(
+    () => (!isAnime ? getCachedGameDetails(gameDetailsCacheKey) : null)
+  );
+  const [animeDetails, setAnimeDetails] = useState<AnimeDetailsPayload | null>(
+    () => (isAnime ? getCachedAnimeDetails(malId) : null)
+  );
+  const [loadingAnimeDetails, setLoadingAnimeDetails] = useState<boolean>(
+    () => Boolean(isAnime && malId && !getCachedAnimeDetails(malId))
+  );
   const [loadingMedia, setLoadingMedia] = useState(false);
+  const [selectedWallpaperUrl, setSelectedWallpaperUrl] = useState<
+    string | null
+  >(() => getSelectedMediaWallpaperUrl(mediaWallpaperKey));
+  const [wallpaperGalleryOpen, setWallpaperGalleryOpen] = useState(false);
   const [heroSrcIndex, setHeroSrcIndex] = useState(0);
   const [heroLoaded, setHeroLoaded] = useState(false);
   const heroImgRef = useRef<HTMLImageElement | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [watchModalOpen, setWatchModalOpen] = useState(false);
 
-  const directAppId = useMemo(
-    () => (isAnime ? null : extractSteamAppId(game.coverUrl)),
-    [game.coverUrl, isAnime]
-  );
-
-  const malId = useMemo(() => {
-    if (!isAnime || !game.externalId) return null;
-    const match = game.externalId.match(/^mal:(\d+)$/);
-    return match ? match[1] : null;
-  }, [game.externalId, isAnime]);
-
   const animeDriveKey = malId ? `mal-${malId}` : `item-${game.id}`;
   const [linkedDriveSource, setLinkedDriveSource] =
     useState<LinkedDriveSource | null>(() =>
       isAnime ? loadLinkedDriveSource(animeDriveKey) : null
     );
+
+  const effectiveDriveSource = useMemo(
+    () =>
+      linkedDriveSource ??
+      (isAnime
+        ? matchAnimeToIndexedDriveFolder(game.title, driveIndexSnapshot)
+        : null),
+    [linkedDriveSource, isAnime, game.title, driveIndexSnapshot]
+  );
+
+  // Playnite-style Game Launcher configuration (Games only)
+  const [launchConfig, setLaunchConfig] = useState<GameLaunchConfig | null>(() =>
+    !isAnime ? loadGameLaunchConfig(game) : null
+  );
+  const [launcherPanelOpen, setLauncherPanelOpen] = useState(false);
+  const [launcherProviderDraft, setLauncherProviderDraft] =
+    useState<GameLauncherProvider>(() => launchConfig?.provider ?? 'steam');
+  const [launcherTargetDraft, setLauncherTargetDraft] = useState(
+    () => launchConfig?.launchTarget ?? ''
+  );
+  const [launcherError, setLauncherError] = useState<string | null>(null);
+  const [launchFeedback, setLaunchFeedback] = useState<string | null>(null);
 
   const sameMediaItems = useMemo(
     () =>
@@ -171,12 +263,12 @@ export function GameDetailView({
 
   // Keep inline draft fields synchronized with external updates
   useEffect(() => {
-    setNotesDraft(game.notes);
+    setNotesDraft(game.notes ?? '');
     setHoursDraft(String(game.hoursPlayed));
     setEpisodesDraft(String(game.episodesWatched ?? 0));
   }, [game.id, game.notes, game.hoursPlayed, game.episodesWatched]);
 
-  // Reset transient modals, lightboxes, and linked Drive source only when switching titles
+  // Reset transient modals, lightboxes, launcher state, and linked Drive source only when switching titles
   useEffect(() => {
     setNotesSavedFeedback(false);
     setSessionNote('');
@@ -184,15 +276,93 @@ export function GameDetailView({
     setGoalDraft('');
     setLightboxIndex(null);
     setWatchModalOpen(false);
+    setWallpaperGalleryOpen(false);
+    setSelectedWallpaperUrl(getSelectedMediaWallpaperUrl(mediaWallpaperKey));
     setLinkedDriveSource(
       isAnime ? loadLinkedDriveSource(animeDriveKey) : null
     );
-  }, [game.id, isAnime, animeDriveKey]);
+    const loadedLauncher = !isAnime ? loadGameLaunchConfig(game) : null;
+    setLaunchConfig(loadedLauncher);
+    setLauncherProviderDraft(loadedLauncher?.provider ?? 'steam');
+    setLauncherTargetDraft(loadedLauncher?.launchTarget ?? '');
+    setLauncherPanelOpen(false);
+    setLauncherError(null);
+    setLaunchFeedback(null);
+  }, [game.id, isAnime, animeDriveKey, mediaWallpaperKey]);
 
-  // Fetch rich Steam metadata (games) or AniList/Tenrai banner & studio (anime)
+  const handleSaveLauncherConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    const built = buildProviderLaunchUri(
+      launcherProviderDraft,
+      launcherTargetDraft
+    );
+    if (!built || !isSafeLaunchTarget(built)) {
+      setLauncherError(
+        locale === 'pt-BR'
+          ? 'Informe um App ID válido, URI (steam://, heroic://, lutris:...) ou caminho de executável.'
+          : 'Enter a valid App ID, URI (steam://, heroic://, lutris:...) or executable path.'
+      );
+      return;
+    }
+    const nextConfig: GameLaunchConfig = {
+      provider: launcherProviderDraft,
+      launchTarget: built,
+      updatedAt: new Date().toISOString(),
+    };
+    saveGameLaunchConfig(game.id, nextConfig);
+    setLaunchConfig(nextConfig);
+    setLauncherTargetDraft(built);
+    setLauncherError(null);
+    setLauncherPanelOpen(false);
+    setLaunchFeedback(
+      locale === 'pt-BR' ? 'Launcher salvo.' : 'Launcher saved.'
+    );
+  };
+
+  const handleLaunchGame = () => {
+    const target = launchConfig?.launchTarget ?? '';
+    if (!target || !isSafeLaunchTarget(target)) {
+      setLauncherPanelOpen(true);
+      setLaunchFeedback(
+        locale === 'pt-BR'
+          ? 'Configure o provedor ou App ID para iniciar.'
+          : 'Configure a provider or App ID to launch.'
+      );
+      return;
+    }
+
+    setLaunchFeedback(
+      locale === 'pt-BR'
+        ? `Iniciando via ${LAUNCHER_PROVIDER_LABELS[launchConfig!.provider]}...`
+        : `Launching via ${LAUNCHER_PROVIDER_LABELS[launchConfig!.provider]}...`
+    );
+
+    if (isTauriRuntime()) {
+      void openExternalUrl(target);
+      return;
+    }
+
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+      const anchor = document.createElement('a');
+      anchor.href = target;
+      anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } else {
+      copyToClipboard(target);
+      setLaunchFeedback(
+        locale === 'pt-BR'
+          ? 'Caminho do executável copiado (execução direta disponível no app Desktop Tauri).'
+          : 'Executable path copied (direct binary launch is available in the Tauri Desktop app).'
+      );
+    }
+  };
+
+  // Fetch rich Steam metadata (games) or AniList/Tenrai/MAL banner, score & cast (anime)
   useEffect(() => {
     setSteamDetails(null);
-    setAnimeDetails(null);
     setHeroSrcIndex(0);
     setHeroLoaded(false);
 
@@ -200,28 +370,45 @@ export function GameDetailView({
 
     if (isAnime) {
       setLoadingMedia(false);
-      if (!malId) return;
+      if (!malId) {
+        setAnimeDetails(null);
+        setLoadingAnimeDetails(false);
+        return;
+      }
 
-      (async () => {
-        try {
-          const res = await fetch(buildApiUrl(`/api/anime/details/${malId}`), {
-            signal: controller.signal,
-          });
-          if (res.ok) {
-            const data = (await res.json()) as {
-              details?: AnimeDetailsPayload;
-            };
-            if (data.details && !controller.signal.aborted) {
-              setAnimeDetails(data.details);
-              setHeroSrcIndex(0);
-            }
-          }
-        } catch {
-          // Graceful fallback if offline or aborted
+      const cached = getCachedAnimeDetails(malId);
+      if (cached) {
+        setAnimeDetails(cached);
+        setLoadingAnimeDetails(false);
+        return;
+      }
+
+      setAnimeDetails(null);
+      setLoadingAnimeDetails(true);
+      let cancelled = false;
+
+      void fetchAnimeDetailsCached(malId).then((details) => {
+        if (cancelled) return;
+        if (details) {
+          setAnimeDetails(details);
+          setHeroSrcIndex(0);
         }
-      })();
+        setLoadingAnimeDetails(false);
+      });
 
-      return () => controller.abort();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setAnimeDetails(null);
+    setLoadingAnimeDetails(false);
+
+    const cachedGame = getCachedGameDetails(gameDetailsCacheKey);
+    if (cachedGame) {
+      setSteamDetails(cachedGame);
+      setLoadingMedia(false);
+      return;
     }
 
     setLoadingMedia(true);
@@ -250,6 +437,20 @@ export function GameDetailView({
           return;
         }
 
+        const resolvedKey = normalizeGameDetailsCacheKey(
+          resolvedAppId,
+          game.title
+        );
+        const cachedByResolved = getCachedGameDetails(resolvedKey);
+        if (cachedByResolved) {
+          setSteamDetails(cachedByResolved);
+          if (gameDetailsCacheKey) {
+            setCachedGameDetails(gameDetailsCacheKey, cachedByResolved);
+          }
+          setLoadingMedia(false);
+          return;
+        }
+
         const detailsRes = await fetch(
           buildApiUrl(`/api/catalog/details/${resolvedAppId}`),
           {
@@ -262,6 +463,12 @@ export function GameDetailView({
           };
           if (data.details) {
             setSteamDetails(data.details);
+            if (resolvedKey) {
+              setCachedGameDetails(resolvedKey, data.details);
+            }
+            if (gameDetailsCacheKey && gameDetailsCacheKey !== resolvedKey) {
+              setCachedGameDetails(gameDetailsCacheKey, data.details);
+            }
           }
         }
       } catch {
@@ -274,7 +481,7 @@ export function GameDetailView({
     })();
 
     return () => controller.abort();
-  }, [game.id, game.title, directAppId, isAnime, malId]);
+  }, [game.id, game.title, directAppId, isAnime, malId, gameDetailsCacheKey]);
 
   // Lightbox keyboard navigation
   useEffect(() => {
@@ -293,37 +500,151 @@ export function GameDetailView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxIndex, steamDetails?.screenshots.length]);
 
-  const hasWideAnimeBanner = Boolean(isAnime && animeDetails?.bannerUrl);
-
-  const heroCandidates = useMemo(() => {
-    const list: string[] = [];
+  const seedGalleryWallpapers = useMemo<MediaWallpaperItem[]>(() => {
+    const items: MediaWallpaperItem[] = [];
     if (isAnime) {
       if (animeDetails?.bannerUrl) {
-        list.push(animeDetails.bannerUrl);
+        items.push({
+          id: 'anime-banner-primary',
+          url: animeDetails.bannerUrl,
+          label:
+            locale === 'pt-BR' ? 'Banner oficial' : 'Official banner',
+          source: 'anilist',
+          mediaTitle: game.title,
+          aspect: 'wide',
+        });
+      }
+      for (const [idx, wp] of (animeDetails?.wallpapers ?? []).entries()) {
+        items.push({
+          id: `anime-seed-${idx}`,
+          url: wp.url,
+          label: wp.label,
+          source: wp.source,
+          mediaTitle: game.title,
+          aspect: wp.aspect ?? 'wide',
+        });
       }
       if (
         game.coverUrl &&
-        (game.coverUrl.startsWith('https://') || game.coverUrl.startsWith('http://'))
+        (game.coverUrl.startsWith('https://') ||
+          game.coverUrl.startsWith('http://'))
       ) {
-        list.push(game.coverUrl);
+        items.push({
+          id: 'anime-cover-fallback',
+          url: game.coverUrl,
+          label: locale === 'pt-BR' ? 'Capa oficial' : 'Official cover',
+          source: 'mal',
+          mediaTitle: game.title,
+          aspect: 'portrait',
+        });
+      }
+      return mergeMediaWallpapers([items]);
+    }
+
+    if (directAppId) {
+      items.push({
+        id: `steam-hero-${directAppId}`,
+        url: buildSteamHeroUrl(directAppId),
+        label: 'Steam Hero',
+        source: 'steam',
+        mediaTitle: game.title,
+        aspect: 'wide',
+      });
+    }
+    if (steamDetails?.heroUrl) {
+      items.push({
+        id: 'steam-details-hero',
+        url: steamDetails.heroUrl,
+        label: 'Official Hero',
+        source: 'steam',
+        mediaTitle: game.title,
+        aspect: 'wide',
+      });
+    }
+    if (steamDetails?.backgroundUrl) {
+      items.push({
+        id: 'steam-details-bg',
+        url: steamDetails.backgroundUrl,
+        label: 'Official Backdrop',
+        source: 'steam',
+        mediaTitle: game.title,
+        aspect: 'wide',
+      });
+    }
+    for (const [idx, shot] of (steamDetails?.screenshots ?? [])
+      .slice(0, 8)
+      .entries()) {
+      items.push({
+        id: `steam-shot-${idx}`,
+        url: shot.full,
+        label: `Screenshot ${idx + 1}`,
+        source: 'steam',
+        mediaTitle: game.title,
+        aspect: 'wide',
+      });
+    }
+    return mergeMediaWallpapers([items]);
+  }, [
+    animeDetails?.bannerUrl,
+    animeDetails?.wallpapers,
+    directAppId,
+    game.coverUrl,
+    game.title,
+    isAnime,
+    locale,
+    steamDetails,
+  ]);
+
+  const heroCandidates = useMemo(() => {
+    const list: string[] = [];
+    const pushUnique = (url?: string | null) => {
+      if (!url) return;
+      const trimmed = url.trim();
+      if (!trimmed || list.includes(trimmed)) return;
+      list.push(trimmed);
+    };
+
+    if (selectedWallpaperUrl) {
+      pushUnique(selectedWallpaperUrl);
+    }
+
+    if (isAnime) {
+      pushUnique(animeDetails?.bannerUrl);
+      for (const wp of animeDetails?.wallpapers ?? []) {
+        if (wp.aspect !== 'portrait') {
+          pushUnique(wp.url);
+        }
+      }
+      if (
+        game.coverUrl &&
+        (game.coverUrl.startsWith('https://') ||
+          game.coverUrl.startsWith('http://'))
+      ) {
+        pushUnique(game.coverUrl);
       }
       return list;
     }
-    if (directAppId) list.push(buildSteamHeroUrl(directAppId));
-    if (steamDetails?.heroUrl && !list.includes(steamDetails.heroUrl)) {
-      list.push(steamDetails.heroUrl);
-    }
-    if (steamDetails?.screenshots?.[0]?.full) {
-      list.push(steamDetails.screenshots[0].full);
-    }
-    if (steamDetails?.backgroundUrl) {
-      list.push(steamDetails.backgroundUrl);
-    }
+
+    if (directAppId) pushUnique(buildSteamHeroUrl(directAppId));
+    pushUnique(steamDetails?.heroUrl);
+    pushUnique(steamDetails?.screenshots?.[0]?.full);
+    pushUnique(steamDetails?.backgroundUrl);
     return list;
-  }, [animeDetails?.bannerUrl, directAppId, game.coverUrl, isAnime, steamDetails]);
+  }, [
+    selectedWallpaperUrl,
+    animeDetails?.bannerUrl,
+    animeDetails?.wallpapers,
+    directAppId,
+    game.coverUrl,
+    isAnime,
+    steamDetails,
+  ]);
 
   const activeHeroUrl = heroCandidates[heroSrcIndex] ?? null;
-  const usingWideBanner = !isAnime || (hasWideAnimeBanner && heroSrcIndex === 0);
+  const usingWideBanner =
+    !isAnime ||
+    Boolean(selectedWallpaperUrl && activeHeroUrl === selectedWallpaperUrl) ||
+    Boolean(activeHeroUrl && activeHeroUrl !== game.coverUrl);
 
   const resolvedDeveloper =
     isAnime &&
@@ -354,7 +675,7 @@ export function GameDetailView({
     setHeroLoaded(false);
   }, [activeHeroUrl]);
 
-  const notesDirty = notesDraft.trim() !== game.notes.trim();
+  const notesDirty = (notesDraft ?? '').trim() !== (game.notes ?? '').trim();
   const statusInfo = STATUS_META[game.status];
   const sessions = Array.isArray(game.sessions) ? game.sessions : [];
   const goals = Array.isArray(game.goals) ? game.goals : [];
@@ -487,23 +808,22 @@ export function GameDetailView({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={APPLE_TRANSITION_FAST}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 6 }}
+      transition={{ duration: 0.18, ease: APPLE_EASE }}
       className="relative w-full pb-28 lg:pb-20"
     >
       {/* Concentric macOS Tahoe Atmospheric Hero Backdrop behind floating Liquid Glass pills */}
       <div className="lg:px-3 lg:pt-3">
-        <div
-          aria-hidden="true"
-          className="relative h-[238px] sm:h-[312px] w-full overflow-hidden bg-[var(--bg-subtle)] lg:rounded-t-[22px]"
-        >
+        <div className="relative h-[238px] sm:h-[312px] w-full overflow-hidden bg-[var(--bg-canvas)] lg:rounded-t-[22px]">
         {activeHeroUrl && (
           <img
             ref={heroImgRef}
             src={activeHeroUrl}
             alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
             onLoad={() => {
               markImageUrlLoaded(activeHeroUrl);
               setHeroLoaded(true);
@@ -523,14 +843,36 @@ export function GameDetailView({
             )}
           />
         )}
-        {/* Multi-stop editorial dissolve into canvas for crisp contrast */}
+        {/* Seamless multi-stop editorial dissolve extending past subpixel bounds to prevent any 1px horizontal seam */}
         <div
-          className="absolute inset-0"
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-px"
           style={{
             background:
-              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 12%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 38%, transparent) 46%, color-mix(in srgb, var(--bg-canvas) 88%, transparent) 82%, var(--bg-canvas) 100%)',
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 12%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 42%, transparent) 48%, color-mix(in srgb, var(--bg-canvas) 92%, transparent) 80%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
           }}
         />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -bottom-[2px] h-[4px] bg-[var(--bg-canvas)]"
+        />
+        {/* Quiet Liquid Glass Wallpaper Gallery trigger positioned cleanly below floating toolbar */}
+        <div className="absolute right-4 top-14 sm:right-6 sm:top-[68px] z-20">
+          <button
+            type="button"
+            onClick={() => setWallpaperGalleryOpen(true)}
+            data-testid="open-wallpaper-gallery-button"
+            aria-label={
+              locale === 'pt-BR'
+                ? 'Abrir galeria de wallpapers'
+                : 'Open wallpaper gallery'
+            }
+            className="replay-glass-pill inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
+          >
+            <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            <span>Wallpapers</span>
+          </button>
+        </div>
         </div>
       </div>
 
@@ -543,7 +885,6 @@ export function GameDetailView({
               <ContextMenuTrigger asChild>
                 <div className="rounded-[18px]">
                   <GameCover
-                    layoutId={`game-cover-${game.id}`}
                     title={game.title}
                     developer={game.developer}
                     releaseYear={game.releaseYear}
@@ -669,13 +1010,17 @@ export function GameDetailView({
           >
             <div className="space-y-2 text-center md:text-left">
               <p className="text-[13px] font-medium text-[var(--text-secondary)]">
-                <span>{resolvedDeveloper}</span>
-                <span
-                  aria-hidden="true"
-                  className="mx-2 text-[var(--text-tertiary)]"
-                >
-                  ·
-                </span>
+                {resolvedDeveloper ? (
+                  <>
+                    <span>{resolvedDeveloper}</span>
+                    <span
+                      aria-hidden="true"
+                      className="mx-2 text-[var(--text-tertiary)]"
+                    >
+                      ·
+                    </span>
+                  </>
+                ) : null}
                 <span className="tabular-nums">{resolvedYear}</span>
                 {!isAnime && steamDetails?.metacriticScore ? (
                   <>
@@ -746,7 +1091,7 @@ export function GameDetailView({
               </p>
             )}
 
-            {isAnime && (
+            {isAnime ? (
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
                 <Button
                   type="button"
@@ -757,7 +1102,7 @@ export function GameDetailView({
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>
-                    {linkedDriveSource &&
+                    {effectiveDriveSource &&
                     (game.totalEpisodes === null ||
                       game.totalEpisodes === undefined ||
                       (game.episodesWatched ?? 0) < game.totalEpisodes)
@@ -768,12 +1113,167 @@ export function GameDetailView({
                   </span>
                 </Button>
 
-                {linkedDriveSource && (
+                {effectiveDriveSource && (
                   <span className="text-[12.5px] text-[var(--text-tertiary)] truncate max-w-[260px]">
                     {interpolate(t.driveWatch.linkedToDriveCaption, {
-                      name: linkedDriveSource.name,
+                      name: effectiveDriveSource.name,
                     })}
                   </span>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={handleLaunchGame}
+                    data-testid="game-play-button"
+                    className="h-10 px-5 text-[14px] font-medium"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>{locale === 'pt-BR' ? 'Jogar' : 'Play'}</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setLauncherPanelOpen((prev) => !prev)}
+                    data-testid="game-launcher-config-button"
+                    aria-expanded={launcherPanelOpen}
+                    className="h-10 px-3.5 text-[13px] font-medium"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>
+                      {launchConfig
+                        ? LAUNCHER_PROVIDER_LABELS[launchConfig.provider]
+                        : 'Launcher'}
+                    </span>
+                  </Button>
+
+                  {launchFeedback && (
+                    <span
+                      role="status"
+                      className="text-[12.5px] text-[var(--text-secondary)]"
+                    >
+                      {launchFeedback}
+                    </span>
+                  )}
+                </div>
+
+                {launcherPanelOpen && (
+                  <form
+                    onSubmit={handleSaveLauncherConfig}
+                    data-testid="game-launcher-config-panel"
+                    className="max-w-[520px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 space-y-3 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        {locale === 'pt-BR'
+                          ? 'Configuração do Launcher (estilo Playnite)'
+                          : 'Game Launcher Configuration'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setLauncherPanelOpen(false)}
+                        aria-label={locale === 'pt-BR' ? 'Fechar' : 'Close'}
+                        className="rounded-full p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {locale === 'pt-BR' ? 'Provedor' : 'Provider'}
+                        </label>
+                        <select
+                          value={launcherProviderDraft}
+                          onChange={(e) =>
+                            setLauncherProviderDraft(
+                              e.target.value as GameLauncherProvider
+                            )
+                          }
+                          data-testid="game-launcher-provider-select"
+                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        >
+                          {GAME_LAUNCHER_PROVIDERS.map((prov) => (
+                            <option key={prov} value={prov}>
+                              {LAUNCHER_PROVIDER_LABELS[prov]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {launcherProviderDraft === 'steam'
+                            ? 'Steam App ID ou URI'
+                            : launcherProviderDraft === 'custom'
+                              ? locale === 'pt-BR'
+                                ? 'URI ou caminho do executável'
+                                : 'URI or executable path'
+                              : locale === 'pt-BR'
+                                ? 'ID do jogo ou URI'
+                                : 'Game ID or URI'}
+                        </label>
+                        <input
+                          type="text"
+                          value={launcherTargetDraft}
+                          onChange={(e) => setLauncherTargetDraft(e.target.value)}
+                          placeholder={
+                            launcherProviderDraft === 'steam'
+                              ? 'ex: 1245620 ou steam://rungameid/1245620'
+                              : launcherProviderDraft === 'custom'
+                                ? '/Applications/Game.app'
+                                : 'app-id'
+                          }
+                          data-testid="game-launcher-target-input"
+                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {launcherError && (
+                      <p className="text-[12px] text-[var(--danger)]">
+                        {launcherError}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11.5px] text-[var(--text-tertiary)]">
+                        Windows · macOS · Linux · Android
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {launchConfig && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              saveGameLaunchConfig(game.id, null);
+                              setLaunchConfig(null);
+                              setLauncherTargetDraft('');
+                              setLauncherError(null);
+                            }}
+                            className="h-8 text-[12px]"
+                          >
+                            {locale === 'pt-BR' ? 'Limpar' : 'Clear'}
+                          </Button>
+                        )}
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="sm"
+                          data-testid="save-game-launcher-button"
+                          className="h-8 px-3.5 text-[12.5px]"
+                        >
+                          {locale === 'pt-BR' ? 'Salvar launcher' : 'Save launcher'}
+                        </Button>
+                      </div>
+                    </div>
+                  </form>
                 )}
               </div>
             )}
@@ -879,11 +1379,11 @@ export function GameDetailView({
                         void handleEpisodesCommit((game.episodesWatched ?? 0) - 1)
                       }
                       aria-label={t.media.decreaseEpisode}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </motion.button>
-                    <div className="flex flex-1 items-center justify-center gap-1">
+                    <div className="flex min-w-0 flex-1 items-center justify-center gap-0.5">
                       <input
                         id="detail-episodes-input"
                         type="number"
@@ -899,9 +1399,9 @@ export function GameDetailView({
                             setEpisodesDraft(String(game.episodesWatched ?? 0));
                           }
                         }}
-                        className="w-11 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                        className="w-9 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
                       />
-                      <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                      <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--text-tertiary)] tabular-nums">
                         {game.totalEpisodes
                           ? `/ ${game.totalEpisodes} ${t.media.episodesShort}`
                           : t.media.episodesShort}
@@ -914,7 +1414,7 @@ export function GameDetailView({
                         void handleEpisodesCommit((game.episodesWatched ?? 0) + 1)
                       }
                       aria-label={t.media.increaseEpisode}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </motion.button>
@@ -997,7 +1497,10 @@ export function GameDetailView({
               <AnimeDetailInsights
                 anime={game}
                 animeDetails={animeDetails}
+                loadingDetails={loadingAnimeDetails}
                 onSetEpisodes={handleEpisodesCommit}
+                favoriteCharacters={favoriteCharacters}
+                onToggleFavoriteCharacter={onToggleFavoriteCharacter}
               />
             ) : (
               <PlatformPlaytimeChart
@@ -1762,8 +2265,28 @@ export function GameDetailView({
           linkedSource={linkedDriveSource}
           onLinkedSourceChange={setLinkedDriveSource}
           onMarkEpisodeWatched={handleEpisodesCommit}
+          profileId={profileId}
+          driveIndexSnapshot={driveIndexSnapshot}
         />
       )}
+
+      {/* Per-Title Wallpaper Gallery Dialog (shared with Profile Wallpapers) */}
+      <MediaWallpaperGalleryDialog
+        open={wallpaperGalleryOpen}
+        onOpenChange={setWallpaperGalleryOpen}
+        mediaKey={mediaWallpaperKey}
+        mediaTitle={game.title}
+        isAnime={isAnime}
+        malId={malId}
+        seedWallpapers={seedGalleryWallpapers}
+        activeBannerUrl={activeHeroUrl}
+        activeProfileWallpaperUrl={activeProfileWallpaperUrl}
+        onSelectedWallpaperChange={(nextUrl) => {
+          setSelectedWallpaperUrl(nextUrl);
+          setHeroSrcIndex(0);
+        }}
+        onApplyProfileWallpaper={onApplyProfileWallpaper}
+      />
     </motion.div>
   );
 }

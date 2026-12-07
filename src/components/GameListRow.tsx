@@ -1,3 +1,4 @@
+import { memo, useState } from 'react';
 import {
   Clock,
   Copy,
@@ -11,7 +12,6 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { GameCover } from '@/src/components/GameCover';
 import {
   ContextMenu,
@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/src/components/ui/dropdown-menu';
 import {
+  formatMalScore,
   GAME_STATUS_LIST,
   STATUS_META,
   type GameFormInput,
@@ -40,12 +41,13 @@ import {
   type GameStatus,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
 interface GameListRowProps {
   game: GameItem;
   index?: number;
+  malScore?: number | null;
+  highlightMalScore?: boolean;
   onSelect: (game: GameItem) => void;
   onToggleFavorite: (game: GameItem) => void;
   onEdit?: (game: GameItem) => void;
@@ -58,8 +60,10 @@ interface GameListRowProps {
   onFilterGenre?: (genre: string) => void;
 }
 
-export function GameListRow({
+export const GameListRow = memo(function GameListRow({
   game,
+  malScore,
+  highlightMalScore = false,
   onSelect,
   onToggleFavorite,
   onEdit,
@@ -69,6 +73,8 @@ export function GameListRow({
   onFilterGenre,
 }: GameListRowProps) {
   const { t, format, translateGenre } = useI18n();
+  const [contextMenuMounted, setContextMenuMounted] = useState(false);
+  const [dropdownMounted, setDropdownMounted] = useState(false);
   const isAnime = game.mediaType === 'anime';
   const statusInfo = STATUS_META[game.status];
   const localizedStatus = isAnime
@@ -85,7 +91,11 @@ export function GameListRow({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu
+      onOpenChange={(open) => {
+        if (open && !contextMenuMounted) setContextMenuMounted(true);
+      }}
+    >
       <ContextMenuTrigger asChild>
         <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_auto] items-center gap-3 sm:gap-4 rounded-[12px] px-2.5 py-2 transition-colors hover:bg-[var(--bg-hover)]">
           {/* Cover thumbnail + Title + Studio */}
@@ -154,7 +164,11 @@ export function GameListRow({
 
           {/* Rating */}
           <div className="hidden sm:flex items-center justify-end gap-1 text-[12.5px] tabular-nums">
-            {game.rating !== null ? (
+            {isAnime && highlightMalScore && formatMalScore(malScore) ? (
+              <span className="font-medium text-[var(--text-primary)]">
+                {formatMalScore(malScore)}
+              </span>
+            ) : game.rating !== null ? (
               <>
                 <Star
                   className="h-3.5 w-3.5 fill-[var(--favorite)] text-[var(--favorite)]"
@@ -171,10 +185,8 @@ export function GameListRow({
 
           {/* Right Quick Actions (Favorite + ···) */}
           <div className="flex items-center justify-end gap-1 shrink-0">
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.84 }}
-              transition={APPLE_SPRING_SNAPPY}
               onClick={() => onToggleFavorite(game)}
               aria-label={
                 game.isFavorite
@@ -183,7 +195,7 @@ export function GameListRow({
               }
               aria-pressed={game.isFavorite}
               className={cn(
-                'inline-flex h-8 w-8 items-center justify-center rounded-full transition-opacity cursor-pointer hover:bg-[var(--bg-hover)]',
+                'inline-flex h-8 w-8 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150 active:scale-[0.84] cursor-pointer hover:bg-[var(--bg-hover)]',
                 game.isFavorite
                   ? 'opacity-100'
                   : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
@@ -198,9 +210,13 @@ export function GameListRow({
                 )}
                 strokeWidth={1.85}
               />
-            </motion.button>
+            </button>
 
-            <DropdownMenu>
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open && !dropdownMounted) setDropdownMounted(true);
+              }}
+            >
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -212,7 +228,8 @@ export function GameListRow({
                   <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              {dropdownMounted && (
+                <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => onSelect(game)}>
                   <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                   <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
@@ -258,15 +275,17 @@ export function GameListRow({
                     </DropdownMenuItem>
                   </>
                 )}
-              </DropdownMenuContent>
+                </DropdownMenuContent>
+              )}
             </DropdownMenu>
           </div>
         </div>
       </ContextMenuTrigger>
 
-      <ContextMenuContent
-        aria-label={format(t.sidebar.optionsFor, { label: game.title })}
-      >
+      {contextMenuMounted && (
+        <ContextMenuContent
+          aria-label={format(t.sidebar.optionsFor, { label: game.title })}
+        >
         <ContextMenuItem onSelect={() => onSelect(game)}>
           <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
           <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
@@ -376,7 +395,8 @@ export function GameListRow({
             </ContextMenuItem>
           </>
         )}
-      </ContextMenuContent>
+        </ContextMenuContent>
+      )}
     </ContextMenu>
   );
-}
+});

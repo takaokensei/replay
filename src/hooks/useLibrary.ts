@@ -12,8 +12,26 @@ import {
 } from '@/src/lib/import-export';
 import { useAuth } from '@/src/hooks/useAuth';
 import { buildApiUrl } from '@/src/lib/api';
+import {
+  getLastAuthenticatedUid,
+  isCloudLibraryCacheFresh,
+  loadCachedCloudLibrary,
+  saveCachedCloudLibrary,
+  setLastAuthenticatedUid,
+} from '@/src/lib/persistent-cache';
 
 const LOCAL_STORAGE_KEY = 'replay_personal_library_v1';
+
+function loadInitialLibrary(): GameItem[] {
+  const lastUid = getLastAuthenticatedUid();
+  if (lastUid) {
+    const cachedCloud = loadCachedCloudLibrary(lastUid);
+    if (cachedCloud && cachedCloud.games.length > 0) {
+      return migrateLegacyGameCovers(cachedCloud.games);
+    }
+  }
+  return loadLocalLibrary();
+}
 
 function loadLocalLibrary(): GameItem[] {
   if (typeof window === 'undefined') return createInitialSeedGames();
@@ -51,46 +69,72 @@ function triggerFileDownload(blob: Blob, filename: string) {
 
 export function useLibrary() {
   const { user, authLoading, getIdToken } = useAuth();
-  const [games, setGames] = useState<GameItem[]>(loadLocalLibrary);
+  const [games, setGames] = useState<GameItem[]>(loadInitialLibrary);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchAuthenticatedGames = useCallback(async () => {
-    const token = await getIdToken();
-    if (!token) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(buildApiUrl('/api/games'), {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || 'Erro ao carregar sua biblioteca.');
+  const fetchAuthenticatedGames = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const token = await getIdToken();
+      if (!token) return;
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setLoading(true);
       }
-      const data = await response.json();
-      const loaded = Array.isArray(data.games)
-        ? migrateLegacyGameCovers(data.games as GameItem[])
-        : [];
-      setGames(loaded);
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível carregar sua biblioteca.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [getIdToken]);
+      setError(null);
+      try {
+        const response = await fetch(buildApiUrl('/api/games'), {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error || 'Erro ao carregar sua biblioteca.');
+        }
+        const data = await response.json();
+        const loaded = Array.isArray(data.games)
+          ? migrateLegacyGameCovers(data.games as GameItem[])
+          : [];
+        setGames(loaded);
+        if (user?.uid) {
+          saveCachedCloudLibrary(user.uid, loaded);
+        }
+      } catch (err: unknown) {
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível carregar sua biblioteca.'
+          );
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [getIdToken, user?.uid]
+  );
 
   useEffect(() => {
     if (authLoading) return;
     if (user) {
-      void fetchAuthenticatedGames();
+      setLastAuthenticatedUid(user.uid);
+      const cached = loadCachedCloudLibrary(user.uid);
+      if (cached) {
+        const migrated = migrateLegacyGameCovers(cached.games);
+        setGames(migrated);
+        setError(null);
+        // Fresh cache avoids re-fetching all library records on every page reload
+        if (!isCloudLibraryCacheFresh(cached)) {
+          void fetchAuthenticatedGames({ silent: true });
+        }
+      } else {
+        void fetchAuthenticatedGames({ silent: false });
+      }
     } else {
+      setLastAuthenticatedUid(null);
       setGames(loadLocalLibrary());
       setError(null);
     }
@@ -115,7 +159,11 @@ export function useLibrary() {
           throw new Error(data.error || 'Não foi possível adicionar o jogo.');
         }
         const created = data.game as GameItem;
-        setGames((prev) => [created, ...prev]);
+        setGames((prev) => {
+          const next = [created, ...prev];
+          saveCachedCloudLibrary(user.uid, next);
+          return next;
+        });
         return created;
       }
 
@@ -180,9 +228,11 @@ export function useLibrary() {
           throw new Error(data.error || 'Não foi possível atualizar o jogo.');
         }
         const updated = data.game as GameItem;
-        setGames((prev) =>
-          prev.map((item) => (item.id === gameId ? updated : item))
-        );
+        setGames((prev) => {
+          const next = prev.map((item) => (item.id === gameId ? updated : item));
+          saveCachedCloudLibrary(user.uid, next);
+          return next;
+        });
         return updated;
       }
 
@@ -206,6 +256,53 @@ export function useLibrary() {
     [user, getIdToken]
   );
 
+  const syncFavoriteStates = useCallback(
+    async (patches: Array<{ id: number; isFavorite: boolean }>): Promise<void> => {
+      if (patches.length === 0) return;
+      setError(null);
+      const patchMap = new Map(patches.map((p) => [p.id, p.isFavorite]));
+      const now = new Date().toISOString();
+
+      if (user) {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const response = await fetch(buildApiUrl('/api/games/favorites-sync'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ patches }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || 'Não foi possível sincronizar os favoritos.');
+        }
+        setGames((prev) => {
+          const next = prev.map((item) => {
+            const nextFav = patchMap.get(item.id);
+            if (nextFav === undefined) return item;
+            return { ...item, isFavorite: nextFav, updatedAt: now };
+          });
+          saveCachedCloudLibrary(user.uid, next);
+          return next;
+        });
+        return;
+      }
+
+      setGames((prev) => {
+        const next = prev.map((item) => {
+          const nextFav = patchMap.get(item.id);
+          if (nextFav === undefined) return item;
+          return { ...item, isFavorite: nextFav, updatedAt: now };
+        });
+        saveLocalLibrary(next);
+        return next;
+      });
+    },
+    [user, getIdToken]
+  );
+
   const deleteGame = useCallback(
     async (gameId: number): Promise<void> => {
       setError(null);
@@ -222,7 +319,11 @@ export function useLibrary() {
           const data = await response.json().catch(() => ({}));
           throw new Error(data.error || 'Não foi possível remover o jogo.');
         }
-        setGames((prev) => prev.filter((item) => item.id !== gameId));
+        setGames((prev) => {
+          const next = prev.filter((item) => item.id !== gameId);
+          saveCachedCloudLibrary(user.uid, next);
+          return next;
+        });
         return;
       }
 
@@ -273,7 +374,11 @@ export function useLibrary() {
           }
           addedCount = allCreated.length;
           if (allCreated.length > 0) {
-            setGames((prev) => [...allCreated, ...prev]);
+            setGames((prev) => {
+              const next = [...allCreated, ...prev];
+              saveCachedCloudLibrary(user.uid, next);
+              return next;
+            });
           }
         }
 
@@ -422,6 +527,7 @@ export function useLibrary() {
     error,
     addGame,
     updateGame,
+    syncFavoriteStates,
     deleteGame,
     importGames,
     exportLibraryJson,

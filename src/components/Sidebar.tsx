@@ -126,18 +126,10 @@ export function Sidebar({
               className={cn(
                 'relative flex w-full items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-[13.5px] transition-colors duration-150 cursor-pointer',
                 isActive
-                  ? 'text-[var(--accent)] font-medium'
+                  ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium'
                   : 'text-[var(--text-primary)]/90 hover:bg-[var(--bg-hover)] font-normal'
               )}
             >
-              {isActive && (
-                <motion.span
-                  layoutId="sidebar-active-indicator"
-                  transition={APPLE_SPRING}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-[12px] bg-[var(--bg-active)]"
-                />
-              )}
               <span className="relative z-10 flex items-center gap-2.5 truncate">
                 <Icon
                   className={cn(
@@ -272,8 +264,15 @@ export function Sidebar({
             <div
               role="tablist"
               aria-label={t.media.switcherAria}
-              className="grid grid-cols-2 rounded-[11px] bg-[var(--bg-hover)] p-0.5 border border-[var(--border-hairline)]"
+              className="relative grid grid-cols-2 rounded-[11px] bg-[var(--bg-hover)] p-0.5 border border-[var(--border-hairline)]"
             >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-[9px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.09)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                  activeMediaType === 'anime' ? 'translate-x-full' : 'translate-x-0'
+                )}
+              />
               {(
                 [
                   { id: 'game' as const, label: t.media.games, icon: Gamepad2 },
@@ -298,14 +297,6 @@ export function Sidebar({
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="sidebar-media-segment"
-                        transition={APPLE_SPRING}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-[9px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.09)]"
-                      />
-                    )}
                     <TabIcon
                       className={cn(
                         'relative z-10 h-3.5 w-3.5 shrink-0',

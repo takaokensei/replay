@@ -33,6 +33,7 @@ import {
   GoogleDriveAuthExpiredError,
   buildDriveWebViewUrl,
   formatDriveFileSize,
+  listDriveFolderSubtitles,
   listDriveFolderVideos,
   parseEpisodeNumberFromFilename,
   removeLinkedDriveSource,
@@ -41,6 +42,10 @@ import {
   type GoogleDriveItem,
   type LinkedDriveSource,
 } from '@/src/lib/google-drive';
+import {
+  matchAnimeToIndexedDriveFolder,
+  type DriveIndexSnapshot,
+} from '@/src/lib/drive-indexer';
 import { interpolate } from '@/src/lib/i18n';
 import { cn } from '@/src/lib/utils';
 
@@ -55,6 +60,8 @@ interface AnimeWatchDriveModalProps {
   linkedSource: LinkedDriveSource | null;
   onLinkedSourceChange: (source: LinkedDriveSource | null) => void;
   onMarkEpisodeWatched: (nextEpisode: number) => Promise<void> | void;
+  profileId?: string;
+  driveIndexSnapshot?: DriveIndexSnapshot | null;
 }
 
 interface BreadcrumbNode {
@@ -136,11 +143,20 @@ export function AnimeWatchDriveModal({
   linkedSource,
   onLinkedSourceChange,
   onMarkEpisodeWatched,
+  profileId,
+  driveIndexSnapshot = null,
 }: AnimeWatchDriveModalProps) {
   const { t } = useI18n();
   const { driveAccessToken, connectGoogleDrive, clearDriveAccessToken } = useAuth();
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
+
+  const effectiveLinkedSource = useMemo(
+    () =>
+      linkedSource ??
+      matchAnimeToIndexedDriveFolder(animeTitle, driveIndexSnapshot),
+    [linkedSource, animeTitle, driveIndexSnapshot]
+  );
 
   const [connecting, setConnecting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -148,6 +164,7 @@ export function AnimeWatchDriveModal({
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbNode[]>([]);
   const [driveItems, setDriveItems] = useState<GoogleDriveItem[]>([]);
   const [folderVideos, setFolderVideos] = useState<GoogleDriveItem[]>([]);
+  const [folderSubtitles, setFolderSubtitles] = useState<GoogleDriveItem[]>([]);
   const [activeVideo, setActiveVideo] = useState<GoogleDriveItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -184,8 +201,8 @@ export function AnimeWatchDriveModal({
     setSearchQuery(animeTitle);
     setBreadcrumbs([]);
     setErrorMsg(null);
-    setBrowsing(!linkedSource);
-  }, [open, animeTitle, linkedSource]);
+    setBrowsing(!effectiveLinkedSource);
+  }, [open, animeTitle, effectiveLinkedSource]);
 
   const handleDriveError = useCallback(
     (err: unknown) => {
@@ -230,23 +247,24 @@ export function AnimeWatchDriveModal({
     [handleDriveError]
   );
 
-  // When linked to a folder and not browsing, load episodes inside the folder
+  // When linked (or auto-indexed) to a folder and not browsing, load episodes & sidecar subtitles
   useEffect(() => {
-    if (!open || !driveAccessToken || browsing || !linkedSource) return;
+    if (!open || !driveAccessToken || browsing || !effectiveLinkedSource) return;
 
-    if (linkedSource.kind === 'video') {
+    if (effectiveLinkedSource.kind === 'video') {
       const singleVideo: GoogleDriveItem = {
-        id: linkedSource.id,
-        name: linkedSource.name,
-        mimeType: linkedSource.mimeType,
+        id: effectiveLinkedSource.id,
+        name: effectiveLinkedSource.name,
+        mimeType: effectiveLinkedSource.mimeType,
         isFolder: false,
         sizeBytes: null,
         modifiedTime: null,
         thumbnailUrl: null,
-        webViewLink: buildDriveWebViewUrl(linkedSource.id, false),
-        episodeNumber: parseEpisodeNumberFromFilename(linkedSource.name),
+        webViewLink: buildDriveWebViewUrl(effectiveLinkedSource.id, false),
+        episodeNumber: parseEpisodeNumberFromFilename(effectiveLinkedSource.name),
       };
       setFolderVideos([singleVideo]);
+      setFolderSubtitles([]);
       setActiveVideo(singleVideo);
       return;
     }
@@ -255,10 +273,20 @@ export function AnimeWatchDriveModal({
     setLoading(true);
     setErrorMsg(null);
 
-    void listDriveFolderVideos(driveAccessToken, linkedSource.id, controller.signal)
-      .then((videos) => {
+    void Promise.allSettled([
+      listDriveFolderVideos(driveAccessToken, effectiveLinkedSource.id, controller.signal),
+      listDriveFolderSubtitles(driveAccessToken, effectiveLinkedSource.id, controller.signal),
+    ])
+      .then(([videosRes, subsRes]) => {
         if (controller.signal.aborted) return;
+        if (videosRes.status === 'rejected') {
+          handleDriveError(videosRes.reason);
+          return;
+        }
+        const videos = videosRes.value;
+        const subs = subsRes.status === 'fulfilled' ? subsRes.value : [];
         setFolderVideos(videos);
+        setFolderSubtitles(subs);
         if (videos.length === 0) {
           setActiveVideo(null);
           return;
@@ -269,11 +297,6 @@ export function AnimeWatchDriveModal({
           videos[Math.min(episodesWatched, videos.length - 1)] ??
           videos[0];
         setActiveVideo(matchedNext);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          handleDriveError(err);
-        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -286,7 +309,7 @@ export function AnimeWatchDriveModal({
     open,
     driveAccessToken,
     browsing,
-    linkedSource,
+    effectiveLinkedSource,
     episodesWatched,
     handleDriveError,
   ]);
@@ -431,7 +454,7 @@ export function AnimeWatchDriveModal({
     return candidate;
   }, [activeVideo?.episodeNumber, episodesWatched, totalEpisodes]);
 
-  const showPlayerView = Boolean(driveAccessToken && linkedSource && !browsing);
+  const showPlayerView = Boolean(driveAccessToken && effectiveLinkedSource && !browsing);
 
   return (
     <>
@@ -471,11 +494,11 @@ export function AnimeWatchDriveModal({
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-tertiary)]">
                 <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span>Google Drive</span>
-                {linkedSource && (
+                {effectiveLinkedSource && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="truncate text-[var(--text-secondary)]">
-                      {linkedSource.name}
+                      {effectiveLinkedSource.name}
                     </span>
                   </>
                 )}
@@ -550,7 +573,7 @@ export function AnimeWatchDriveModal({
                         <p className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
                           {t.driveWatch.openLocalVideo}
                         </p>
-                        <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
+                        <p className="text-[11.5px] leading-snug text-[var(--text-tertiary)]">
                           {t.driveWatch.openLocalVideoHint}
                         </p>
                       </div>
@@ -966,23 +989,32 @@ export function AnimeWatchDriveModal({
                 )}
               </div>
 
-              {showPlayerView && linkedSource?.kind === 'folder' && (
+              {showPlayerView && effectiveLinkedSource?.kind === 'folder' && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     setBrowsing(false);
-                    if (driveAccessToken && linkedSource) {
+                    if (driveAccessToken && effectiveLinkedSource) {
                       setLoading(true);
-                      void listDriveFolderVideos(driveAccessToken, linkedSource.id)
-                        .then((vids) => {
-                          setFolderVideos(vids);
-                          if (!activeVideo && vids.length > 0) {
-                            setActiveVideo(vids[0]);
+                      void Promise.allSettled([
+                        listDriveFolderVideos(driveAccessToken, effectiveLinkedSource.id),
+                        listDriveFolderSubtitles(driveAccessToken, effectiveLinkedSource.id),
+                      ])
+                        .then(([vidsRes, subsRes]) => {
+                          if (vidsRes.status === 'fulfilled') {
+                            setFolderVideos(vidsRes.value);
+                            if (!activeVideo && vidsRes.value.length > 0) {
+                              setActiveVideo(vidsRes.value[0]);
+                            }
+                          } else {
+                            handleDriveError(vidsRes.reason);
+                          }
+                          if (subsRes.status === 'fulfilled') {
+                            setFolderSubtitles(subsRes.value);
                           }
                         })
-                        .catch(handleDriveError)
                         .finally(() => setLoading(false));
                     }
                   }}
@@ -1007,6 +1039,8 @@ export function AnimeWatchDriveModal({
         activeEpisode={cinemaActiveEpisode}
         onSelectEpisode={(episode) => setCinemaActiveEpisode(episode)}
         driveAccessToken={driveAccessToken}
+        sidecarSubtitles={folderSubtitles}
+        profileId={profileId}
         episodesWatched={episodesWatched}
         totalEpisodes={totalEpisodes}
         onMarkEpisodeWatched={onMarkEpisodeWatched}

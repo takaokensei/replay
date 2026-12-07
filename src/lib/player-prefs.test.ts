@@ -36,7 +36,11 @@ test('player preferences persist and sanitize invalid fields cleanly', () => {
       playbackRate: 1.25,
       autoplayNext: false,
       seekIntervalSeconds: 15,
-      subtitleSize: 'large',
+      subtitleSize: 'xlarge',
+      subtitleStyle: 'outline',
+      subtitleFontFamily: 'rounded',
+      subtitleColor: 'yellow',
+      subtitleBottomPosition: 'high',
     },
     store
   );
@@ -45,10 +49,24 @@ test('player preferences persist and sanitize invalid fields cleanly', () => {
   assert.equal(saved.playbackRate, 1.25);
   assert.equal(saved.autoplayNext, false);
   assert.equal(saved.seekIntervalSeconds, 15);
-  assert.equal(saved.subtitleSize, 'large');
+  assert.equal(saved.subtitleSize, 'xlarge');
+  assert.equal(saved.subtitleStyle, 'outline');
+  assert.equal(saved.subtitleFontFamily, 'rounded');
+  assert.equal(saved.subtitleColor, 'yellow');
+  assert.equal(saved.subtitleBottomPosition, 'high');
 
   const reloaded = loadPlayerPreferences(store);
   assert.deepEqual(reloaded, saved);
+
+  // Per-profile preferences stay isolated from default profile
+  const profileSaved = savePlayerPreferences(
+    { subtitleColor: 'ice', subtitleFontFamily: 'serif' },
+    store,
+    'profile-tv'
+  );
+  assert.equal(profileSaved.subtitleColor, 'ice');
+  assert.equal(loadPlayerPreferences(store).subtitleColor, 'yellow');
+  assert.equal(loadPlayerPreferences(store, 'profile-tv').subtitleColor, 'ice');
 
   // Corrupted JSON falls back cleanly
   store.setItem('replay:player-prefs:v1', '{broken');

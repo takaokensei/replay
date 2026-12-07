@@ -1,3 +1,4 @@
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Clock,
   Copy,
@@ -11,8 +12,11 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { GameCover } from '@/src/components/GameCover';
+import {
+  extractMalIdFromExternalId,
+  prefetchAnimeDetails,
+} from '@/src/lib/anime-details-cache';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -33,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/src/components/ui/dropdown-menu';
 import {
+  formatMalScore,
   GAME_STATUS_LIST,
   STATUS_META,
   type GameFormInput,
@@ -40,15 +45,13 @@ import {
   type GameStatus,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import {
-  APPLE_EASE,
-  APPLE_SPRING_SNAPPY,
-} from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
 interface GameCardProps {
   game: GameItem;
   index?: number;
+  malScore?: number | null;
+  highlightMalScore?: boolean;
   onSelect: (game: GameItem) => void;
   onToggleFavorite: (game: GameItem) => void;
   onEdit?: (game: GameItem) => void;
@@ -58,8 +61,10 @@ interface GameCardProps {
   onFilterGenre?: (genre: string) => void;
 }
 
-export function GameCard({
+export const GameCard = memo(function GameCard({
   game,
+  malScore,
+  highlightMalScore = false,
   onSelect,
   onToggleFavorite,
   onEdit,
@@ -70,6 +75,37 @@ export function GameCard({
 }: GameCardProps) {
   const { t, format, translateGenre } = useI18n();
   const isAnime = game.mediaType === 'anime';
+  const malId = isAnime ? extractMalIdFromExternalId(game.externalId) : null;
+  const prefetchTimerRef = useRef<number | null>(null);
+  const [contextMenuMounted, setContextMenuMounted] = useState(false);
+  const [dropdownMounted, setDropdownMounted] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (prefetchTimerRef.current !== null) {
+        window.clearTimeout(prefetchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleAnimePrefetch = () => {
+    if (!malId) return;
+    if (prefetchTimerRef.current !== null) {
+      window.clearTimeout(prefetchTimerRef.current);
+    }
+    prefetchTimerRef.current = window.setTimeout(() => {
+      prefetchTimerRef.current = null;
+      prefetchAnimeDetails(malId);
+    }, 65);
+  };
+
+  const cancelAnimePrefetch = () => {
+    if (prefetchTimerRef.current !== null) {
+      window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  };
+
   const statusInfo = STATUS_META[game.status];
   const localizedStatus = isAnime
     ? t.animeStatuses[game.status]
@@ -85,21 +121,26 @@ export function GameCard({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu
+      onOpenChange={(open) => {
+        if (open && !contextMenuMounted) setContextMenuMounted(true);
+      }}
+    >
       <ContextMenuTrigger asChild>
-        <article className="group relative flex flex-col">
+        <article
+          onPointerEnter={scheduleAnimePrefetch}
+          onPointerLeave={cancelAnimePrefetch}
+          onFocus={scheduleAnimePrefetch}
+          className="group relative flex flex-col"
+        >
           <div className="relative">
-            <motion.button
+            <button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.985 }}
-              transition={{ duration: 0.18, ease: APPLE_EASE }}
               onClick={() => onSelect(game)}
               aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
-              className="block w-full text-left rounded-[16px] cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+              className="block w-full text-left rounded-[16px] cursor-pointer transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:-translate-y-0.5 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
             >
               <GameCover
-                layoutId={`game-cover-${game.id}`}
                 title={game.title}
                 developer={game.developer}
                 releaseYear={game.releaseYear}
@@ -107,13 +148,11 @@ export function GameCard({
                 accentTone={game.accentTone}
                 className="rounded-[16px] transition-shadow duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.16)] dark:group-hover:shadow-[0_18px_38px_rgba(0,0,0,0.48)]"
               />
-            </motion.button>
+            </button>
 
-            {/* Quiet favorite button with tactile Apple spring pop */}
-            <motion.button
+            {/* Quiet favorite button with tactile Apple press feedback */}
+            <button
               type="button"
-              whileTap={{ scale: 0.84 }}
-              transition={APPLE_SPRING_SNAPPY}
               onClick={() => onToggleFavorite(game)}
               aria-label={
                 game.isFavorite
@@ -122,28 +161,20 @@ export function GameCard({
               }
               aria-pressed={game.isFavorite}
               className={cn(
-                'absolute right-2 top-2 sm:right-2.5 sm:top-2.5 inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full backdrop-blur-md transition-opacity duration-150 cursor-pointer',
+                'absolute right-2 top-2 sm:right-2.5 sm:top-2.5 inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full backdrop-blur-md transition-[opacity,transform,background-color] duration-150 active:scale-[0.84] cursor-pointer',
                 game.isFavorite
                   ? 'bg-black/55 text-white opacity-100'
                   : 'bg-black/40 text-white/85 opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/65'
               )}
             >
-              <motion.span
-                key={game.isFavorite ? 'fav-on' : 'fav-off'}
-                initial={game.isFavorite ? { scale: 0.65 } : false}
-                animate={{ scale: 1 }}
-                transition={APPLE_SPRING_SNAPPY}
-                className="inline-flex"
-              >
-                <Heart
-                  className={cn(
-                    'h-4 w-4 transition-colors duration-150',
-                    game.isFavorite && 'fill-[#FF453A] text-[#FF453A]'
-                  )}
-                  strokeWidth={1.9}
-                />
-              </motion.span>
-            </motion.button>
+              <Heart
+                className={cn(
+                  'h-4 w-4 transition-colors duration-150',
+                  game.isFavorite && 'fill-[#FF453A] text-[#FF453A]'
+                )}
+                strokeWidth={1.9}
+              />
+            </button>
           </div>
 
           {/* Unboxed editorial metadata below artwork */}
@@ -161,7 +192,11 @@ export function GameCard({
               </button>
 
               {(onEdit || onUpdate || onRequestDelete) && (
-                <DropdownMenu>
+                <DropdownMenu
+                  onOpenChange={(open) => {
+                    if (open && !dropdownMounted) setDropdownMounted(true);
+                  }}
+                >
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
@@ -173,7 +208,8 @@ export function GameCard({
                       <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  {dropdownMounted && (
+                    <DropdownMenuContent align="end">
                     <DropdownMenuItem onSelect={() => onSelect(game)}>
                       <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                       <span>{t.toolbar.editDetails}</span>
@@ -235,7 +271,8 @@ export function GameCard({
                         </DropdownMenuItem>
                       </>
                     )}
-                  </DropdownMenuContent>
+                    </DropdownMenuContent>
+                  )}
                 </DropdownMenu>
               )}
             </div>
@@ -258,7 +295,14 @@ export function GameCard({
               </span>
 
               <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] tabular-nums shrink-0">
-                {isAnime && (game.episodesWatched ?? 0) > 0 && game.totalEpisodes ? (
+                {isAnime && highlightMalScore && formatMalScore(malScore) ? (
+                  <span
+                    data-testid={`card-mal-score-${game.id}`}
+                    className="font-medium text-[var(--text-primary)]"
+                  >
+                    MAL {formatMalScore(malScore)}
+                  </span>
+                ) : isAnime && (game.episodesWatched ?? 0) > 0 && game.totalEpisodes ? (
                   <span className="text-[var(--text-tertiary)]">
                     {game.episodesWatched}/{game.totalEpisodes} {t.media.episodesShort}
                   </span>
@@ -287,9 +331,10 @@ export function GameCard({
         </article>
       </ContextMenuTrigger>
 
-      <ContextMenuContent
-        aria-label={format(t.sidebar.optionsFor, { label: game.title })}
-      >
+      {contextMenuMounted && (
+        <ContextMenuContent
+          aria-label={format(t.sidebar.optionsFor, { label: game.title })}
+        >
         <ContextMenuItem onSelect={() => onSelect(game)}>
           <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
           <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
@@ -446,7 +491,8 @@ export function GameCard({
             </ContextMenuItem>
           </>
         )}
-      </ContextMenuContent>
+        </ContextMenuContent>
+      )}
     </ContextMenu>
   );
-}
+});

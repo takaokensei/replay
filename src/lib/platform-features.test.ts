@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_PROFILES,
+  createNewUserProfile,
+  getProfileInitials,
+  isSafeMediaDataOrHttpUrl,
+  loadActiveProfileId,
+  loadProfiles,
+  saveActiveProfileId,
+  saveProfiles,
+} from './profiles.ts';
+import {
+  MAX_MAL_FAVORITE_ANIME,
+  MAX_MAL_FAVORITE_CHARACTERS,
+  canAddFavoriteAnime,
+  computeMalFavoritePatches,
+  countFavoriteAnime,
+  isCharacterFavorited,
+  normalizeMalTitleKey,
+  toggleFavoriteCharacter,
+  type FavoriteCharacterItem,
+} from './mal-favorites.ts';
+import {
+  buildDriveIndexSnapshot,
+  isSubtitleFilename,
+  matchAnimeToIndexedDriveFolder,
+  matchSidecarSubtitlesForEpisode,
+} from './drive-indexer.ts';
+import {
+  buildProviderLaunchUri,
+  isSafeLaunchTarget,
+  loadGameLaunchConfig,
+  resolveDefaultLaunchConfig,
+  saveGameLaunchConfig,
+} from './game-launcher.ts';
+import type { StorageLike } from './player-prefs.ts';
+import type { GameItem } from './games-logic.ts';
+import type { GoogleDriveItem } from './google-drive.ts';
+
+function createMemoryStorage(): StorageLike {
+  const data = new Map<string, string>();
+  return {
+    getItem(key) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    setItem(key, value) {
+      data.set(key, value);
+    },
+  };
+}
+
+function makeAnime(id: number, title: string, isFavorite = false, externalId?: string): GameItem {
+  return {
+    id,
+    title,
+    mediaType: 'anime',
+    developer: 'Shaft',
+    platform: 'MyAnimeList',
+    genre: 'Drama',
+    status: 'completed',
+    rating: 5,
+    hoursPlayed: 5,
+    episodesWatched: 12,
+    totalEpisodes: 12,
+    releaseYear: 2009,
+    coverUrl: '',
+    accentTone: '#007AFF',
+    summary: '',
+    notes: '',
+    sessions: [],
+    goals: [],
+    achievements: [],
+    isFavorite,
+    externalId,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+test('profiles persist, validate URLs, enforce max count, and track active profile', () => {
+  const store = createMemoryStorage();
+  const initial = loadProfiles(store);
+  assert.equal(initial.length, 1);
+  assert.equal(loadActiveProfileId(initial, store), initial[0].id);
+
+  const second = createNewUserProfile(
+    { name: 'Gabriel TV', surfaceTheme: 'nord', wallpaperPreset: 'nordic-mist' },
+    initial
+  );
+  const saved = saveProfiles([...initial, second], store);
+  assert.equal(saved.length, 2);
+  saveActiveProfileId(second.id, store);
+
+  const reloaded = loadProfiles(store);
+  assert.equal(reloaded.length, 2);
+  assert.equal(loadActiveProfileId(reloaded, store), second.id);
+  assert.equal(getProfileInitials('Gabriel Silva'), 'GS');
+
+  assert.equal(isSafeMediaDataOrHttpUrl('https://example.com/bg.jpg'), true);
+  assert.equal(isSafeMediaDataOrHttpUrl('data:image/png;base64,abc'), true);
+  assert.equal(isSafeMediaDataOrHttpUrl('javascript:alert(1)'), false);
+
+  const oversized = Array.from({ length: 10 }, (_, idx) =>
+    createNewUserProfile({ name: `P${idx}` }, [])
+  );
+  assert.equal(saveProfiles(oversized, store).length, MAX_PROFILES);
+});
+
+test('MAL favorites enforce 10-anime cap, 10-character cap, and compute exact patches', () => {
+  const library = Array.from({ length: 12 }, (_, idx) =>
+    makeAnime(idx + 1, `Anime ${idx + 1}`, idx < 10, `mal:${100 + idx}`)
+  );
+
+  assert.equal(countFavoriteAnime(library), MAX_MAL_FAVORITE_ANIME);
+  // Cannot add 11th anime favorite, but can toggle off existing favorite
+  assert.equal(canAddFavoriteAnime(library, library[10]), false);
+  assert.equal(canAddFavoriteAnime(library, library[0]), true);
+
+  // Syncing from MAL resets favorites cleanly to matched MAL IDs
+  const patches = computeMalFavoritePatches(library, [100, 111], []);
+  const turnedOn = patches.filter((p) => p.isFavorite).map((p) => p.id);
+  const turnedOff = patches.filter((p) => !p.isFavorite).map((p) => p.id);
+  assert.deepEqual(turnedOn, [12]);
+  assert.equal(turnedOff.length, 9);
+
+  // Character favorites cap at 10
+  let chars: FavoriteCharacterItem[] = [];
+  for (let i = 0; i < MAX_MAL_FAVORITE_CHARACTERS; i += 1) {
+    const res = toggleFavoriteCharacter(chars, {
+      id: `char-${i}`,
+      malId: 1000 + i,
+      name: `Character ${i}`,
+      imageUrl: null,
+    });
+    assert.equal(res.added, true);
+    assert.equal(res.limitReached, false);
+    chars = res.next;
+  }
+  const eleventh = toggleFavoriteCharacter(chars, {
+    id: 'char-10',
+    malId: 1010,
+    name: 'Character 10',
+    imageUrl: null,
+  });
+  assert.equal(eleventh.limitReached, true);
+  assert.equal(eleventh.next.length, MAX_MAL_FAVORITE_CHARACTERS);
+  assert.equal(isCharacterFavorited(chars, { name: 'Character 3' }), true);
+});
+
+test('MAL favorites matcher handles punctuation, diacritics, and missing externalId', () => {
+  assert.equal(normalizeMalTitleKey('Steins;Gate 0!'), 'steins gate 0');
+  assert.equal(normalizeMalTitleKey('Kaguya-sama: Love is War'), 'kaguya sama love is war');
+
+  const libraryWithoutIds = [
+    makeAnime(1, 'Steins;Gate', false),
+    makeAnime(2, 'Kaguya-sama: Love is War', false),
+    makeAnime(3, 'Fullmetal Alchemist: Brotherhood', true, 'mal:5114'),
+  ];
+
+  const patches = computeMalFavoritePatches(
+    libraryWithoutIds,
+    [9253, 37999],
+    ['Steins Gate', 'Kaguya sama Love is War']
+  );
+
+  assert.deepEqual(
+    patches.sort((a, b) => a.id - b.id),
+    [
+      { id: 1, isFavorite: true },
+      { id: 2, isFavorite: true },
+      { id: 3, isFavorite: false },
+    ]
+  );
+});
+
+test('Drive root indexer matches anime folders and sidecar subtitles accurately', () => {
+  const driveFolders: GoogleDriveItem[] = [
+    {
+      id: 'fld-1',
+      name: '[BD 1080p] Bakemonogatari (Dual Audio)',
+      mimeType: 'application/vnd.google-apps.folder',
+      isFolder: true,
+      sizeBytes: null,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: null,
+    },
+    {
+      id: 'fld-2',
+      name: 'Sousou no Frieren',
+      mimeType: 'application/vnd.google-apps.folder',
+      isFolder: true,
+      sizeBytes: null,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: null,
+    },
+  ];
+
+  const snapshot = buildDriveIndexSnapshot('root-anime', 'Animes', driveFolders);
+  const matched = matchAnimeToIndexedDriveFolder('Bakemonogatari', snapshot);
+  assert.equal(matched?.id, 'fld-1');
+  const matched2 = matchAnimeToIndexedDriveFolder('Sousou no Frieren', snapshot);
+  assert.equal(matched2?.id, 'fld-2');
+  const unmatched = matchAnimeToIndexedDriveFolder('Cowboy Bebop', snapshot);
+  assert.equal(unmatched, null);
+
+  assert.equal(isSubtitleFilename('Ep01.pt-br.ass'), true);
+  assert.equal(isSubtitleFilename('Ep01.mkv'), false);
+
+  const sidecars: GoogleDriveItem[] = [
+    {
+      id: 'sub-1',
+      name: 'Bakemonogatari - 01.pt-br.ass',
+      mimeType: 'text/plain',
+      isFolder: false,
+      sizeBytes: 12000,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: 1,
+    },
+    {
+      id: 'sub-2',
+      name: 'Bakemonogatari - 02.srt',
+      mimeType: 'text/plain',
+      isFolder: false,
+      sizeBytes: 9000,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: 2,
+    },
+  ];
+  const matchedSubs = matchSidecarSubtitlesForEpisode(
+    { name: 'Bakemonogatari - 01.mkv', episodeNumber: 1 },
+    sidecars
+  );
+  assert.equal(matchedSubs.length, 1);
+  assert.equal(matchedSubs[0].id, 'sub-1');
+});
+
+test('Playnite-style game launcher resolves Steam URIs, validates targets, and persists overrides', () => {
+  const store = createMemoryStorage();
+  const steamDefault = resolveDefaultLaunchConfig({
+    externalId: 'steam:1245620',
+    coverUrl: '',
+    platform: 'PC (Steam)',
+  });
+  assert.equal(steamDefault?.provider, 'steam');
+  assert.equal(steamDefault?.launchTarget, 'steam://rungameid/1245620');
+
+  assert.equal(buildProviderLaunchUri('heroic', 'elden-ring'), 'heroic://launch/elden-ring');
+  assert.equal(buildProviderLaunchUri('lutris', 'hollow-knight'), 'lutris:rungame/hollow-knight');
+  assert.equal(isSafeLaunchTarget('steam://rungameid/1245620'), true);
+  assert.equal(isSafeLaunchTarget('/Applications/Hades.app'), true);
+  assert.equal(isSafeLaunchTarget('javascript:alert(1)'), false);
+  assert.equal(isSafeLaunchTarget('/bin/sh; rm -rf /'), false);
+
+  saveGameLaunchConfig(
+    42,
+    {
+      provider: 'heroic',
+      launchTarget: 'heroic://launch/cyberpunk',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    store
+  );
+  const loaded = loadGameLaunchConfig(
+    { id: 42, externalId: null, coverUrl: '', platform: 'PC' },
+    store
+  );
+  assert.equal(loaded?.provider, 'heroic');
+  assert.equal(loaded?.launchTarget, 'heroic://launch/cyberpunk');
+});

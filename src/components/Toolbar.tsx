@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownCircle,
@@ -19,16 +19,19 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Sun,
   Trash2,
   Tv,
   User as UserIcon,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
-import { UserAvatar } from '@/src/components/UserAvatar';
+import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import type { UserProfile } from '@/src/lib/profiles';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -69,6 +72,9 @@ interface ToolbarProps {
   onOpenNewGame: () => void;
   onOpenImportExport: () => void;
   onOpenProfile: () => void;
+  activeProfile: UserProfile;
+  onOpenProfileSwitcher: () => void;
+  onOpenProfilePreferences: () => void;
   theme: ThemeMode;
   onToggleTheme: (origin?: ThemeTransitionOrigin) => void;
   reduceTransparency: boolean;
@@ -102,6 +108,9 @@ export function Toolbar({
   onOpenNewGame,
   onOpenImportExport,
   onOpenProfile,
+  activeProfile,
+  onOpenProfileSwitcher,
+  onOpenProfilePreferences,
   theme,
   onToggleTheme,
   reduceTransparency,
@@ -121,6 +130,29 @@ export function Toolbar({
 }: ToolbarProps) {
   const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
     useI18n();
+  const isPt = locale === 'pt-BR';
+  const [detailScrolled, setDetailScrolled] = useState(false);
+
+  // Apple HIG Liquid Glass Scroll Edge Effect: keep detail header pure over hero at y=0,
+  // and fade in a calm top scrim once scrolling past the hero banner so pills never collide with content.
+  useEffect(() => {
+    if (!selectedGame) {
+      setDetailScrolled(false);
+      return;
+    }
+    const readScroll = () => {
+      const top =
+        window.scrollY ||
+        document.documentElement.scrollTop ||
+        document.body.scrollTop ||
+        0;
+      setDetailScrolled(top > 92);
+    };
+    readScroll();
+    window.addEventListener('scroll', readScroll, { passive: true });
+    return () => window.removeEventListener('scroll', readScroll);
+  }, [selectedGame]);
+
   const collectionLabels =
     activeMediaType === 'anime' ? t.animeCollections : t.collections;
 
@@ -147,7 +179,7 @@ export function Toolbar({
         align="end"
         className="min-w-[208px] max-h-[300px] overflow-y-auto"
       >
-        <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
+        <div className="px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-tertiary)]">
           {t.toolbar.language}
         </div>
         <DropdownMenuRadioGroup
@@ -180,32 +212,64 @@ export function Toolbar({
           aria-label={
             user
               ? format(t.toolbar.accountOf, {
-                  name: user.displayName || user.email || 'user',
+                  name: activeProfile.name || user.displayName || user.email || 'user',
                 })
-              : t.toolbar.accountMenu
+              : `${activeProfile.name} · ${t.toolbar.accountMenu}`
           }
-          className="replay-glass-pill-interactive inline-flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
+          className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-2 rounded-full pl-1.5 pr-1.5 xl:pr-3 cursor-pointer shrink-0"
         >
-          <UserAvatar user={user} size="sm" />
+          <ProfileAvatarBadge profile={activeProfile} size="xs" />
+          <span className="hidden xl:inline max-w-[96px] truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+            {activeProfile.name}
+          </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[244px]">
-        {!authLoading && user && (
-          <>
-            <div className="flex items-center gap-2.5 px-2.5 py-2">
-              <UserAvatar user={user} size="sm" />
-              <div className="min-w-0">
-                <p className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {user.displayName || user.email}
-                </p>
-                <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
-                  {user.email}
-                </p>
-              </div>
-            </div>
-            <DropdownMenuSeparator />
-          </>
-        )}
+      <DropdownMenuContent align="end" className="min-w-[252px]">
+        <div className="flex items-center gap-2.5 px-2.5 py-2">
+          <ProfileAvatarBadge profile={activeProfile} size="sm" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+              {activeProfile.name}
+            </p>
+            <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
+              {!authLoading && user ? user.email : t.toolbar.localDemoMode}
+            </p>
+          </div>
+        </div>
+        <DropdownMenuSeparator />
+
+        <DropdownMenuItem
+          data-testid="menu-switch-profile"
+          onSelect={onOpenProfileSwitcher}
+        >
+          <Users className="h-4 w-4 text-[var(--accent)]" />
+          <span className="flex-1">
+            {isPt ? 'Trocar perfil…' : 'Switch Profile…'}
+          </span>
+          <span className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
+            ⌘⇧P
+          </span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          data-testid="menu-profile-preferences"
+          onSelect={onOpenProfilePreferences}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>
+            {isPt ? 'Preferências e Streaming…' : 'Streaming & Preferences…'}
+          </span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          data-testid="menu-view-profile"
+          onSelect={onOpenProfile}
+        >
+          <UserIcon className="h-4 w-4" />
+          <span>{t.profile.viewProfile}</span>
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
 
         {/* Extra status shortcuts on mobile */}
         <div className="lg:hidden">
@@ -219,14 +283,6 @@ export function Toolbar({
           </DropdownMenuItem>
           <DropdownMenuSeparator />
         </div>
-
-        <DropdownMenuItem
-          data-testid="menu-view-profile"
-          onSelect={onOpenProfile}
-        >
-          <UserIcon className="h-4 w-4" />
-          <span>{t.profile.viewProfile}</span>
-        </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={onOpenImportExport}>
           <ArrowLeftRight className="h-4 w-4" />
@@ -325,13 +381,24 @@ export function Toolbar({
     </DropdownMenu>
   );
 
-  // Detail View: Borderless Full-Bleed Floating Liquid Glass Pills over Steam Hero Artwork
+  // Detail View: Borderless Full-Bleed Floating Liquid Glass Pills with Scroll Edge Effect
   if (selectedGame) {
     return (
       <header className="sticky top-0 z-30 -mb-[72px] min-h-[72px] pt-[env(safe-area-inset-top,0px)] pointer-events-none">
         <div
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-x-0 top-0 h-[84px] transition-opacity duration-200 ease-out',
+            detailScrolled ? 'opacity-100' : 'opacity-0'
+          )}
+          style={{
+            background:
+              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 82%, transparent) 58%, transparent 100%)',
+          }}
+        />
+        <div
           data-tauri-drag-region
-          className="mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2.5"
+          className="relative mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2.5"
         >
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             <AnimatePresence initial={false}>
@@ -562,8 +629,15 @@ export function Toolbar({
           <div
             role="group"
             aria-label={t.toolbar.viewModeGroup}
-            className="replay-glass-pill hidden sm:inline-flex h-[38px] items-center rounded-full p-1"
+            className="replay-glass-pill relative hidden sm:inline-flex h-[38px] items-center rounded-full p-1"
           >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute top-1 left-1 h-[28px] w-[34px] rounded-full bg-[var(--bg-hover)] dark:bg-white/12 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                viewMode === 'list' ? 'translate-x-[34px]' : 'translate-x-0'
+              )}
+            />
             <button
               type="button"
               onClick={() => onViewModeChange('grid')}
@@ -577,14 +651,6 @@ export function Toolbar({
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              {viewMode === 'grid' && (
-                <motion.span
-                  layoutId="toolbar-view-mode-pill"
-                  transition={APPLE_SPRING}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-full bg-[var(--bg-hover)] dark:bg-white/12 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)]"
-                />
-              )}
               <LayoutGrid className="relative z-10 h-[15px] w-[15px]" strokeWidth={1.9} />
             </button>
 
@@ -601,14 +667,6 @@ export function Toolbar({
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              {viewMode === 'list' && (
-                <motion.span
-                  layoutId="toolbar-view-mode-pill"
-                  transition={APPLE_SPRING}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-full bg-[var(--bg-hover)] dark:bg-white/12 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)]"
-                />
-              )}
               <List className="relative z-10 h-[15.5px] w-[15.5px]" strokeWidth={1.9} />
             </button>
           </div>
@@ -630,7 +688,7 @@ export function Toolbar({
                   : t.toolbar.searchPlaceholder
               }
               aria-label={t.toolbar.searchAria}
-              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
+              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button

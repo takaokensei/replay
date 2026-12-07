@@ -33,14 +33,18 @@ import { interpolate } from '@/src/lib/i18n';
 import {
   GoogleDriveAuthExpiredError,
   buildDrivePreviewUrl,
+  fetchDriveSubtitleText,
   formatDriveFileSize,
   probeDriveMediaInfo,
   requestDriveStreamSession,
   type DriveAudioTrack,
   type DriveStreamSession,
   type DriveSubtitleTrack,
+  type GoogleDriveItem,
 } from '@/src/lib/google-drive';
 import {
+  SUBTITLE_COLOR_HEX_MAP,
+  SUBTITLE_FONT_CSS_MAP,
   clearEpisodeResume,
   formatMediaTrackLabel,
   loadAllEpisodeResumes,
@@ -50,10 +54,14 @@ import {
   savePlayerPreferences,
   type EpisodeResumeEntry,
   type SeekIntervalSeconds,
+  type SubtitleBottomPosition,
+  type SubtitleFontFamily,
   type SubtitleFontSize,
+  type SubtitleTextColor,
   type SubtitleVisualStyle,
   type VideoFitMode,
 } from '@/src/lib/player-prefs';
+import { matchSidecarSubtitlesForEpisode } from '@/src/lib/drive-indexer';
 import {
   SKIP_INTRO_SECONDS,
   buildTranscodeStreamUrl,
@@ -111,6 +119,8 @@ interface AnimeCinemaPlayerProps {
   activeEpisode: CinemaEpisodeItem | null;
   onSelectEpisode: (episode: CinemaEpisodeItem) => void;
   driveAccessToken: string | null;
+  sidecarSubtitles?: GoogleDriveItem[];
+  profileId?: string;
   episodesWatched: number;
   totalEpisodes: number | null;
   onMarkEpisodeWatched: (episodeNumber: number) => Promise<void> | void;
@@ -139,12 +149,14 @@ export function AnimeCinemaPlayer({
   activeEpisode,
   onSelectEpisode,
   driveAccessToken,
+  sidecarSubtitles = [],
+  profileId,
   episodesWatched,
   totalEpisodes,
   onMarkEpisodeWatched,
   onDriveAuthExpired,
 }: AnimeCinemaPlayerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -172,8 +184,11 @@ export function AnimeCinemaPlayer({
   });
   const lastActiveSubtitleIdRef = useRef<string | null>(null);
 
-  // Persisted initial preferences
-  const initialPrefs = useMemo(() => loadPlayerPreferences(), []);
+  // Persisted initial preferences (profile-aware)
+  const initialPrefs = useMemo(
+    () => loadPlayerPreferences(undefined, profileId),
+    [profileId]
+  );
 
   // Source & fallback mode
   const [driveSession, setDriveSession] = useState<DriveStreamSession | null>(null);
@@ -191,7 +206,9 @@ export function AnimeCinemaPlayer({
   const [externalSubtitles, setExternalSubtitles] = useState<CinemaSubtitleOption[]>([]);
   const [activeSubtitleId, setActiveSubtitleId] = useState<string | null>(null);
   const [activeSubtitleCues, setActiveSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
+  const userChoseSubtitleRef = useRef(false);
 
   // Playback state + persisted preferences
   const [isPlaying, setIsPlaying] = useState(false);
@@ -213,11 +230,36 @@ export function AnimeCinemaPlayer({
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleVisualStyle>(
     initialPrefs.subtitleStyle
   );
+  const [subtitleFontFamily, setSubtitleFontFamily] = useState<SubtitleFontFamily>(
+    initialPrefs.subtitleFontFamily
+  );
+  const [subtitleColor, setSubtitleColor] = useState<SubtitleTextColor>(
+    initialPrefs.subtitleColor
+  );
+  const [subtitleBottomPosition, setSubtitleBottomPosition] =
+    useState<SubtitleBottomPosition>(initialPrefs.subtitleBottomPosition);
   const [videoFitMode, setVideoFitMode] = useState<VideoFitMode>(
     initialPrefs.videoFitMode
   );
   const [showRemaining, setShowRemaining] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Sync preferences when profile switches or preferences dialog updated them before player opened
+  useEffect(() => {
+    if (!open) return;
+    const fresh = loadPlayerPreferences(undefined, profileId);
+    setVolume(fresh.volume);
+    setIsMuted(fresh.muted);
+    setPlaybackRate(fresh.playbackRate);
+    setAutoplayNext(fresh.autoplayNext);
+    setSeekIntervalSeconds(fresh.seekIntervalSeconds);
+    setSubtitleSize(fresh.subtitleSize);
+    setSubtitleStyle(fresh.subtitleStyle);
+    setSubtitleFontFamily(fresh.subtitleFontFamily);
+    setSubtitleColor(fresh.subtitleColor);
+    setSubtitleBottomPosition(fresh.subtitleBottomPosition);
+    setVideoFitMode(fresh.videoFitMode);
+  }, [open, profileId]);
 
   // OSD interaction state
   const [osdVisible, setOsdVisible] = useState(true);
@@ -276,6 +318,29 @@ export function AnimeCinemaPlayer({
     'pictureInPictureEnabled' in document &&
     Boolean(document.pictureInPictureEnabled);
 
+  const matchedDriveSidecars = useMemo<CinemaSubtitleOption[]>(() => {
+    if (!activeEpisode || sidecarSubtitles.length === 0) return [];
+    const matched = matchSidecarSubtitlesForEpisode(
+      { name: activeEpisode.name, episodeNumber: activeEpisode.episodeNumber },
+      sidecarSubtitles
+    );
+    return matched.map((file) => {
+      const clean = file.name.replace(/\.(vtt|srt|ass|ssa)$/i, '');
+      return {
+        id: `sidecar-${file.id}`,
+        label: `${clean} (Drive)`,
+        url: '',
+        source: 'sidecar',
+        driveFileId: file.id,
+        language: /\b(pt-?br|por|pt)\b/i.test(file.name)
+          ? 'por'
+          : /\b(en|eng)\b/i.test(file.name)
+            ? 'eng'
+            : null,
+      };
+    });
+  }, [activeEpisode, sidecarSubtitles]);
+
   const subtitleOptions = useMemo<CinemaSubtitleOption[]>(() => {
     const embedded: CinemaSubtitleOption[] = [];
     if (driveSession?.subtitleBaseUrl) {
@@ -287,11 +352,17 @@ export function AnimeCinemaPlayer({
             label: formatMediaTrackLabel(track, idx),
             url: `${driveSession.subtitleBaseUrl}/${track.streamIndex}`,
             source: 'embedded',
+            language: track.language,
           });
         });
     }
-    return [...embedded, ...externalSubtitles];
-  }, [driveSession?.subtitleBaseUrl, externalSubtitles, subtitleTracks]);
+    return [...matchedDriveSidecars, ...embedded, ...externalSubtitles];
+  }, [
+    driveSession?.subtitleBaseUrl,
+    externalSubtitles,
+    matchedDriveSidecars,
+    subtitleTracks,
+  ]);
 
   const hasBitmapOnlySubtitles = useMemo(
     () =>
@@ -331,9 +402,9 @@ export function AnimeCinemaPlayer({
 
   const persistPrefs = useCallback(
     (patch: Parameters<typeof savePlayerPreferences>[0]) => {
-      savePlayerPreferences(patch);
+      savePlayerPreferences(patch, undefined, profileId);
     },
-    []
+    [profileId]
   );
 
   const showTransientFeedback = useCallback((label: string) => {
@@ -409,31 +480,132 @@ export function AnimeCinemaPlayer({
     }
   }, []);
 
-  // Load cues whenever active subtitle changes (external raw text OR Drive WebVTT fetch)
+  // Auto-select best matching subtitle track (sidecar or embedded) when discovered
+  useEffect(() => {
+    if (!open || userChoseSubtitleRef.current || activeSubtitleId !== null) return;
+    if (subtitleOptions.length === 0) return;
+    const prefs = loadPlayerPreferences(undefined, profileId);
+    if (prefs.preferredSubtitleLang === 'off') return;
+
+    const preferredTokens =
+      prefs.preferredSubtitleLang !== 'auto'
+        ? [prefs.preferredSubtitleLang.toLowerCase()]
+        : locale === 'pt-BR'
+          ? ['pob', 'pt-br', 'por', 'pt', 'português', 'eng', 'en']
+          : ['eng', 'en', 'english', 'por', 'pt'];
+
+    let picked: CinemaSubtitleOption | null = null;
+    for (const token of preferredTokens) {
+      picked =
+        subtitleOptions.find(
+          (opt) =>
+            (opt.language && opt.language.toLowerCase().includes(token)) ||
+            opt.label.toLowerCase().includes(token)
+        ) ?? null;
+      if (picked) break;
+    }
+    const chosen = picked ?? subtitleOptions[0];
+    if (chosen) {
+      setActiveSubtitleId(chosen.id);
+      lastActiveSubtitleIdRef.current = chosen.id;
+    }
+  }, [activeSubtitleId, locale, open, profileId, subtitleOptions]);
+
+  // Load cues whenever active subtitle changes (external raw text, Drive sidecar, or streamed Drive WebVTT)
   useEffect(() => {
     if (!activeSubtitleOption) {
       setActiveSubtitleCues([]);
+      setLoadingSubtitles(false);
       return;
     }
     if (activeSubtitleOption.rawText !== undefined) {
       setActiveSubtitleCues(parseSubtitlesToCues(activeSubtitleOption.rawText));
+      setLoadingSubtitles(false);
       return;
     }
+
     const controller = new AbortController();
-    void fetch(activeSubtitleOption.url, { signal: controller.signal })
-      .then((res) => (res.ok ? res.text() : ''))
-      .then((vtt) => {
-        if (!controller.signal.aborted && vtt) {
-          setActiveSubtitleCues(parseSubtitlesToCues(vtt));
+    setLoadingSubtitles(true);
+    setActiveSubtitleCues([]);
+
+    if (activeSubtitleOption.source === 'sidecar' && activeSubtitleOption.driveFileId && driveAccessToken) {
+      void fetchDriveSubtitleText(
+        driveAccessToken,
+        activeSubtitleOption.driveFileId,
+        controller.signal
+      )
+        .then((raw) => {
+          if (!controller.signal.aborted && raw) {
+            setActiveSubtitleCues(parseSubtitlesToCues(raw));
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setActiveSubtitleCues([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoadingSubtitles(false);
+        });
+      return () => controller.abort();
+    }
+
+    // Stream-read embedded MKV WebVTT so cues render incrementally within 1–2s instead of waiting for full file EOF
+    void (async () => {
+      try {
+        const res = await fetch(activeSubtitleOption.url, {
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          if (!controller.signal.aborted) setActiveSubtitleCues([]);
+          return;
         }
-      })
-      .catch(() => {
+        if (!res.body) {
+          const fullText = await res.text();
+          if (!controller.signal.aborted && fullText) {
+            setActiveSubtitleCues(parseSubtitlesToCues(fullText));
+          }
+          return;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let lastParsedAt = 0;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (controller.signal.aborted) break;
+          if (value) {
+            buffer += decoder.decode(value, { stream: !done });
+            const now = Date.now();
+            if (done || now - lastParsedAt >= 450) {
+              lastParsedAt = now;
+              const cues = parseSubtitlesToCues(buffer);
+              if (cues.length > 0) {
+                setActiveSubtitleCues(cues);
+                setLoadingSubtitles(false);
+              }
+            }
+          }
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer) {
+              setActiveSubtitleCues(parseSubtitlesToCues(buffer));
+            }
+            break;
+          }
+        }
+      } catch {
         if (!controller.signal.aborted) {
           setActiveSubtitleCues([]);
         }
-      });
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingSubtitles(false);
+        }
+      }
+    })();
+
     return () => controller.abort();
-  }, [activeSubtitleOption]);
+  }, [activeSubtitleOption, driveAccessToken]);
 
   // Refresh saved episode progress bars whenever Episodes drawer opens
   useEffect(() => {
@@ -477,7 +649,9 @@ export function AnimeCinemaPlayer({
     setExternalSubtitles([]);
     setActiveSubtitleId(null);
     setActiveSubtitleCues([]);
+    setLoadingSubtitles(false);
     setSubtitleOffsetSeconds(0);
+    userChoseSubtitleRef.current = false;
     lastActiveSubtitleIdRef.current = null;
     setSettingsOpen(false);
     setSettingsView('root');
@@ -854,6 +1028,30 @@ export function AnimeCinemaPlayer({
     [persistPrefs]
   );
 
+  const handleSelectSubtitleFontFamily = useCallback(
+    (font: SubtitleFontFamily) => {
+      setSubtitleFontFamily(font);
+      persistPrefs({ subtitleFontFamily: font });
+    },
+    [persistPrefs]
+  );
+
+  const handleSelectSubtitleColor = useCallback(
+    (color: SubtitleTextColor) => {
+      setSubtitleColor(color);
+      persistPrefs({ subtitleColor: color });
+    },
+    [persistPrefs]
+  );
+
+  const handleSelectSubtitleBottomPosition = useCallback(
+    (position: SubtitleBottomPosition) => {
+      setSubtitleBottomPosition(position);
+      persistPrefs({ subtitleBottomPosition: position });
+    },
+    [persistPrefs]
+  );
+
   const handleAdjustSubtitleOffset = useCallback((deltaSeconds: number) => {
     setSubtitleOffsetSeconds((prev) => {
       const next = Math.max(-5, Math.min(5, Math.round((prev + deltaSeconds) * 100) / 100));
@@ -892,6 +1090,7 @@ export function AnimeCinemaPlayer({
 
   const handleSelectSubtitle = useCallback(
     (id: string | null, label: string) => {
+      userChoseSubtitleRef.current = true;
       if (id) {
         lastActiveSubtitleIdRef.current = id;
       }
@@ -906,6 +1105,7 @@ export function AnimeCinemaPlayer({
   );
 
   const toggleSubtitlesShortcut = useCallback(() => {
+    userChoseSubtitleRef.current = true;
     if (activeSubtitleId) {
       lastActiveSubtitleIdRef.current = activeSubtitleId;
       setActiveSubtitleId(null);
@@ -950,7 +1150,7 @@ export function AnimeCinemaPlayer({
       if (!file) return;
       try {
         const rawText = await file.text();
-        const rawBase = file.name.replace(/\.(srt|vtt)$/i, '') || file.name;
+        const rawBase = file.name.replace(/\.(srt|vtt|ass|ssa)$/i, '') || file.name;
         const langMatch = rawBase.match(/(?:[._\-\s\[(])(pt-br|pt_br|pt|en-us|en|ja|jp|es|fr|de)(?:[\])\s]*)$/i);
         const langMap: Record<string, string> = {
           'pt-br': 'Português (BR)',
@@ -975,6 +1175,7 @@ export function AnimeCinemaPlayer({
           source: 'external',
           rawText,
         };
+        userChoseSubtitleRef.current = true;
         setExternalSubtitles((prev) => [...prev, nextOption]);
         setActiveSubtitleId(nextOption.id);
         lastActiveSubtitleIdRef.current = nextOption.id;
@@ -1367,14 +1568,25 @@ export function AnimeCinemaPlayer({
       ? 'text-[15.5px] sm:text-[18px]'
       : subtitleSize === 'large'
         ? 'text-[23px] sm:text-[29px]'
-        : 'text-[19px] sm:text-[23px]';
+        : subtitleSize === 'xlarge'
+          ? 'text-[27px] sm:text-[35px]'
+          : 'text-[19px] sm:text-[23px]';
 
   const subtitleBoxClass =
     subtitleStyle === 'glass'
-      ? 'replay-cinema-glass rounded-2xl px-4 py-1.5 text-white'
+      ? 'replay-cinema-glass rounded-2xl px-4 py-1.5'
       : subtitleStyle === 'high-contrast'
-        ? 'rounded-lg bg-black/92 px-3.5 py-1 text-white'
-        : 'text-white [text-shadow:0_2px_6px_rgba(0,0,0,0.95),0_0_16px_rgba(0,0,0,0.85)]';
+        ? 'rounded-lg bg-black/92 px-3.5 py-1'
+        : subtitleStyle === 'outline'
+          ? '[text-shadow:-1.5px_-1.5px_0_#000,1.5px_-1.5px_0_#000,-1.5px_1.5px_0_#000,1.5px_1.5px_0_#000,0_3px_10px_rgba(0,0,0,0.92)]'
+          : '[text-shadow:0_2px_6px_rgba(0,0,0,0.95),0_0_16px_rgba(0,0,0,0.85)]';
+
+  const subtitleRestingBottomPx =
+    subtitleBottomPosition === 'low'
+      ? 24
+      : subtitleBottomPosition === 'high'
+        ? 84
+        : 44;
 
   const playerNode = (
     <div
@@ -1413,11 +1625,11 @@ export function AnimeCinemaPlayer({
         !osdVisible && isPlaying && isNativeOsdMode && 'cursor-none'
       )}
     >
-      {/* Hidden local subtitle (.srt / .vtt) file picker */}
+      {/* Hidden local subtitle (.srt / .vtt / .ass / .ssa) file picker */}
       <input
         ref={subtitleInputRef}
         type="file"
-        accept=".vtt,.srt,text/vtt"
+        accept=".vtt,.srt,.ass,.ssa,text/vtt"
         onChange={(e) => void handleSubtitleFileSelected(e)}
         data-testid="cinema-subtitle-file-input"
         className="sr-only"
@@ -1599,7 +1811,7 @@ export function AnimeCinemaPlayer({
               setOsdVisible(true);
             }}
             className={cn(
-              'h-full w-full bg-black transition-all duration-200',
+              'h-full w-full bg-black',
               videoFitMode === 'cover' ? 'object-cover' : 'object-contain'
             )}
           />
@@ -1637,19 +1849,26 @@ export function AnimeCinemaPlayer({
           <div
             aria-live="off"
             data-testid="cinema-subtitle-overlay"
+            data-subtitle-font={subtitleFontFamily}
+            data-subtitle-color={subtitleColor}
+            data-subtitle-style={subtitleStyle}
             style={{
               bottom:
                 hoverTime !== null || isScrubbing
-                  ? '226px'
+                  ? '236px'
                   : osdVisible
-                    ? '160px'
-                    : '40px',
+                    ? `${Math.max(176, subtitleRestingBottomPx + 132)}px`
+                    : `${subtitleRestingBottomPx}px`,
             }}
             className="pointer-events-none absolute inset-x-6 sm:inset-x-16 z-[15] flex flex-col items-center gap-1.5 text-center transition-[bottom] duration-200 ease-out"
           >
             {activeCues.map((cue) => (
               <div
                 key={cue.id}
+                style={{
+                  fontFamily: SUBTITLE_FONT_CSS_MAP[subtitleFontFamily],
+                  color: SUBTITLE_COLOR_HEX_MAP[subtitleColor],
+                }}
                 className={cn(
                   'max-w-[78ch] font-medium leading-[1.38] tracking-[-0.005em]',
                   subtitleFontClass,
@@ -1677,7 +1896,7 @@ export function AnimeCinemaPlayer({
             scheduleOsdHide(isPlaying);
           }}
           className={cn(
-            'absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-7 sm:pt-6 transition-all duration-200 ease-out',
+            'absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-7 sm:pt-6 transition-[opacity,transform] duration-200 ease-out',
             osdVisible
               ? 'opacity-100 translate-y-0'
               : 'pointer-events-none opacity-0 -translate-y-2'
@@ -1800,14 +2019,14 @@ export function AnimeCinemaPlayer({
                 className={cn(
                   'inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium transition-colors whitespace-nowrap cursor-pointer',
                   isCurrentEpisodeWatched
-                    ? 'replay-cinema-glass text-white/88 hover:bg-white/16'
+                    ? 'replay-cinema-glass text-white/75 hover:bg-white/16 hover:text-white'
                     : 'bg-[#0A84FF] text-white shadow-[0_8px_24px_rgba(10,132,255,0.42),inset_0_1px_0_rgba(255,255,255,0.28)] hover:bg-[#0A84FF]/90'
                 )}
               >
                 <Check
                   className={cn(
                     'h-3.5 w-3.5',
-                    isCurrentEpisodeWatched && 'text-[#30D158]'
+                    isCurrentEpisodeWatched && 'text-white/85'
                   )}
                   strokeWidth={2.5}
                 />
@@ -1940,7 +2159,7 @@ export function AnimeCinemaPlayer({
                   scheduleOsdHide(isPlaying);
                 }}
                 className={cn(
-                  'flex items-center gap-8 sm:gap-12 transition-all duration-200 ease-out',
+                  'flex items-center gap-8 sm:gap-12 transition-[opacity,transform] duration-200 ease-out',
                   osdVisible
                     ? 'pointer-events-auto opacity-100 scale-100'
                     : 'pointer-events-none opacity-0 scale-95'
@@ -2222,7 +2441,7 @@ export function AnimeCinemaPlayer({
               scheduleOsdHide(isPlaying);
             }}
             className={cn(
-              'absolute inset-x-0 bottom-0 z-30 mx-auto max-w-[1360px] px-4 pb-5 pt-3 sm:px-9 sm:pb-7 transition-all duration-200 ease-out space-y-3',
+              'absolute inset-x-0 bottom-0 z-30 mx-auto max-w-[1360px] px-4 pb-5 pt-3 sm:px-9 sm:pb-7 transition-[opacity,transform] duration-200 ease-out space-y-3',
               osdVisible
                 ? 'opacity-100 translate-y-0'
                 : 'pointer-events-none opacity-0 translate-y-2'
@@ -2276,7 +2495,7 @@ export function AnimeCinemaPlayer({
                     className={cn(
                       'inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors whitespace-nowrap cursor-pointer',
                       episodesOpen
-                        ? 'bg-white text-black'
+                        ? 'bg-white/22 text-white ring-1 ring-inset ring-white/25'
                         : 'text-white/90 hover:bg-white/15 hover:text-white'
                     )}
                   >
@@ -2299,13 +2518,19 @@ export function AnimeCinemaPlayer({
                   title={t.cinemaPlayer.subtitles}
                   data-testid="cinema-cc-button"
                   className={cn(
-                    'inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full transition-colors cursor-pointer',
+                    'relative inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full transition-colors cursor-pointer',
                     activeSubtitleOption
-                      ? 'bg-white text-black'
+                      ? 'bg-white/22 text-white ring-1 ring-inset ring-white/25'
                       : 'text-white/88 hover:bg-white/15 hover:text-white'
                   )}
                 >
                   <Subtitles className="h-[16.5px] w-[16.5px]" strokeWidth={2} />
+                  {activeSubtitleOption && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-[3px] left-1/2 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#0A84FF]"
+                    />
+                  )}
                 </button>
 
                 {/* Unified Playback Settings Popover */}
@@ -2328,7 +2553,7 @@ export function AnimeCinemaPlayer({
                     className={cn(
                       'inline-flex h-9 sm:h-8 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-semibold tabular-nums transition-colors cursor-pointer',
                       settingsOpen
-                        ? 'bg-white text-black'
+                        ? 'bg-white/22 text-white ring-1 ring-inset ring-white/25'
                         : 'text-white/90 hover:bg-white/15 hover:text-white'
                     )}
                   >
@@ -2355,12 +2580,19 @@ export function AnimeCinemaPlayer({
                     onSelectAudioStream={handleSelectAudioStream}
                     subtitleOptions={subtitleOptions}
                     activeSubtitleId={activeSubtitleId}
+                    loadingSubtitles={loadingSubtitles}
                     hasBitmapOnlySubtitles={hasBitmapOnlySubtitles}
                     onSelectSubtitle={handleSelectSubtitle}
                     subtitleSize={subtitleSize}
                     onSelectSubtitleSize={handleSelectSubtitleSize}
                     subtitleStyle={subtitleStyle}
                     onSelectSubtitleStyle={handleSelectSubtitleStyle}
+                    subtitleFontFamily={subtitleFontFamily}
+                    onSelectSubtitleFontFamily={handleSelectSubtitleFontFamily}
+                    subtitleColor={subtitleColor}
+                    onSelectSubtitleColor={handleSelectSubtitleColor}
+                    subtitleBottomPosition={subtitleBottomPosition}
+                    onSelectSubtitleBottomPosition={handleSelectSubtitleBottomPosition}
                     subtitleOffsetSeconds={subtitleOffsetSeconds}
                     onAdjustSubtitleOffset={handleAdjustSubtitleOffset}
                     onResetSubtitleOffset={() => setSubtitleOffsetSeconds(0)}

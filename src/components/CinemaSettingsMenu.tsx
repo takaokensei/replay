@@ -20,11 +20,18 @@ import type { DriveAudioTrack } from '@/src/lib/google-drive';
 import { APPLE_EASE } from '@/src/lib/motion';
 import {
   SEEK_INTERVAL_OPTIONS,
+  SUBTITLE_COLOR_HEX_MAP,
+  SUBTITLE_COLOR_OPTIONS,
+  SUBTITLE_FONT_OPTIONS,
+  SUBTITLE_POSITION_OPTIONS,
   SUBTITLE_SIZE_OPTIONS,
   SUBTITLE_STYLE_OPTIONS,
   formatMediaTrackLabel,
   type SeekIntervalSeconds,
+  type SubtitleBottomPosition,
+  type SubtitleFontFamily,
   type SubtitleFontSize,
+  type SubtitleTextColor,
   type SubtitleVisualStyle,
 } from '@/src/lib/player-prefs';
 import { PLAYBACK_SPEEDS, type PlaybackSpeed } from '@/src/lib/player-utils';
@@ -36,7 +43,9 @@ export interface CinemaSubtitleOption {
   id: string;
   label: string;
   url: string;
-  source: 'embedded' | 'external';
+  source: 'embedded' | 'sidecar' | 'external';
+  language?: string | null;
+  driveFileId?: string;
   rawText?: string;
 }
 
@@ -56,12 +65,19 @@ interface CinemaSettingsMenuProps {
   onSelectAudioStream: (streamIndex: number | null, label: string) => void;
   subtitleOptions: CinemaSubtitleOption[];
   activeSubtitleId: string | null;
+  loadingSubtitles?: boolean;
   hasBitmapOnlySubtitles: boolean;
   onSelectSubtitle: (id: string | null, label: string) => void;
   subtitleSize: SubtitleFontSize;
   onSelectSubtitleSize: (size: SubtitleFontSize) => void;
   subtitleStyle: SubtitleVisualStyle;
   onSelectSubtitleStyle: (style: SubtitleVisualStyle) => void;
+  subtitleFontFamily: SubtitleFontFamily;
+  onSelectSubtitleFontFamily: (font: SubtitleFontFamily) => void;
+  subtitleColor: SubtitleTextColor;
+  onSelectSubtitleColor: (color: SubtitleTextColor) => void;
+  subtitleBottomPosition: SubtitleBottomPosition;
+  onSelectSubtitleBottomPosition: (pos: SubtitleBottomPosition) => void;
   subtitleOffsetSeconds: number;
   onAdjustSubtitleOffset: (deltaSeconds: number) => void;
   onResetSubtitleOffset: () => void;
@@ -89,12 +105,19 @@ export function CinemaSettingsMenu({
   onSelectAudioStream,
   subtitleOptions,
   activeSubtitleId,
+  loadingSubtitles = false,
   hasBitmapOnlySubtitles,
   onSelectSubtitle,
   subtitleSize,
   onSelectSubtitleSize,
   subtitleStyle,
   onSelectSubtitleStyle,
+  subtitleFontFamily,
+  onSelectSubtitleFontFamily,
+  subtitleColor,
+  onSelectSubtitleColor,
+  subtitleBottomPosition,
+  onSelectSubtitleBottomPosition,
   subtitleOffsetSeconds,
   onAdjustSubtitleOffset,
   onResetSubtitleOffset,
@@ -133,13 +156,29 @@ export function CinemaSettingsMenu({
   const subtitleSizeLabel = (size: SubtitleFontSize) => {
     if (size === 'small') return t.cinemaPlayer.subtitleSizeSmall;
     if (size === 'large') return t.cinemaPlayer.subtitleSizeLarge;
+    if (size === 'xlarge') return 'XL';
     return t.cinemaPlayer.subtitleSizeMedium;
   };
 
   const subtitleStyleLabel = (style: SubtitleVisualStyle) => {
+    if (style === 'outline') return 'Outline';
     if (style === 'glass') return t.cinemaPlayer.subtitleStyleGlass;
     if (style === 'high-contrast') return t.cinemaPlayer.subtitleStyleHighContrast;
     return t.cinemaPlayer.subtitleStyleShadow;
+  };
+
+  const subtitleFontLabel = (font: SubtitleFontFamily) => {
+    if (font === 'rounded') return 'Rounded';
+    if (font === 'serif') return 'Serif';
+    if (font === 'cinema') return 'Cinema';
+    if (font === 'mono') return 'Mono';
+    return 'System';
+  };
+
+  const subtitlePositionLabel = (pos: SubtitleBottomPosition) => {
+    if (pos === 'low') return 'Low';
+    if (pos === 'high') return 'High';
+    return 'Normal';
   };
 
   const formattedOffset =
@@ -163,7 +202,7 @@ export function CinemaSettingsMenu({
               ? { duration: 0.01 }
               : { duration: 0.16, ease: APPLE_EASE }
           }
-          className="replay-cinema-popover fixed inset-x-3 bottom-3 z-40 max-h-[72dvh] overflow-y-auto rounded-2xl p-1.5 text-white sm:absolute sm:inset-auto sm:right-0 sm:bottom-[54px] sm:z-30 sm:w-[316px] sm:max-h-[480px]"
+          className="replay-cinema-popover origin-bottom-right fixed inset-x-3 bottom-3 z-40 max-h-[72dvh] overflow-y-auto rounded-2xl p-1.5 text-white sm:absolute sm:inset-auto sm:right-0 sm:bottom-[54px] sm:z-30 sm:w-[316px] sm:max-h-[480px]"
         >
           {/* Mobile sheet grab handle */}
           <div className="mx-auto mb-1.5 mt-1 h-1 w-9 rounded-full bg-white/25 sm:hidden" />
@@ -249,7 +288,7 @@ export function CinemaSettingsMenu({
                   <span
                     className={cn(
                       'truncate max-w-[134px]',
-                      activeSubtitleId && 'text-[#64D2FF] font-medium'
+                      activeSubtitleId && 'text-white font-medium'
                     )}
                   >
                     {activeSubtitleLabel}
@@ -455,6 +494,12 @@ export function CinemaSettingsMenu({
                       );
                     })}
 
+                    {loadingSubtitles && activeSubtitleId && (
+                      <p className="px-2.5 py-1 text-[11px] text-[#64D2FF]">
+                        {t.cinemaPlayer.buffering}
+                      </p>
+                    )}
+
                     {subtitleOptions.length === 0 && (
                       <p className="px-2.5 py-1 text-[11.5px] text-white/50">
                         {hasBitmapOnlySubtitles
@@ -469,7 +514,7 @@ export function CinemaSettingsMenu({
                     <p className="px-1.5 pb-1.5 text-[11px] font-semibold text-white/55">
                       {t.cinemaPlayer.subtitleSize}
                     </p>
-                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/8 p-1">
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/8 p-1">
                       {SUBTITLE_SIZE_OPTIONS.map((size) => {
                         const active = subtitleSize === size;
                         return (
@@ -480,7 +525,7 @@ export function CinemaSettingsMenu({
                             onClick={() => onSelectSubtitleSize(size)}
                             data-testid={`cinema-subtitle-size-${size}`}
                             className={cn(
-                              'rounded-lg py-1.5 text-[12px] font-medium transition-colors cursor-pointer',
+                              'rounded-lg py-1.5 text-[11.5px] font-medium transition-colors cursor-pointer',
                               active
                                 ? 'bg-[#0A84FF] text-white shadow-sm'
                                 : 'text-white/75 hover:bg-white/10 hover:text-white'
@@ -493,12 +538,102 @@ export function CinemaSettingsMenu({
                     </div>
                   </div>
 
+                  {/* Subtitle Font Family & Color (Makimono-grade legibility customization) */}
+                  <div className="px-1 space-y-2">
+                    <div>
+                      <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
+                        Font
+                      </p>
+                      <div className="grid grid-cols-5 gap-1 rounded-xl bg-white/8 p-1">
+                        {SUBTITLE_FONT_OPTIONS.map((font) => {
+                          const active = subtitleFontFamily === font;
+                          return (
+                            <button
+                              key={font}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => onSelectSubtitleFontFamily(font)}
+                              data-testid={`cinema-subtitle-font-${font}`}
+                              className={cn(
+                                'rounded-lg py-1 text-[10.5px] font-medium transition-colors cursor-pointer truncate px-1',
+                                active
+                                  ? 'bg-[#0A84FF] text-white shadow-sm'
+                                  : 'text-white/75 hover:bg-white/10 hover:text-white'
+                              )}
+                            >
+                              {subtitleFontLabel(font)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
+                          Color
+                        </p>
+                        <div className="flex items-center gap-1.5 rounded-xl bg-white/8 p-1">
+                          {SUBTITLE_COLOR_OPTIONS.map((color) => {
+                            const active = subtitleColor === color;
+                            return (
+                              <button
+                                key={color}
+                                type="button"
+                                aria-label={color}
+                                aria-pressed={active}
+                                onClick={() => onSelectSubtitleColor(color)}
+                                data-testid={`cinema-subtitle-color-${color}`}
+                                className={cn(
+                                  'flex flex-1 items-center justify-center rounded-lg py-1.5 transition-colors cursor-pointer',
+                                  active ? 'bg-white/20 ring-1 ring-[#0A84FF]' : 'hover:bg-white/10'
+                                )}
+                              >
+                                <span
+                                  className="h-3.5 w-3.5 rounded-full border border-black/35"
+                                  style={{ backgroundColor: SUBTITLE_COLOR_HEX_MAP[color] }}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
+                          Position
+                        </p>
+                        <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-white/8 p-1">
+                          {SUBTITLE_POSITION_OPTIONS.map((pos) => {
+                            const active = subtitleBottomPosition === pos;
+                            return (
+                              <button
+                                key={pos}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => onSelectSubtitleBottomPosition(pos)}
+                                data-testid={`cinema-subtitle-pos-${pos}`}
+                                className={cn(
+                                  'rounded-lg py-1 text-[10.5px] font-medium transition-colors cursor-pointer',
+                                  active
+                                    ? 'bg-[#0A84FF] text-white'
+                                    : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                )}
+                              >
+                                {subtitlePositionLabel(pos)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Subtitle Visual Style */}
                   <div className="px-1">
                     <p className="px-1.5 pb-1.5 text-[11px] font-semibold text-white/55">
                       {t.cinemaPlayer.subtitleStyle}
                     </p>
-                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/8 p-1">
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/8 p-1">
                       {SUBTITLE_STYLE_OPTIONS.map((style) => {
                         const active = subtitleStyle === style;
                         return (
@@ -509,7 +644,7 @@ export function CinemaSettingsMenu({
                             onClick={() => onSelectSubtitleStyle(style)}
                             data-testid={`cinema-subtitle-style-${style}`}
                             className={cn(
-                              'rounded-lg py-1.5 text-[12px] font-medium transition-colors cursor-pointer',
+                              'rounded-lg py-1.5 text-[11.5px] font-medium transition-colors cursor-pointer',
                               active
                                 ? 'bg-[#0A84FF] text-white shadow-sm'
                                 : 'text-white/75 hover:bg-white/10 hover:text-white'

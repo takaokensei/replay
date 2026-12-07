@@ -18,7 +18,13 @@ export type SidebarCollection =
   | 'paused'
   | 'dropped';
 
-export type SortOption = 'updated' | 'title' | 'rating' | 'hours' | 'year';
+export type SortOption =
+  | 'updated'
+  | 'title'
+  | 'mal_score'
+  | 'rating'
+  | 'hours'
+  | 'year';
 
 export interface GameSession {
   id: string;
@@ -141,6 +147,7 @@ export interface GameFilterState {
   genre: string;
   sortBy: SortOption;
   mediaType?: MediaType | 'all';
+  malScores?: Readonly<Record<string, number>>;
 }
 
 export interface GameValidationErrors {
@@ -186,8 +193,8 @@ export const STATUS_META: Record<
   wishlist: {
     label: 'Quero jogar',
     shortLabel: 'Na fila',
-    dotClass: 'bg-[#5856D6] dark:bg-[#7D7AFF]',
-    textClass: 'text-[#5856D6] dark:text-[#7D7AFF]',
+    dotClass: 'bg-[#6E6E73] dark:bg-[#98989D]',
+    textClass: 'text-[#6E6E73] dark:text-[#98989D]',
   },
   paused: {
     label: 'Pausado',
@@ -403,6 +410,15 @@ export function sortAnimeCharactersByMalFavorites(
 export interface AnimeDetailsPayload {
   malId: number;
   bannerUrl: string | null;
+  wallpapers?: Array<{
+    url: string;
+    label: string;
+    source: 'anilist' | 'kitsu' | 'wallhaven' | 'mal';
+    aspect?: 'wide' | 'portrait';
+    width?: number | null;
+    height?: number | null;
+    qualityScore?: number;
+  }>;
   nativeTitle?: string | null;
   studio: string | null;
   releaseYear: number | null;
@@ -1465,14 +1481,39 @@ export function filterAndSortGames(
     return true;
   });
 
+  const resolveMalScore = (item: GameItem): number => {
+    if (!filters.malScores || !item.externalId) return -1;
+    const match = item.externalId.trim().match(/^mal:(\d+)$/);
+    if (!match) return -1;
+    const score = filters.malScores[match[1]];
+    return typeof score === 'number' && Number.isFinite(score) && score > 0
+      ? score
+      : -1;
+  };
+
   return [...filtered].sort((a, b) => {
     switch (filters.sortBy) {
       case 'title':
         return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
+      case 'mal_score': {
+        const ma = resolveMalScore(a);
+        const mb = resolveMalScore(b);
+        if (mb !== ma) return mb - ma;
+        const ra = a.rating ?? -1;
+        const rb = b.rating ?? -1;
+        if (rb !== ra) return rb - ra;
+        if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+        return a.title.localeCompare(b.title, 'pt-BR');
+      }
       case 'rating': {
         const ra = a.rating ?? -1;
         const rb = b.rating ?? -1;
         if (rb !== ra) return rb - ra;
+        // Tie-breaker: use exact official MAL score so tied 10/10 (5★) anime rank meaningfully
+        const ma = resolveMalScore(a);
+        const mb = resolveMalScore(b);
+        if (mb !== ma) return mb - ma;
+        if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
         return a.title.localeCompare(b.title, 'pt-BR');
       }
       case 'hours': {
