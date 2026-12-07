@@ -2,14 +2,14 @@
 
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/banner-dark.svg">
-    <img alt="REPLAY — Sua biblioteca pessoal de jogos e animes, no seu ritmo." src="./docs/images/banner-light.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/banner-dark.pt-BR.svg">
+    <img alt="REPLAY — Sua biblioteca pessoal de jogos e animes, no seu ritmo." src="./docs/images/banner-light.pt-BR.svg" width="100%">
   </picture>
 
   <br /><br />
 
   <a href="https://github.com/takaokensei/replay/releases/latest">
-    <img alt="Baixar a versão mais recente" src="./docs/images/btn-download.svg" width="300">
+    <img alt="Baixar a versão mais recente" src="./docs/images/btn-download.pt-BR.svg" width="300">
   </a>
 
   <br /><br />
@@ -46,8 +46,8 @@
 
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/features-dark.svg">
-    <img alt="Recursos do REPLAY: abas separadas para jogos e animes; catálogos Steam e Tenrai/MAL; importação de coleções externas; perfil lateral; gráficos de horas, diário e conquistas; aplicativos nativos para desktop, Android e web." src="./docs/images/features-light.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/features-dark.pt-BR.svg">
+    <img alt="Recursos do REPLAY: abas separadas para jogos e animes; catálogos Steam e Tenrai/MAL; importação de coleções externas; perfil lateral; gráficos de horas, diário e conquistas; aplicativos nativos para desktop, Android e web." src="./docs/images/features-light.pt-BR.svg" width="100%">
   </picture>
 </div>
 
