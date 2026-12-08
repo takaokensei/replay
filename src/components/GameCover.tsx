@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { buildSteamHeaderFallbackUrl } from '@/src/lib/games-logic';
 import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
 import { APPLE_SPRING_GENTLE } from '@/src/lib/motion';
+import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
 interface GameCoverProps {
@@ -95,6 +96,19 @@ export function GameCover({
   layoutId,
   compact = false,
 }: GameCoverProps) {
+  const { locale } = useI18n();
+  const officialCoverAlt =
+    locale === 'pt-BR'
+      ? `Capa oficial de ${title}`
+      : locale === 'ja'
+        ? `${title}の公式カバー`
+        : `Official cover of ${title}`;
+  const editorialCoverLabel =
+    locale === 'pt-BR'
+      ? `Capa editorial de ${title}`
+      : locale === 'ja'
+        ? `${title}のカバー`
+        : `Editorial cover of ${title}`;
   const [activeSrc, setActiveSrc] = useState<string | null>(coverUrl);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState<boolean>(() =>
@@ -167,7 +181,7 @@ export function GameCover({
           <img
             ref={imgRef}
             src={activeSrc}
-            alt={`Capa oficial de ${title}`}
+            alt={officialCoverAlt}
             referrerPolicy="no-referrer"
             loading="lazy"
             decoding="async"
@@ -189,7 +203,7 @@ export function GameCover({
             compact ? 'p-2.5' : 'p-4 sm:p-5'
           )}
           style={{ backgroundColor: palette.bg, color: palette.ink }}
-          aria-label={`Capa editorial de ${title}`}
+          aria-label={editorialCoverLabel}
         >
           <svg
             viewBox="0 0 240 360"

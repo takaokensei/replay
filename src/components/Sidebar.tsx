@@ -1,20 +1,18 @@
-import { useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowLeftRight,
   Bookmark,
   CheckCircle2,
   ChevronDown,
   CirclePlay,
+  Cloud,
   FolderOpen,
   Gamepad2,
   Heart,
   LayoutGrid,
-  Moon,
   PanelLeftClose,
   PauseCircle,
   Plus,
-  Sun,
   Tv,
   XCircle,
 } from 'lucide-react';
@@ -79,7 +77,7 @@ const STATUS_ITEMS: Array<{
 ];
 
 function getPresetForCollection(id: SidebarCollection): Partial<GameFormInput> {
-  if (id === 'all') return {};
+  if (id === 'all' || id === 'drive') return {};
   if (id === 'favorites') return { isFavorite: true };
   return { status: id as GameStatus };
 }
@@ -92,9 +90,6 @@ export function Sidebar({
   activeCollection,
   onSelectCollection,
   counts,
-  theme,
-  onToggleTheme,
-  onOpenImportExport,
   onOpenNewGameWithPreset,
 }: SidebarProps) {
   const { t, format } = useI18n();
@@ -119,6 +114,7 @@ export function Sidebar({
           <ContextMenuTrigger asChild>
             <motion.button
               type="button"
+              data-testid={`sidebar-collection-${item.id}`}
               whileTap={{ scale: 0.985 }}
               onClick={() => onSelectCollection(item.id)}
               tabIndex={collapsed ? -1 : 0}
@@ -317,7 +313,12 @@ export function Sidebar({
               <p className="px-3 pb-1.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
                 {t.sidebar.librarySection}
               </p>
-              <ul className="space-y-0.5">{LIBRARY_ITEMS.map(renderNavItem)}</ul>
+              <ul className="space-y-0.5">
+                {(activeMediaType === 'anime'
+                  ? [...LIBRARY_ITEMS, { id: 'drive' as const, icon: Cloud }]
+                  : LIBRARY_ITEMS
+                ).map(renderNavItem)}
+              </ul>
             </div>
 
             <div>
@@ -353,8 +354,8 @@ export function Sidebar({
             </div>
           </nav>
 
-          {/* Serene Bottom Utility Strip */}
-          <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4">
+          {/* Serene Bottom Summary Strip */}
+          <div className="flex h-[44px] shrink-0 items-center border-t border-[var(--border-hairline)] px-4">
             <span className="truncate text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
               {activeMediaType === 'anime' ? (
                 <>
@@ -374,46 +375,6 @@ export function Sidebar({
                 </>
               )}
             </span>
-
-            <div className="flex items-center gap-0.5 shrink-0">
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.9 }}
-                onClick={onOpenImportExport}
-                tabIndex={collapsed ? -1 : 0}
-                aria-label={t.sidebar.importExport}
-                title={t.sidebar.importExport}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <ArrowLeftRight className="h-[14.5px] w-[14.5px]" strokeWidth={1.85} />
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.9 }}
-                tabIndex={collapsed ? -1 : 0}
-                onClick={(e: MouseEvent<HTMLButtonElement>) =>
-                  onToggleTheme({
-                    clientX: e.clientX,
-                    clientY: e.clientY,
-                    currentTarget: e.currentTarget,
-                  })
-                }
-                aria-label={
-                  theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode
-                }
-                title={
-                  theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode
-                }
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="h-[14.5px] w-[14.5px]" strokeWidth={1.85} />
-                ) : (
-                  <Moon className="h-[14.5px] w-[14.5px]" strokeWidth={1.85} />
-                )}
-              </motion.button>
-            </div>
           </div>
         </div>
       </div>

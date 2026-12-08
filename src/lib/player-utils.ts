@@ -207,5 +207,89 @@ export function formatCleanEpisodeTitle(
   return cleaned;
 }
 
+export interface VideoStageBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  hasPillarbox: boolean;
+  hasLetterbox: boolean;
+}
 
+/**
+ * Computes the exact rendered picture rectangle inside the player container
+ * so OSD controls, Skip Intro, and subtitles frame the actual anime picture
+ * instead of floating inside black pillarboxes on ultrawide (21:9 / 32:9) monitors.
+ */
+export function computeVideoStageBounds(
+  containerWidth: number,
+  containerHeight: number,
+  videoWidth: number,
+  videoHeight: number,
+  fitMode: 'contain' | 'cover' = 'contain'
+): VideoStageBounds {
+  const safeW = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : 1280;
+  const safeH = Number.isFinite(containerHeight) && containerHeight > 0 ? containerHeight : 720;
 
+  if (fitMode === 'cover') {
+    return {
+      left: 0,
+      top: 0,
+      width: safeW,
+      height: safeH,
+      hasPillarbox: false,
+      hasLetterbox: false,
+    };
+  }
+
+  // Default to standard 16:9 anime frame before metadata arrives so ultrawide never jumps
+  const aspect =
+    Number.isFinite(videoWidth) &&
+    Number.isFinite(videoHeight) &&
+    videoWidth > 0 &&
+    videoHeight > 0
+      ? videoWidth / videoHeight
+      : 16 / 9;
+
+  const containerAspect = safeW / safeH;
+
+  // Within 1.5% tolerance, treat as exact fill
+  if (Math.abs(containerAspect - aspect) <= 0.015) {
+    return {
+      left: 0,
+      top: 0,
+      width: safeW,
+      height: safeH,
+      hasPillarbox: false,
+      hasLetterbox: false,
+    };
+  }
+
+  if (containerAspect > aspect) {
+    // Ultrawide display playing 16:9 / 4:3 -> pillarboxed left & right
+    const renderedWidth = Math.min(safeW, Math.round(safeH * aspect));
+    const left = Math.max(0, Math.round((safeW - renderedWidth) / 2));
+    return {
+      left,
+      top: 0,
+      width: renderedWidth,
+      height: safeH,
+      hasPillarbox: left >= 16,
+      hasLetterbox: false,
+    };
+  }
+
+  // Tall / portrait viewport playing widescreen -> letterboxed top & bottom
+  const renderedHeight = Math.min(safeH, Math.round(safeW / aspect));
+  // Keep vertical HUD comfortable on narrow/portrait screens by ensuring at least 320px height
+  const effectiveHeight = Math.min(safeH, Math.max(renderedHeight, Math.min(safeH, 320)));
+  const top = Math.max(0, Math.round((safeH - effectiveHeight) / 2));
+  return {
+    left: 0,
+    top,
+    width: safeW,
+    height: effectiveHeight,
+    hasPillarbox: false,
+    hasLetterbox: top >= 16,
+  };
+}

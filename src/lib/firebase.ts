@@ -1,5 +1,11 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const GOOGLE_DRIVE_SCOPES = [
@@ -8,6 +14,40 @@ export const GOOGLE_DRIVE_SCOPES = [
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+
+let firestoreInstance: Firestore | null = null;
+try {
+  firestoreInstance = firebaseConfig.firestoreDatabaseId
+    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
+} catch (error) {
+  console.warn('Firestore initialization deferred:', error);
+}
+
+export function getFirestoreDb(): Firestore {
+  if (!firestoreInstance) {
+    firestoreInstance = firebaseConfig.firestoreDatabaseId
+      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(app);
+  }
+  return firestoreInstance;
+}
+
+export const firestore = firestoreInstance;
+
+// Validate Firestore connection on initial boot (ignores expected permission errors on probe doc)
+if (typeof window !== 'undefined' && firestoreInstance) {
+  void getDocFromServer(doc(firestoreInstance, 'test', 'connection')).catch(
+    (error: unknown) => {
+      if (
+        error instanceof Error &&
+        error.message.includes('the client is offline')
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
+    }
+  );
+}
 
 export const googleAuthProvider = new GoogleAuthProvider();
 for (const scope of GOOGLE_DRIVE_SCOPES) {

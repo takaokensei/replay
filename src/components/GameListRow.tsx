@@ -4,13 +4,17 @@ import {
   Copy,
   Eye,
   Filter,
+  Folder,
+  FolderCog,
   Heart,
   MoreHorizontal,
   Pencil,
+  Play,
   Sparkles,
   Star,
   Tag,
   Trash2,
+  Unlink,
 } from 'lucide-react';
 import { GameCover } from '@/src/components/GameCover';
 import {
@@ -43,11 +47,18 @@ import {
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
+interface GameListRowDriveInfo {
+  folderName: string;
+  isExplicitlyLinked: boolean;
+}
+
 interface GameListRowProps {
   game: GameItem;
   index?: number;
   malScore?: number | null;
   highlightMalScore?: boolean;
+  driveMatch?: GameListRowDriveInfo | null;
+  showDriveFolderCaption?: boolean;
   onSelect: (game: GameItem) => void;
   onToggleFavorite: (game: GameItem) => void;
   onEdit?: (game: GameItem) => void;
@@ -58,12 +69,16 @@ interface GameListRowProps {
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
+  onManageDriveFolder?: (game: GameItem, mode: 'watch' | 'browse') => void;
+  onUnlinkDriveFolder?: (game: GameItem) => void;
 }
 
 export const GameListRow = memo(function GameListRow({
   game,
   malScore,
   highlightMalScore = false,
+  driveMatch = null,
+  showDriveFolderCaption = false,
   onSelect,
   onToggleFavorite,
   onEdit,
@@ -71,8 +86,11 @@ export const GameListRow = memo(function GameListRow({
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
+  onManageDriveFolder,
+  onUnlinkDriveFolder,
 }: GameListRowProps) {
-  const { t, format, translateGenre } = useI18n();
+  const { locale, t, format, translateGenre } = useI18n();
+  const isPt = locale === 'pt-BR';
   const [contextMenuMounted, setContextMenuMounted] = useState(false);
   const [dropdownMounted, setDropdownMounted] = useState(false);
   const isAnime = game.mediaType === 'anime';
@@ -126,6 +144,17 @@ export const GameListRow = memo(function GameListRow({
                   ·
                 </span>
                 <span className="tabular-nums">{game.releaseYear}</span>
+                {showDriveFolderCaption && driveMatch && (
+                  <>
+                    <span aria-hidden="true" className="mx-1.5 text-[var(--text-tertiary)]">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[var(--text-tertiary)]">
+                      <Folder className="inline h-3 w-3 shrink-0" strokeWidth={1.85} />
+                      {driveMatch.folderName}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </button>
@@ -141,12 +170,8 @@ export const GameListRow = memo(function GameListRow({
           </div>
 
           {/* Status */}
-          <div className="hidden sm:flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)]">
-            <span
-              aria-hidden="true"
-              className={cn('h-1.5 w-1.5 rounded-full shrink-0', statusInfo.dotClass)}
-            />
-            <span className="truncate">{localizedStatus.shortLabel}</span>
+          <div className={cn('hidden sm:block truncate text-[12.5px]', statusInfo.textClass)}>
+            {localizedStatus.shortLabel}
           </div>
 
           {/* Hours or Episodes */}
@@ -205,7 +230,7 @@ export const GameListRow = memo(function GameListRow({
                 className={cn(
                   'h-4 w-4 transition-colors',
                   game.isFavorite
-                    ? 'fill-[var(--danger)] text-[var(--danger)]'
+                    ? 'fill-[var(--accent)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
                 )}
                 strokeWidth={1.85}
@@ -223,7 +248,7 @@ export const GameListRow = memo(function GameListRow({
                   aria-label={format(t.gameActions.moreActionsFor, {
                     title: game.title,
                   })}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
                 >
                   <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
                 </button>
@@ -260,6 +285,45 @@ export const GameListRow = memo(function GameListRow({
                       {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
                     </span>
                   </DropdownMenuItem>
+                )}
+                {isAnime && onManageDriveFolder && (
+                  <>
+                    <DropdownMenuSeparator />
+                    {driveMatch && (
+                      <DropdownMenuItem
+                        onSelect={() => onManageDriveFolder(game, 'watch')}
+                      >
+                        <Play className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                        <span>{isPt ? 'Assistir no Drive' : 'Watch on Drive'}</span>
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      onSelect={() => onManageDriveFolder(game, 'browse')}
+                    >
+                      <FolderCog className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                      <span>
+                        {driveMatch
+                          ? isPt
+                            ? 'Trocar pasta no Drive…'
+                            : 'Change Drive Folder…'
+                          : isPt
+                            ? 'Vincular pasta do Drive…'
+                            : 'Link Drive Folder…'}
+                      </span>
+                    </DropdownMenuItem>
+                    {driveMatch?.isExplicitlyLinked && onUnlinkDriveFolder && (
+                      <DropdownMenuItem
+                        onSelect={() => onUnlinkDriveFolder(game)}
+                      >
+                        <Unlink className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                        <span>
+                          {isPt
+                            ? 'Desvincular pasta do Drive'
+                            : 'Unlink Drive Folder'}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                  </>
                 )}
                 {onRequestDelete && (
                   <>
@@ -327,13 +391,6 @@ export const GameListRow = memo(function GameListRow({
                 >
                   {GAME_STATUS_LIST.map((status) => (
                     <ContextMenuRadioItem key={status} value={status}>
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'h-1.5 w-1.5 rounded-full shrink-0',
-                          STATUS_META[status].dotClass
-                        )}
-                      />
                       <span>
                         {(isAnime ? t.animeStatuses : t.statuses)[status].label}
                       </span>
@@ -381,6 +438,37 @@ export const GameListRow = memo(function GameListRow({
           <Copy className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
           <span>{t.gameActions.copyTitle}</span>
         </ContextMenuItem>
+        {isAnime && onManageDriveFolder && (
+          <>
+            <ContextMenuSeparator />
+            {driveMatch && (
+              <ContextMenuItem onSelect={() => onManageDriveFolder(game, 'watch')}>
+                <Play className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+                <span>{isPt ? 'Assistir no Drive' : 'Watch on Drive'}</span>
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem onSelect={() => onManageDriveFolder(game, 'browse')}>
+              <FolderCog className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+              <span>
+                {driveMatch
+                  ? isPt
+                    ? 'Trocar pasta no Drive…'
+                    : 'Change Drive Folder…'
+                  : isPt
+                    ? 'Vincular pasta do Drive…'
+                    : 'Link Drive Folder…'}
+              </span>
+            </ContextMenuItem>
+            {driveMatch?.isExplicitlyLinked && onUnlinkDriveFolder && (
+              <ContextMenuItem onSelect={() => onUnlinkDriveFolder(game)}>
+                <Unlink className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+                <span>
+                  {isPt ? 'Desvincular pasta do Drive' : 'Unlink Drive Folder'}
+                </span>
+              </ContextMenuItem>
+            )}
+          </>
+        )}
         {onRequestDelete && (
           <>
             <ContextMenuSeparator />

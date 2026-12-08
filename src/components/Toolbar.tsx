@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownCircle,
@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   EyeOff,
+  Folder,
   Gamepad2,
   Globe,
   Heart,
@@ -50,6 +51,10 @@ import type {
   SidebarCollection,
 } from '@/src/lib/games-logic';
 import type { AppLocale } from '@/src/lib/i18n';
+import type {
+  UnifiedSearchHit,
+  UnifiedSearchResults,
+} from '@/src/lib/unified-search';
 import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE, APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
@@ -85,12 +90,16 @@ interface ToolbarProps {
   onSignOut: () => void;
   onSelectCollection: (collection: SidebarCollection) => void;
   selectedGame: GameItem | null;
+  profileOpen?: boolean;
+  onCloseProfile?: () => void;
   onBackToLibrary: () => void;
   onToggleFavoriteSelected?: () => void;
   onEditSelected?: () => void;
   onRequestDeleteSelected?: () => void;
   updateAvailableVersion?: string | null;
   onCheckForUpdates?: () => void;
+  unifiedSearchResults?: UnifiedSearchResults;
+  onSelectSearchHit?: (hit: UnifiedSearchHit) => void;
 }
 
 export function Toolbar({
@@ -121,22 +130,54 @@ export function Toolbar({
   onSignOut,
   onSelectCollection,
   selectedGame,
+  profileOpen = false,
+  onCloseProfile,
   onBackToLibrary,
   onToggleFavoriteSelected,
   onEditSelected,
   onRequestDeleteSelected,
   updateAvailableVersion,
   onCheckForUpdates,
+  unifiedSearchResults,
+  onSelectSearchHit,
 }: ToolbarProps) {
   const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
     useI18n();
   const isPt = locale === 'pt-BR';
   const [detailScrolled, setDetailScrolled] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeHitIndex, setActiveHitIndex] = useState(0);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Apple HIG Liquid Glass Scroll Edge Effect: keep detail header pure over hero at y=0,
+  const flatHits = unifiedSearchResults?.flat ?? [];
+  const showSearchPopover =
+    searchOpen &&
+    searchQuery.trim().length >= 2 &&
+    Boolean(onSelectSearchHit) &&
+    flatHits.length > 0;
+
+  useEffect(() => {
+    setActiveHitIndex(0);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [searchOpen]);
+
+  // Apple HIG Liquid Glass Scroll Edge Effect: keep detail/profile header pure over hero at y=0,
   // and fade in a calm top scrim once scrolling past the hero banner so pills never collide with content.
   useEffect(() => {
-    if (!selectedGame) {
+    if (!selectedGame && !profileOpen) {
       setDetailScrolled(false);
       return;
     }
@@ -151,57 +192,10 @@ export function Toolbar({
     readScroll();
     window.addEventListener('scroll', readScroll, { passive: true });
     return () => window.removeEventListener('scroll', readScroll);
-  }, [selectedGame]);
+  }, [selectedGame, profileOpen]);
 
   const collectionLabels =
     activeMediaType === 'anime' ? t.animeCollections : t.collections;
-
-  const renderLanguagePicker = (className?: string) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          data-testid="language-switcher-trigger"
-          aria-label={`${t.toolbar.language}: ${localeDescriptor.nativeName}`}
-          title={`${t.toolbar.language}: ${localeDescriptor.nativeName}`}
-          className={cn(
-            'replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer shrink-0',
-            className
-          )}
-        >
-          <Globe className="h-[14.5px] w-[14.5px] text-[var(--text-secondary)]" strokeWidth={1.85} />
-          <span className="tabular-nums tracking-[0.02em]">
-            {localeDescriptor.shortCode}
-          </span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="min-w-[208px] max-h-[300px] overflow-y-auto"
-      >
-        <div className="px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-tertiary)]">
-          {t.toolbar.language}
-        </div>
-        <DropdownMenuRadioGroup
-          value={locale}
-          onValueChange={(value) => setLocale(value as AppLocale)}
-        >
-          {supportedLocales.map((item) => (
-            <DropdownMenuRadioItem
-              key={item.code}
-              value={item.code}
-              data-testid={`locale-option-${item.code}`}
-            >
-              <span className="flex-1 truncate">{item.nativeName}</span>
-              <span className="text-[11px] opacity-60 tabular-nums">
-                {item.shortCode}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 
   const renderAccountMenu = () => (
     <DropdownMenu>
@@ -393,7 +387,7 @@ export function Toolbar({
           )}
           style={{
             background:
-              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 82%, transparent) 58%, transparent 100%)',
+              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 95%, transparent) 66%, transparent 100%)',
           }}
         />
         <div
@@ -432,10 +426,8 @@ export function Toolbar({
             </motion.button>
           </div>
 
-          {/* Floating Liquid Glass Action Group + Language Switcher */}
+          {/* Floating Liquid Glass Action Group */}
           <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-            {renderLanguagePicker('hidden sm:inline-flex')}
-
             <div className="replay-glass-pill flex h-[38px] items-center gap-0.5 rounded-full p-1 shrink-0">
               <button
                 type="button"
@@ -463,7 +455,7 @@ export function Toolbar({
                     className={cn(
                       'h-[16px] w-[16px] transition-colors',
                       selectedGame.isFavorite
-                        ? 'fill-[var(--danger)] text-[var(--danger)]'
+                        ? 'fill-[var(--accent)] text-[var(--accent)]'
                         : 'text-[var(--text-primary)]/80'
                     )}
                     strokeWidth={1.9}
@@ -532,6 +524,66 @@ export function Toolbar({
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  // Full-Page Profile View: Borderless Floating Liquid Glass Header over Profile Hero
+  if (profileOpen) {
+    return (
+      <header className="sticky top-0 z-30 -mb-[72px] min-h-[72px] pt-[env(safe-area-inset-top,0px)] pointer-events-none">
+        <div
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-x-0 top-0 h-[84px] transition-opacity duration-200 ease-out',
+            detailScrolled ? 'opacity-100' : 'opacity-0'
+          )}
+          style={{
+            background:
+              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 95%, transparent) 66%, transparent 100%)',
+          }}
+        />
+        <div
+          data-tauri-drag-region
+          className="relative mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2.5"
+        >
+          <div className="pointer-events-auto flex items-center gap-2 min-w-0">
+            <AnimatePresence initial={false}>
+              {sidebarCollapsed && (
+                <motion.button
+                  key="expand-sidebar-profile"
+                  type="button"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.18, ease: APPLE_EASE }}
+                  whileTap={{ scale: 0.94 }}
+                  onClick={onToggleSidebar}
+                  aria-label={t.sidebar.expandSidebar}
+                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
+                >
+                  <SidebarToggleIcon collapsed />
+                </motion.button>
+              )}
+            </AnimatePresence>
+
+            <motion.button
+              type="button"
+              data-testid="profile-back-to-library"
+              whileTap={{ scale: 0.96, x: -2 }}
+              onClick={onCloseProfile ?? onBackToLibrary}
+              className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1 rounded-full pl-2.5 pr-4 text-[13.5px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.3} />
+              <span>{t.toolbar.backToLibrary}</span>
+            </motion.button>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            {renderAccountMenu()}
           </div>
         </div>
       </header>
@@ -671,8 +723,11 @@ export function Toolbar({
             </button>
           </div>
 
-          {/* Floating Liquid Glass Search Capsule */}
-          <div className="relative hidden md:block md:w-[210px] lg:w-[248px] xl:w-[290px]">
+          {/* Floating Liquid Glass Search Capsule + Calm Spotlight Jump Popover */}
+          <div
+            ref={searchContainerRef}
+            className="relative hidden md:block md:w-[210px] lg:w-[248px] xl:w-[290px]"
+          >
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-tertiary)]"
               strokeWidth={1.9}
@@ -680,20 +735,63 @@ export function Toolbar({
             <input
               ref={searchInputRef}
               type="search"
+              role="combobox"
+              aria-expanded={showSearchPopover}
+              aria-controls="replay-unified-search-listbox"
+              aria-autocomplete="list"
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                onSearchChange(e.target.value);
+                setSearchOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (!showSearchPopover) {
+                  if (e.key === 'Escape' && searchQuery) {
+                    e.preventDefault();
+                    onSearchChange('');
+                  }
+                  return;
+                }
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveHitIndex((prev) =>
+                    flatHits.length > 0 ? (prev + 1) % flatHits.length : 0
+                  );
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveHitIndex((prev) =>
+                    flatHits.length > 0
+                      ? (prev - 1 + flatHits.length) % flatHits.length
+                      : 0
+                  );
+                } else if (e.key === 'Enter') {
+                  const hit = flatHits[activeHitIndex];
+                  if (hit && onSelectSearchHit) {
+                    e.preventDefault();
+                    setSearchOpen(false);
+                    onSelectSearchHit(hit);
+                  }
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSearchOpen(false);
+                }
+              }}
               placeholder={
                 activeMediaType === 'anime'
                   ? t.media.searchAnimePlaceholder
                   : t.toolbar.searchPlaceholder
               }
               aria-label={t.toolbar.searchAria}
-              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
+              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button
                 type="button"
-                onClick={() => onSearchChange('')}
+                onClick={() => {
+                  onSearchChange('');
+                  setSearchOpen(false);
+                }}
                 aria-label={t.toolbar.clearSearch}
                 className="absolute right-2.5 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
@@ -707,6 +805,203 @@ export function Toolbar({
                 ⌘K
               </kbd>
             )}
+
+            <AnimatePresence>
+              {showSearchPopover && unifiedSearchResults && onSelectSearchHit && (
+                <motion.div
+                  id="replay-unified-search-listbox"
+                  role="listbox"
+                  data-testid="unified-search-popover"
+                  initial={{ opacity: 0, y: -4, scale: 0.985 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -3, scale: 0.99 }}
+                  transition={{ duration: 0.16, ease: APPLE_EASE }}
+                  className="replay-glass-popover absolute right-0 top-[calc(100%+8px)] z-50 w-[340px] sm:w-[376px] max-h-[420px] overflow-y-auto rounded-[16px] p-1.5"
+                >
+                  {unifiedSearchResults.titles.length > 0 && (
+                    <div className="py-1">
+                      <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+                        {isPt ? 'Biblioteca' : 'Library'}
+                      </div>
+                      {unifiedSearchResults.titles.map((hit) => {
+                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const active = flatIdx === activeHitIndex;
+                        return (
+                          <button
+                            key={hit.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            data-testid={`unified-search-hit-${hit.id}`}
+                            onMouseEnter={() => setActiveHitIndex(flatIdx)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSearchOpen(false);
+                              onSelectSearchHit(hit);
+                            }}
+                            className={cn(
+                              'flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                              active
+                                ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            )}
+                          >
+                            {hit.item.coverUrl ? (
+                              <img
+                                src={hit.item.coverUrl}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="h-9 w-6 shrink-0 rounded-[4px] object-cover ring-1 ring-inset ring-[var(--cover-ring)]"
+                              />
+                            ) : (
+                              <span className="flex h-9 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--bg-subtle)] text-[var(--text-tertiary)]">
+                                {hit.mediaType === 'anime' ? (
+                                  <Tv className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Gamepad2 className="h-3.5 w-3.5" />
+                                )}
+                              </span>
+                            )}
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-medium">
+                                {hit.item.title}
+                              </span>
+                              <span className="block truncate text-[11.5px] text-[var(--text-secondary)]">
+                                {hit.mediaType === 'anime'
+                                  ? t.media.anime
+                                  : t.media.games}
+                                {' · '}
+                                {hit.item.developer}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {unifiedSearchResults.characters.length > 0 && (
+                    <div
+                      className={cn(
+                        'py-1',
+                        unifiedSearchResults.titles.length > 0 &&
+                          'mt-1 border-t border-[var(--border-hairline)] pt-2'
+                      )}
+                    >
+                      <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+                        {isPt ? 'Personagens favoritos' : 'Favorite Characters'}
+                      </div>
+                      {unifiedSearchResults.characters.map((hit) => {
+                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const active = flatIdx === activeHitIndex;
+                        return (
+                          <button
+                            key={hit.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            data-testid={`unified-search-hit-${hit.id}`}
+                            onMouseEnter={() => setActiveHitIndex(flatIdx)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSearchOpen(false);
+                              onSelectSearchHit(hit);
+                            }}
+                            className={cn(
+                              'flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                              active
+                                ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            )}
+                          >
+                            <span className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-subtle)] text-[var(--text-tertiary)] ring-1 ring-inset ring-[var(--cover-ring)]">
+                              <UserIcon className="h-3.5 w-3.5" />
+                              {hit.character.imageUrl && (
+                                <img
+                                  src={hit.character.imageUrl}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                  }}
+                                  className="absolute inset-0 h-full w-full object-cover object-top"
+                                />
+                              )}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-medium">
+                                {hit.character.name}
+                              </span>
+                              {hit.character.animeTitle && (
+                                <span className="block truncate text-[11.5px] text-[var(--text-secondary)]">
+                                  {hit.character.animeTitle}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {unifiedSearchResults.driveFolders.length > 0 && (
+                    <div
+                      className={cn(
+                        'py-1',
+                        (unifiedSearchResults.titles.length > 0 ||
+                          unifiedSearchResults.characters.length > 0) &&
+                          'mt-1 border-t border-[var(--border-hairline)] pt-2'
+                      )}
+                    >
+                      <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+                        {isPt ? 'Pastas do Google Drive' : 'Google Drive Folders'}
+                      </div>
+                      {unifiedSearchResults.driveFolders.map((hit) => {
+                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const active = flatIdx === activeHitIndex;
+                        return (
+                          <button
+                            key={hit.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            data-testid={`unified-search-hit-${hit.id}`}
+                            onMouseEnter={() => setActiveHitIndex(flatIdx)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSearchOpen(false);
+                              onSelectSearchHit(hit);
+                            }}
+                            className={cn(
+                              'flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                              active
+                                ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            )}
+                          >
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--bg-subtle)] text-[var(--accent)]">
+                              <Folder className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-medium">
+                                {hit.folder.name}
+                              </span>
+                              <span className="block truncate text-[11.5px] text-[var(--text-secondary)]">
+                                {hit.matchedAnime
+                                  ? hit.matchedAnime.title
+                                  : isPt
+                                    ? 'Abrir coleção No Drive'
+                                    : 'Open In Drive collection'}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Luminous Apple Blue Primary Action Capsule */}
@@ -722,9 +1017,6 @@ export function Toolbar({
             </span>
             <span className="sm:hidden">{t.toolbar.newGameShort}</span>
           </motion.button>
-
-          {/* Compact Liquid Glass Language Switcher (Desktop/Tablet) */}
-          {renderLanguagePicker('hidden sm:inline-flex')}
 
           {/* Circular Liquid Glass Account & Preferences Avatar */}
           {renderAccountMenu()}

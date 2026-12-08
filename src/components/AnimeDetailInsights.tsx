@@ -69,7 +69,7 @@ function CharacterPortrait({
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover object-top transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+            className="replay-group-hover-zoom h-full w-full object-cover object-top transition-transform duration-200 ease-out"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-[15px] font-semibold tracking-tight text-[var(--text-tertiary)]">
@@ -79,7 +79,7 @@ function CharacterPortrait({
         {isFavorited && (
           <span
             aria-hidden="true"
-            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-[#FF453A] backdrop-blur-xs"
+            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-[var(--accent)] backdrop-blur-xs"
           >
             <Heart className="h-3 w-3 fill-current" />
           </span>

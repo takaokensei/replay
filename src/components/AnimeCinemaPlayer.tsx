@@ -68,6 +68,7 @@ import {
   clampVolume,
   computeSeekTarget,
   computeTimelinePercent,
+  computeVideoStageBounds,
   formatCleanEpisodeTitle,
   formatRemainingTime,
   formatVideoTime,
@@ -243,6 +244,55 @@ export function AnimeCinemaPlayer({
   );
   const [showRemaining, setShowRemaining] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Track viewport & intrinsic video aspect ratio so OSD hugs the actual rendered picture on 21:9/32:9 ultrawide displays
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 720 }
+  );
+  const [videoIntrinsicSize, setVideoIntrinsicSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
+
+  useEffect(() => {
+    if (!open) return;
+    const node = stageRef.current;
+    if (!node) return;
+    const syncSize = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height }
+        );
+      }
+    };
+    syncSize();
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null;
+    observer?.observe(node);
+    window.addEventListener('resize', syncSize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncSize);
+    };
+  }, [open]);
+
+  const videoStageBounds = useMemo(
+    () =>
+      computeVideoStageBounds(
+        stageSize.width,
+        stageSize.height,
+        videoIntrinsicSize.width,
+        videoIntrinsicSize.height,
+        videoFitMode
+      ),
+    [stageSize.width, stageSize.height, videoIntrinsicSize.width, videoIntrinsicSize.height, videoFitMode]
+  );
 
   // Sync preferences when profile switches or preferences dialog updated them before player opened
   useEffect(() => {
@@ -1621,7 +1671,7 @@ export function AnimeCinemaPlayer({
         }
       }}
       className={cn(
-        'fixed inset-0 z-[75] pointer-events-auto flex flex-col overflow-hidden bg-black text-white select-none',
+        'fixed inset-0 z-[140] pointer-events-auto flex flex-col overflow-hidden bg-black text-white select-none',
         !osdVisible && isPlaying && isNativeOsdMode && 'cursor-none'
       )}
     >
@@ -1636,7 +1686,10 @@ export function AnimeCinemaPlayer({
       />
 
       {/* Main Video / Cloud Embed Viewport */}
-      <div className="relative flex-1 w-full h-full overflow-hidden bg-black">
+      <div
+        ref={stageRef}
+        className="relative flex-1 w-full h-full overflow-hidden bg-black"
+      >
         {loadingStream ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-white/75">
             <Loader2 className="h-8 w-8 animate-spin text-white/90" />
@@ -1697,6 +1750,9 @@ export function AnimeCinemaPlayer({
             }}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
+              if (v.videoWidth > 0 && v.videoHeight > 0) {
+                setVideoIntrinsicSize({ width: v.videoWidth, height: v.videoHeight });
+              }
               const nativeDur =
                 Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
               if (playbackMode !== 'transcode' && nativeDur > 0) {
@@ -1826,6 +1882,18 @@ export function AnimeCinemaPlayer({
           />
         ) : null}
 
+        {/* Stage-Locked OSD Layer: aligns all HUD controls & subtitles inside the actual rendered video picture on ultrawide displays */}
+        <div
+          data-testid="cinema-osd-stage"
+          data-pillarboxed={videoStageBounds.hasPillarbox ? 'true' : 'false'}
+          style={{
+            left: `${videoStageBounds.left}px`,
+            top: `${videoStageBounds.top}px`,
+            width: `${videoStageBounds.width}px`,
+            height: `${videoStageBounds.height}px`,
+          }}
+          className="pointer-events-none absolute z-10 overflow-visible"
+        >
         {/* Measured Cinema Contrast Scrims (Soft & Non-muddy) */}
         <div
           aria-hidden="true"
@@ -1898,7 +1966,7 @@ export function AnimeCinemaPlayer({
           className={cn(
             'absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-7 sm:pt-6 transition-[opacity,transform] duration-200 ease-out',
             osdVisible
-              ? 'opacity-100 translate-y-0'
+              ? 'pointer-events-auto opacity-100 translate-y-0'
               : 'pointer-events-none opacity-0 -translate-y-2'
           )}
         >
@@ -2069,7 +2137,7 @@ export function AnimeCinemaPlayer({
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
               animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
-              className="replay-cinema-glass absolute left-1/2 top-20 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-full py-1.5 pl-4 pr-2 text-[12.5px] text-white"
+              className="replay-cinema-glass pointer-events-auto absolute left-1/2 top-20 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-full py-1.5 pl-4 pr-2 text-[12.5px] text-white"
             >
               <span className="tabular-nums text-white/90">
                 {interpolate(t.cinemaPlayer.resumedFrom, {
@@ -2232,7 +2300,7 @@ export function AnimeCinemaPlayer({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 z-25 flex items-center justify-center bg-black/70 p-6"
+              className="pointer-events-auto absolute inset-0 z-25 flex items-center justify-center bg-black/70 p-6"
             >
               <div className="replay-cinema-popover w-full max-w-[380px] rounded-2xl p-6 text-center space-y-4">
                 <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white/90">
@@ -2334,7 +2402,7 @@ export function AnimeCinemaPlayer({
               }
               onClick={() => seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`)}
               data-testid="cinema-skip-intro-button"
-              className="replay-cinema-glass absolute right-5 bottom-[152px] sm:right-10 sm:bottom-[158px] z-20 inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white transition-colors hover:bg-white hover:text-black cursor-pointer"
+              className="replay-cinema-glass pointer-events-auto absolute right-4 bottom-[148px] sm:right-7 sm:bottom-[156px] z-20 inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white transition-colors hover:bg-white hover:text-black cursor-pointer"
             >
               <span>{t.cinemaPlayer.skipIntro}</span>
               <FastForward className="h-4 w-4" strokeWidth={2.1} />
@@ -2362,7 +2430,7 @@ export function AnimeCinemaPlayer({
                   : { duration: 0.22, ease: APPLE_EASE }
               }
               data-testid="cinema-up-next-card"
-              className="replay-cinema-popover absolute right-5 bottom-[152px] sm:right-10 sm:bottom-[158px] z-20 w-[332px] max-w-[88vw] rounded-2xl p-4 text-left space-y-3.5"
+              className="replay-cinema-popover pointer-events-auto absolute right-4 bottom-[148px] sm:right-7 sm:bottom-[156px] z-20 w-[332px] max-w-[88vw] rounded-2xl p-4 text-left space-y-3.5"
             >
               <div className="flex items-start gap-3">
                 {coverUrl && (
@@ -2441,9 +2509,9 @@ export function AnimeCinemaPlayer({
               scheduleOsdHide(isPlaying);
             }}
             className={cn(
-              'absolute inset-x-0 bottom-0 z-30 mx-auto max-w-[1360px] px-4 pb-5 pt-3 sm:px-9 sm:pb-7 transition-[opacity,transform] duration-200 ease-out space-y-3',
+              'absolute inset-x-0 bottom-0 z-30 px-4 pb-5 pt-3 sm:px-7 sm:pb-7 transition-[opacity,transform] duration-200 ease-out space-y-3',
               osdVisible
-                ? 'opacity-100 translate-y-0'
+                ? 'pointer-events-auto opacity-100 translate-y-0'
                 : 'pointer-events-none opacity-0 translate-y-2'
             )}
           >
@@ -2685,10 +2753,10 @@ export function AnimeCinemaPlayer({
                 <span
                   style={{ left: `${progressPercent}%` }}
                   className={cn(
-                    'pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.65)] transition-transform duration-150',
+                    'pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.65)] transition-[transform,opacity] duration-150 ease-out',
                     isScrubbing
-                      ? 'scale-110'
-                      : 'scale-0 group-hover/scrub:scale-100'
+                      ? 'scale-110 opacity-100'
+                      : 'scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100'
                   )}
                 />
               </div>
@@ -2709,6 +2777,7 @@ export function AnimeCinemaPlayer({
             </div>
           </div>
         )}
+        </div>
 
         {/* Slide-Over Liquid Glass Episodes Shelf (Apple TV+ Style with Artwork & Per-Episode Progress) */}
         <AnimatePresence>

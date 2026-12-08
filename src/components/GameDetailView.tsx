@@ -944,13 +944,6 @@ export function GameDetailView({
                     >
                       {GAME_STATUS_LIST.map((status) => (
                         <ContextMenuRadioItem key={status} value={status}>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'h-1.5 w-1.5 rounded-full shrink-0',
-                              STATUS_META[status].dotClass
-                            )}
-                          />
                           <span>{statusLabels[status].label}</span>
                         </ContextMenuRadioItem>
                       ))}
@@ -1632,7 +1625,7 @@ export function GameDetailView({
                                 type="button"
                                 onClick={() => void handleDeleteSession(entry.id)}
                                 aria-label={t.detail.removeSessionAria}
-                                className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-all cursor-pointer"
+                                className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -2257,6 +2250,9 @@ export function GameDetailView({
           onOpenChange={setWatchModalOpen}
           animeKey={animeDriveKey}
           animeTitle={game.title}
+          alternateTitles={
+            animeDetails?.nativeTitle ? [animeDetails.nativeTitle] : undefined
+          }
           coverUrl={game.coverUrl}
           episodesWatched={game.episodesWatched ?? 0}
           totalEpisodes={

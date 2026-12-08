@@ -412,7 +412,7 @@ export function MediaWallpaperGalleryDialog({
                     <div
                       key={item.id + item.url}
                       className={cn(
-                        'group overflow-hidden rounded-2xl border bg-[var(--bg-subtle)]/40 transition-all',
+                        'group overflow-hidden rounded-2xl border bg-[var(--bg-subtle)]/40 transition-[border-color,box-shadow] duration-150',
                         isBannerActive
                           ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30'
                           : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]'

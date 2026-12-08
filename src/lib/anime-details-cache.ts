@@ -197,6 +197,29 @@ export function getAllCachedAnimeBanners(
   return banners;
 }
 
+/**
+ * Returns cached alternative/native titles per MAL ID so the Drive folder matcher
+ * can link English, Romaji, or Japanese folder names without extra network requests.
+ */
+export function getCachedAnimeAlternateTitlesMap(
+  storage?: StorageLike | null
+): Record<string, string[]> {
+  hydrateFromStorage(storage);
+  const now = Date.now();
+  const map: Record<string, string[]> = {};
+  for (const [malId, entry] of detailsCache.entries()) {
+    if (entry.expiresAt <= now) continue;
+    const alts: string[] = [];
+    if (entry.details.nativeTitle?.trim()) {
+      alts.push(entry.details.nativeTitle.trim());
+    }
+    if (alts.length > 0) {
+      map[malId] = alts;
+    }
+  }
+  return map;
+}
+
 export interface CachedAnimeCharacterAvatar {
   id: string;
   name: string;

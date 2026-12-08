@@ -251,6 +251,9 @@ export function ProfileSwitcherModal({
 
   const [mode, setMode] = useState<ProfileHubMode>(initialMode);
   const [editorReturnMode, setEditorReturnMode] = useState<'switcher' | 'preferences'>('switcher');
+  const [preferencesReturnTarget, setPreferencesReturnTarget] = useState<'switcher' | 'close'>(
+    initialMode === 'switcher' ? 'switcher' : 'close'
+  );
   const [activeTab, setActiveTab] = useState<PreferencesTab>('profile');
   const [editingProfileId, setEditingProfileId] = useState<string>(
     activeProfile.id
@@ -358,6 +361,7 @@ export function ProfileSwitcherModal({
     if (!justOpened) return;
     setMode(initialMode);
     setEditorReturnMode(initialMode);
+    setPreferencesReturnTarget(initialMode === 'switcher' ? 'switcher' : 'close');
     setEditingProfileId(activeProfile.id);
     setSelectingProfileId(null);
     setMalSyncStatus(null);
@@ -389,6 +393,14 @@ export function ProfileSwitcherModal({
     setPlayerPrefs(loadPlayerPreferences(undefined, editingProfile.id));
   }, [editingProfile]);
 
+  const handleClosePreferences = useCallback(() => {
+    if (preferencesReturnTarget === 'switcher') {
+      setMode('switcher');
+      return;
+    }
+    onClose();
+  }, [preferencesReturnTarget, onClose]);
+
   // Keyboard & Android TV D-Pad navigation
   useEffect(() => {
     if (!open) return;
@@ -397,6 +409,13 @@ export function ProfileSwitcherModal({
         event.preventDefault();
         if (mode === 'create-profile' || mode === 'edit-profile') {
           setMode(editorReturnMode);
+          return;
+        }
+        if (mode === 'preferences') {
+          handleClosePreferences();
+          return;
+        }
+        if (mode === 'switcher' && isStartupLaunch) {
           return;
         }
         onClose();
@@ -436,6 +455,8 @@ export function ProfileSwitcherModal({
     open,
     mode,
     editorReturnMode,
+    isStartupLaunch,
+    handleClosePreferences,
     profiles,
     focusedSwitcherIndex,
     triggerSelectProfile,
@@ -831,6 +852,7 @@ export function ProfileSwitcherModal({
                       type="button"
                       onClick={() => {
                         setEditingProfileId(activeProfile.id);
+                        setPreferencesReturnTarget('switcher');
                         setMode('preferences');
                       }}
                       data-testid="open-preferences-from-switcher"
@@ -1086,8 +1108,16 @@ export function ProfileSwitcherModal({
 
                     <button
                       type="button"
-                      onClick={onClose}
-                      aria-label={isPt ? 'Fechar' : 'Close'}
+                      onClick={handleClosePreferences}
+                      aria-label={
+                        preferencesReturnTarget === 'switcher'
+                          ? isPt
+                            ? 'Voltar aos perfis'
+                            : 'Back to profiles'
+                          : isPt
+                            ? 'Fechar'
+                            : 'Close'
+                      }
                       className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <X className="h-4 w-4" />
@@ -1194,8 +1224,25 @@ export function ProfileSwitcherModal({
 
                     <button
                       type="button"
-                      onClick={onClose}
-                      aria-label={isPt ? 'Fechar' : 'Close'}
+                      onClick={handleClosePreferences}
+                      aria-label={
+                        preferencesReturnTarget === 'switcher'
+                          ? isPt
+                            ? 'Voltar aos perfis'
+                            : 'Back to profiles'
+                          : isPt
+                            ? 'Fechar'
+                            : 'Close'
+                      }
+                      title={
+                        preferencesReturnTarget === 'switcher'
+                          ? isPt
+                            ? 'Voltar para seleção de perfis'
+                            : 'Back to profile selection'
+                          : isPt
+                            ? 'Fechar preferências'
+                            : 'Close preferences'
+                      }
                       data-testid="close-preferences-hub"
                       className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >

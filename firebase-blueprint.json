@@ -1,0 +1,67 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Authenticated user's synchronized REPLAY workspace metadata: viewing profiles, favorite characters per profile, explicit Google Drive folder links, and indexed Drive root snapshots.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "activeProfileId": {
+          "type": "string",
+          "description": "Currently selected REPLAY profile identifier.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Bounded list of up to 6 REPLAY user profiles."
+        },
+        "favoriteCharactersByProfile": {
+          "type": "object",
+          "description": "Map of profileId to up to 10 favorite anime characters."
+        },
+        "driveLinks": {
+          "type": "object",
+          "description": "Map of animeDriveKey (e.g. mal-52991) to explicit LinkedDriveSource metadata."
+        },
+        "driveIndexByProfile": {
+          "type": "object",
+          "description": "Map of profileId to indexed Google Drive root folder snapshot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace document was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest workspace update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "activeProfileId",
+        "profiles",
+        "favoriteCharactersByProfile",
+        "driveLinks",
+        "driveIndexByProfile",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Private owner-only workspace document storing profiles, favorite characters, and Google Drive folder links."
+    }
+  }
+}

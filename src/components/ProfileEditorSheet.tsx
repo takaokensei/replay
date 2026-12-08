@@ -275,7 +275,7 @@ export function ProfileEditorSheet({
           : { opacity: 0, scale: 0.97, y: 8 }
       }
       transition={{ duration: 0.24, ease: EASE_OUT }}
-      className="relative z-10 mx-3 flex h-[min(86dvh,640px)] w-full max-w-[920px] flex-col overflow-hidden rounded-[26px] border border-white/[0.12] bg-[#141518] text-white shadow-[0_36px_100px_rgba(0,0,0,0.62)] md:flex-row"
+      className="relative z-10 mx-3 flex h-[min(86dvh,640px)] w-full max-w-[920px] flex-col overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.28)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.62)] md:flex-row"
     >
       {/* Hidden File Inputs */}
       <input
@@ -355,9 +355,9 @@ export function ProfileEditorSheet({
       </div>
 
       {/* RIGHT SPLIT PANE: Calm Apple-Style Grouped Form & Sub-Pickers */}
-      <div className="flex min-h-0 flex-1 flex-col bg-[#16171A]">
+      <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg-surface)]">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6 py-4">
           <div className="flex min-w-0 items-center gap-2">
             {subView !== 'main' && (
               <button
@@ -368,12 +368,12 @@ export function ProfileEditorSheet({
                 }}
                 aria-label={isPt ? 'Voltar' : 'Back'}
                 data-testid="profile-editor-back"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <ChevronLeft className="h-4.5 w-4.5" strokeWidth={2.2} />
               </button>
             )}
-            <h2 className="apple-display truncate text-[21px] font-semibold tracking-[-0.02em] text-white">
+            <h2 className="apple-display truncate text-[21px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
               {subView === 'avatar'
                 ? isPt
                   ? 'Escolher avatar'
@@ -397,7 +397,7 @@ export function ProfileEditorSheet({
             onClick={onCancel}
             aria-label={isPt ? 'Fechar' : 'Close'}
             data-testid="profile-editor-close"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -422,8 +422,8 @@ export function ProfileEditorSheet({
                 className="space-y-3"
               >
                 {/* Row 1: Profile Name */}
-                <label className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.045] px-4 py-3.5 transition-colors focus-within:border-[#0A84FF] focus-within:bg-white/[0.065]">
-                  <span className="shrink-0 text-[14px] font-medium text-white/90">
+                <label className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 transition-colors focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-subtle)]">
+                  <span className="shrink-0 text-[14px] font-medium text-[var(--text-primary)]">
                     {isPt ? 'Nome do perfil' : 'Profile name'}
                   </span>
                   <input
@@ -440,7 +440,7 @@ export function ProfileEditorSheet({
                     }}
                     placeholder={isPt ? 'Ex: Sala TV' : 'e.g. Living Room'}
                     data-testid="profile-editor-name-input"
-                    className="w-full min-w-0 bg-transparent text-right text-[14px] font-medium text-white placeholder:text-white/35 focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-right text-[14px] font-medium text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
                   />
                 </label>
 
@@ -449,13 +449,13 @@ export function ProfileEditorSheet({
                   type="button"
                   onClick={() => setSubView('avatar')}
                   data-testid="profile-editor-open-avatar"
-                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.045] px-4 py-3.5 text-left transition-colors hover:border-white/[0.16] hover:bg-white/[0.075] cursor-pointer"
+                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
-                  <span className="text-[14px] font-medium text-white/90">
+                  <span className="text-[14px] font-medium text-[var(--text-primary)]">
                     {isPt ? 'Mudar avatar' : 'Change avatar'}
                   </span>
                   <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="truncate max-w-[150px] text-[13px] text-white/55">
+                    <span className="truncate max-w-[150px] text-[13px] text-[var(--text-secondary)]">
                       {avatarSummaryLabel}
                     </span>
                     {avatarUrl ? (
@@ -463,11 +463,11 @@ export function ProfileEditorSheet({
                         src={avatarUrl}
                         alt=""
                         referrerPolicy="no-referrer"
-                        className="h-7 w-7 shrink-0 rounded-full object-cover object-top ring-1 ring-white/20"
+                        className="h-7 w-7 shrink-0 rounded-full object-cover object-top ring-1 ring-[var(--cover-ring)]"
                       />
                     ) : (
                       <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ring-1 ring-white/20"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ring-1 ring-[var(--cover-ring)]"
                         style={{
                           backgroundColor: activePresetMeta.bg,
                           color: activePresetMeta.fg,
@@ -476,7 +476,7 @@ export function ProfileEditorSheet({
                         {getProfileInitials(previewName)}
                       </span>
                     )}
-                    <ChevronRight className="h-4 w-4 shrink-0 text-white/40" />
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-tertiary)]" />
                   </span>
                 </button>
 
@@ -485,24 +485,24 @@ export function ProfileEditorSheet({
                   type="button"
                   onClick={() => setSubView('wallpaper')}
                   data-testid="profile-editor-open-wallpaper"
-                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.045] px-4 py-3.5 text-left transition-colors hover:border-white/[0.16] hover:bg-white/[0.075] cursor-pointer"
+                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
-                  <span className="text-[14px] font-medium text-white/90">
+                  <span className="text-[14px] font-medium text-[var(--text-primary)]">
                     {isPt ? 'Mudar papel de parede' : 'Change wallpaper'}
                   </span>
                   <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="truncate max-w-[150px] text-[13px] text-white/55">
+                    <span className="truncate max-w-[150px] text-[13px] text-[var(--text-secondary)]">
                       {wallpaperSummaryLabel}
                     </span>
                     <span
-                      className="h-7 w-11 shrink-0 rounded-lg bg-cover bg-center ring-1 ring-white/20"
+                      className="h-7 w-11 shrink-0 rounded-lg bg-cover bg-center ring-1 ring-[var(--cover-ring)]"
                       style={{
                         backgroundImage: wallpaperUrl
                           ? `url("${wallpaperUrl}")`
                           : getWallpaperPresetCss(wallpaperPreset),
                       }}
                     />
-                    <ChevronRight className="h-4 w-4 shrink-0 text-white/40" />
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-tertiary)]" />
                   </span>
                 </button>
               </motion.div>
@@ -524,8 +524,8 @@ export function ProfileEditorSheet({
                 {/* Favorite Characters (MAL Top-10 & Library Favorites) */}
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-white/80">
-                      <Heart className="h-3.5 w-3.5 text-[#FF453A]" />
+                    <p className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <Heart className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
                       <span>
                         {isPt
                           ? 'Seus personagens favoritos'
@@ -536,7 +536,7 @@ export function ProfileEditorSheet({
                       <button
                         type="button"
                         onClick={onOpenMalSync}
-                        className="text-[12px] font-medium text-[#0A84FF] hover:underline cursor-pointer"
+                        className="text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                       >
                         {isPt ? 'Sincronizar MAL' : 'Sync MAL'}
                       </button>
@@ -565,10 +565,10 @@ export function ProfileEditorSheet({
                           >
                             <span
                               className={cn(
-                                'relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-transform duration-150 group-hover:scale-105',
+                                'relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-transform duration-150 replay-group-hover-zoom',
                                 selected
-                                  ? 'ring-2 ring-[#0A84FF]'
-                                  : 'ring-1 ring-white/15 group-hover:ring-white/40'
+                                  ? 'ring-2 ring-[var(--accent)]'
+                                  : 'ring-1 ring-[var(--border-strong)] group-hover:ring-[var(--text-secondary)]'
                               )}
                             >
                               <img
@@ -579,12 +579,12 @@ export function ProfileEditorSheet({
                                 className="h-full w-full rounded-full object-cover object-top"
                               />
                               {selected && (
-                                <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#0A84FF] text-white shadow-sm">
+                                <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-sm">
                                   <Check className="h-2.5 w-2.5" strokeWidth={3} />
                                 </span>
                               )}
                             </span>
-                            <span className="w-full truncate text-center text-[11px] text-white/65">
+                            <span className="w-full truncate text-center text-[11px] text-[var(--text-secondary)]">
                               {char.name}
                             </span>
                           </button>
@@ -592,7 +592,7 @@ export function ProfileEditorSheet({
                       })}
                     </div>
                   ) : (
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-[12.5px] leading-relaxed text-white/55">
+                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
                       {isPt
                         ? 'Favorite personagens no elenco dos seus animes ou sincronize seus favoritos do MyAnimeList para usá-los como foto de perfil.'
                         : 'Favorite characters in any anime Main Cast or sync your MyAnimeList favorites to use them here.'}
@@ -603,8 +603,8 @@ export function ProfileEditorSheet({
                 {/* Characters from Opened Anime Library */}
                 {libraryCharacterAvatars.length > 0 && (
                   <section className="space-y-2.5">
-                    <p className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-white/80">
-                      <Sparkles className="h-3.5 w-3.5 text-white/55" />
+                    <p className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                       <span>
                         {isPt
                           ? 'Elenco dos seus animes'
@@ -629,10 +629,10 @@ export function ProfileEditorSheet({
                           >
                             <span
                               className={cn(
-                                'relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-transform duration-150 group-hover:scale-105',
+                                'relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-transform duration-150 replay-group-hover-zoom',
                                 selected
-                                  ? 'ring-2 ring-[#0A84FF]'
-                                  : 'ring-1 ring-white/15 group-hover:ring-white/40'
+                                  ? 'ring-2 ring-[var(--accent)]'
+                                  : 'ring-1 ring-[var(--border-strong)] group-hover:ring-[var(--text-secondary)]'
                               )}
                             >
                               <img
@@ -643,12 +643,12 @@ export function ProfileEditorSheet({
                                 className="h-full w-full rounded-full object-cover object-top"
                               />
                               {selected && (
-                                <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#0A84FF] text-white shadow-sm">
+                                <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-sm">
                                   <Check className="h-2.5 w-2.5" strokeWidth={3} />
                                 </span>
                               )}
                             </span>
-                            <span className="w-full truncate text-center text-[11px] text-white/60">
+                            <span className="w-full truncate text-center text-[11px] text-[var(--text-secondary)]">
                               {char.name}
                             </span>
                           </button>
@@ -660,14 +660,14 @@ export function ProfileEditorSheet({
 
                 {/* Quick Actions: Upload Photo, Google Account Photo, Link */}
                 <section className="space-y-2.5">
-                  <p className="text-[12.5px] font-semibold text-white/80">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                     {isPt ? 'Foto personalizada' : 'Custom photo'}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => avatarFileRef.current?.click()}
-                      className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.06] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.11] cursor-pointer"
+                      className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>{isPt ? 'Enviar foto' : 'Upload photo'}</span>
@@ -683,8 +683,8 @@ export function ProfileEditorSheet({
                         className={cn(
                           'inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors cursor-pointer',
                           avatarUrl === googlePhotoUrl
-                            ? 'border-[#0A84FF] bg-[#0A84FF]/15 text-white'
-                            : 'border-white/[0.1] bg-white/[0.05] text-white/85 hover:bg-white/[0.1]'
+                            ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                         )}
                       >
                         <UserIcon className="h-3.5 w-3.5" />
@@ -695,7 +695,7 @@ export function ProfileEditorSheet({
                     <button
                       type="button"
                       onClick={() => setShowAvatarUrlInput((prev) => !prev)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] px-3 text-[12.5px] font-medium text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       <span>{isPt ? 'Colar link' : 'Paste URL'}</span>
@@ -709,7 +709,7 @@ export function ProfileEditorSheet({
                         value={avatarUrlInput}
                         onChange={(e) => setAvatarUrlInput(e.target.value)}
                         placeholder="https://..."
-                        className="h-9 flex-1 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#0A84FF] focus:outline-none"
+                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
                       />
                       <Button
                         type="button"
@@ -729,13 +729,13 @@ export function ProfileEditorSheet({
                   )}
 
                   {mediaNotice && (
-                    <p className="text-[12px] text-[#FF453A]">{mediaNotice}</p>
+                    <p className="text-[12px] text-[var(--danger)]">{mediaNotice}</p>
                   )}
                 </section>
 
                 {/* Monogram / Color Presets */}
                 <section className="space-y-2.5">
-                  <p className="text-[12.5px] font-semibold text-white/80">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                     {isPt ? 'Iniciais e cor' : 'Initials & color'}
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -755,7 +755,7 @@ export function ProfileEditorSheet({
                           className={cn(
                             'flex h-9 w-9 items-center justify-center rounded-full transition-transform cursor-pointer',
                             selected
-                              ? 'ring-2 ring-[#0A84FF] ring-offset-2 ring-offset-[#16171A] scale-105'
+                              ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)] scale-105'
                               : 'opacity-85 hover:opacity-100'
                           )}
                           style={{ backgroundColor: preset.bg }}
@@ -786,7 +786,7 @@ export function ProfileEditorSheet({
               >
                 {/* Atmospheric Native Themes */}
                 <section className="space-y-2.5">
-                  <p className="text-[12.5px] font-semibold text-white/80">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                     {isPt ? 'Temas atmosféricos' : 'Atmospheric presets'}
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
@@ -805,8 +805,8 @@ export function ProfileEditorSheet({
                           className={cn(
                             'relative h-20 overflow-hidden rounded-2xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer',
                             selected
-                              ? 'border-[#0A84FF] ring-2 ring-[#0A84FF]/40'
-                              : 'border-white/[0.1] hover:border-white/[0.26]'
+                              ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+                              : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]'
                           )}
                           style={{ backgroundImage: wp.cssBackground }}
                         >
@@ -814,7 +814,7 @@ export function ProfileEditorSheet({
                             {wp.label}
                           </span>
                           {selected && (
-                            <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#0A84FF] text-white">
+                            <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-white">
                               <Check className="h-3 w-3" strokeWidth={3} />
                             </span>
                           )}
@@ -827,7 +827,7 @@ export function ProfileEditorSheet({
                 {/* Library Anime & Game Artwork (HD Quality Verified) */}
                 {visibleLibraryWallpapers.length > 0 && (
                   <section className="space-y-2.5">
-                    <p className="text-[12.5px] font-semibold text-white/80">
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                       {isPt
                         ? 'Da galeria dos seus títulos'
                         : 'From your library'}
@@ -846,8 +846,8 @@ export function ProfileEditorSheet({
                             className={cn(
                               'group relative h-20 overflow-hidden rounded-2xl border bg-black/40 text-left transition-[border-color,box-shadow] duration-150 cursor-pointer',
                               selected
-                                ? 'border-[#0A84FF] ring-2 ring-[#0A84FF]/40'
-                                : 'border-white/[0.1] hover:border-white/[0.26]'
+                                ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+                                : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]'
                             )}
                           >
                             <img
@@ -877,13 +877,13 @@ export function ProfileEditorSheet({
                                   [wp.url]: true,
                                 }))
                               }
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              className="h-full w-full object-cover transition-transform duration-300 replay-group-hover-zoom"
                             />
                             <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-2.5 pb-1.5 pt-4 truncate text-[11px] font-medium text-white">
                               {wp.mediaTitle || wp.label}
                             </span>
                             {selected && (
-                              <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#0A84FF] text-white">
+                              <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-white">
                                 <Check className="h-3 w-3" strokeWidth={3} />
                               </span>
                             )}
@@ -900,7 +900,7 @@ export function ProfileEditorSheet({
                     <button
                       type="button"
                       onClick={() => wallpaperFileRef.current?.click()}
-                      className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.06] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.11] cursor-pointer"
+                      className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <ImageIcon className="h-3.5 w-3.5" />
                       <span>{isPt ? 'Enviar imagem' : 'Upload image'}</span>
@@ -909,7 +909,7 @@ export function ProfileEditorSheet({
                     <button
                       type="button"
                       onClick={() => setShowWallpaperUrlInput((prev) => !prev)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] px-3 text-[12.5px] font-medium text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       <span>{isPt ? 'Colar link' : 'Paste URL'}</span>
@@ -923,7 +923,7 @@ export function ProfileEditorSheet({
                         value={wallpaperUrlInput}
                         onChange={(e) => setWallpaperUrlInput(e.target.value)}
                         placeholder="https://..."
-                        className="h-9 flex-1 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#0A84FF] focus:outline-none"
+                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
                       />
                       <Button
                         type="button"
@@ -943,7 +943,7 @@ export function ProfileEditorSheet({
                   )}
 
                   {mediaNotice && (
-                    <p className="text-[12px] text-[#FF453A]">{mediaNotice}</p>
+                    <p className="text-[12px] text-[var(--danger)]">{mediaNotice}</p>
                   )}
                 </section>
               </motion.div>
@@ -952,14 +952,14 @@ export function ProfileEditorSheet({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-hairline)] px-6 py-4">
           <div>
             {mode === 'edit' && canDelete && onDelete && (
               <button
                 type="button"
                 onClick={onDelete}
                 data-testid="profile-editor-delete"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-[#FF453A] transition-colors hover:bg-[#FF453A]/12 cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/12 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{isPt ? 'Excluir perfil' : 'Delete profile'}</span>
@@ -971,7 +971,7 @@ export function ProfileEditorSheet({
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex h-9 items-center justify-center rounded-full px-4 text-[13.5px] font-medium text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+              className="inline-flex h-9 items-center justify-center rounded-full px-4 text-[13.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               {isPt ? 'Cancelar' : 'Cancel'}
             </button>
@@ -980,7 +980,7 @@ export function ProfileEditorSheet({
               disabled={!canSubmit}
               onClick={handleConfirm}
               data-testid="profile-editor-save"
-              className="inline-flex h-9 items-center justify-center rounded-full bg-[#0A84FF] px-5 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#409CFF] disabled:opacity-40 cursor-pointer"
+              className="inline-flex h-9 items-center justify-center rounded-full bg-[var(--accent)] px-5 text-[13.5px] font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.97] disabled:opacity-40 cursor-pointer"
             >
               {mode === 'create'
                 ? isPt

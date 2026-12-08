@@ -562,6 +562,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     collections: {
       all: 'All Games',
       favorites: 'Favorites',
+      drive: 'In Drive',
       playing: 'Playing',
       completed: 'Completed',
       wishlist: 'Want to Play',
@@ -571,6 +572,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeCollections: {
       all: 'All Anime',
       favorites: 'Favorites',
+      drive: 'In Drive',
       playing: 'Watching',
       completed: 'Completed',
       wishlist: 'Plan to Watch',
@@ -1113,6 +1115,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     collections: {
       all: 'すべてのゲーム',
       favorites: 'お気に入り',
+      drive: 'ドライブ内',
       playing: 'プレイ中',
       completed: 'クリア済み',
       wishlist: '遊びたい',
@@ -1122,6 +1125,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeCollections: {
       all: 'すべてのアニメ',
       favorites: 'お気に入り',
+      drive: 'ドライブ内',
       playing: '視聴中',
       completed: '視聴完了',
       wishlist: '見たい',
@@ -1664,6 +1668,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     collections: {
       all: 'Todos os jogos',
       favorites: 'Favoritos',
+      drive: 'No Drive',
       playing: 'Jogando',
       completed: 'Zerado',
       wishlist: 'Quero jogar',
@@ -1673,6 +1678,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
     animeCollections: {
       all: 'Todos os animes',
       favorites: 'Favoritos',
+      drive: 'No Drive',
       playing: 'Assistindo',
       completed: 'Concluído',
       wishlist: 'Quero assistir',

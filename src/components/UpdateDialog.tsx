@@ -140,7 +140,7 @@ export function UpdateDialog({
             <div className="space-y-4">
               {(notes.summary || notes.highlights.length > 0) && (
                 <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 px-4 py-3.5 text-left space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
+                  <p className="text-[11.5px] font-semibold text-[var(--text-tertiary)]">
                     {t.updater.whatsNew}
                   </p>
                   {notes.summary && (

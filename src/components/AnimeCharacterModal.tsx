@@ -709,7 +709,7 @@ export function AnimeCharacterModal({
                             aria-label={member.name}
                             aria-current={active ? 'true' : undefined}
                             className={cn(
-                              'h-14 w-10.5 shrink-0 overflow-hidden rounded-[8px] bg-white/10 transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                              'h-14 w-10.5 shrink-0 overflow-hidden rounded-[8px] bg-white/10 transition-[opacity,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                               active
                                 ? 'ring-2 ring-[var(--accent)] opacity-100 scale-105'
                                 : 'ring-1 ring-white/15 opacity-55 hover:opacity-90'

@@ -12,6 +12,7 @@ export type GameStatus =
 export type SidebarCollection =
   | 'all'
   | 'favorites'
+  | 'drive'
   | 'playing'
   | 'completed'
   | 'wishlist'
@@ -148,6 +149,7 @@ export interface GameFilterState {
   sortBy: SortOption;
   mediaType?: MediaType | 'all';
   malScores?: Readonly<Record<string, number>>;
+  driveAvailableIds?: ReadonlySet<number>;
 }
 
 export interface GameValidationErrors {
@@ -181,32 +183,32 @@ export const STATUS_META: Record<
   playing: {
     label: 'Jogando',
     shortLabel: 'Jogando',
-    dotClass: 'bg-[#0071E3] dark:bg-[#0A84FF]',
-    textClass: 'text-[#0071E3] dark:text-[#0A84FF]',
+    dotClass: 'bg-[var(--accent)]',
+    textClass: 'text-[var(--accent)] font-medium',
   },
   completed: {
     label: 'Zerado',
     shortLabel: 'Zerado',
-    dotClass: 'bg-[#248A3D] dark:bg-[#30D158]',
-    textClass: 'text-[#248A3D] dark:text-[#30D158]',
+    dotClass: 'bg-[var(--text-secondary)]',
+    textClass: 'text-[var(--text-secondary)]',
   },
   wishlist: {
     label: 'Quero jogar',
     shortLabel: 'Na fila',
-    dotClass: 'bg-[#6E6E73] dark:bg-[#98989D]',
-    textClass: 'text-[#6E6E73] dark:text-[#98989D]',
+    dotClass: 'bg-[var(--text-tertiary)]',
+    textClass: 'text-[var(--text-secondary)]',
   },
   paused: {
     label: 'Pausado',
     shortLabel: 'Pausado',
-    dotClass: 'bg-[#B25000] dark:bg-[#FF9F0A]',
-    textClass: 'text-[#B25000] dark:text-[#FF9F0A]',
+    dotClass: 'bg-[var(--text-tertiary)]',
+    textClass: 'text-[var(--text-tertiary)]',
   },
   dropped: {
     label: 'Abandonado',
     shortLabel: 'Abandonado',
-    dotClass: 'bg-[#D70015] dark:bg-[#FF453A]',
-    textClass: 'text-[#D70015] dark:text-[#FF453A]',
+    dotClass: 'bg-[var(--text-tertiary)]',
+    textClass: 'text-[var(--text-tertiary)]',
   },
 };
 
@@ -1454,8 +1456,15 @@ export function filterAndSortGames(
       return false;
     }
     if (
+      filters.collection === 'drive' &&
+      !(filters.driveAvailableIds && filters.driveAvailableIds.has(game.id))
+    ) {
+      return false;
+    }
+    if (
       filters.collection !== 'all' &&
       filters.collection !== 'favorites' &&
+      filters.collection !== 'drive' &&
       game.status !== filters.collection
     ) {
       return false;
@@ -1543,6 +1552,7 @@ export function filterAndSortGames(
 export interface CollectionCounts {
   all: number;
   favorites: number;
+  drive: number;
   playing: number;
   completed: number;
   wishlist: number;
@@ -1552,10 +1562,14 @@ export interface CollectionCounts {
   totalEpisodes: number;
 }
 
-export function computeCollectionCounts(games: GameItem[]): CollectionCounts {
+export function computeCollectionCounts(
+  games: GameItem[],
+  driveAvailableIds?: ReadonlySet<number>
+): CollectionCounts {
   const counts: CollectionCounts = {
     all: games.length,
     favorites: 0,
+    drive: 0,
     playing: 0,
     completed: 0,
     wishlist: 0,
@@ -1567,6 +1581,7 @@ export function computeCollectionCounts(games: GameItem[]): CollectionCounts {
 
   for (const game of games) {
     if (game.isFavorite) counts.favorites += 1;
+    if (driveAvailableIds?.has(game.id)) counts.drive += 1;
     counts[game.status] += 1;
     counts.totalHours += game.hoursPlayed;
     counts.totalEpisodes += Math.max(0, game.episodesWatched ?? 0);

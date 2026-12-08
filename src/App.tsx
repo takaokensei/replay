@@ -3,8 +3,11 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   Check,
+  Cloud,
   EyeOff,
+  HardDrive,
   LayoutGrid,
+  Link2,
   List,
   Moon,
   PanelLeftClose,
@@ -31,8 +34,9 @@ import { GameListRow } from '@/src/components/GameListRow';
 import { GameDetailView } from '@/src/components/GameDetailView';
 import { GameFormDialog } from '@/src/components/GameFormDialog';
 import { ImportExportDialog } from '@/src/components/ImportExportDialog';
-import { ProfileDrawer } from '@/src/components/ProfileDrawer';
+import { ProfileView } from '@/src/components/ProfileView';
 import { ProfileSwitcherModal } from '@/src/components/ProfileSwitcherModal';
+import { AnimeWatchDriveModal } from '@/src/components/AnimeWatchDriveModal';
 import { UpdateDialog } from '@/src/components/UpdateDialog';
 import { Button } from '@/src/components/ui/button';
 import {
@@ -74,11 +78,30 @@ import {
   type SortOption,
 } from '@/src/lib/games-logic';
 import {
+  loadAllLinkedDriveSourcesMap,
   loadDriveIndexSnapshot,
-  matchAnimeToIndexedDriveFolder,
+  matchAnimeToIndexedDriveFolderDetailed,
   saveDriveIndexSnapshot,
+  type DriveAnimeMatchResult,
   type DriveIndexSnapshot,
 } from '@/src/lib/drive-indexer';
+import {
+  loadLinkedDriveSource,
+  removeLinkedDriveSource,
+  saveLinkedDriveSource,
+  type LinkedDriveSource,
+} from '@/src/lib/google-drive';
+import {
+  buildUnifiedSearchResults,
+  type UnifiedSearchHit,
+} from '@/src/lib/unified-search';
+import {
+  computeWorkspaceFingerprint,
+  loadUserWorkspaceFromCloud,
+  mergeCloudWorkspaceWithLocal,
+  saveUserWorkspaceToCloud,
+  type CloudWorkspaceData,
+} from '@/src/lib/workspace-cloud-sync';
 import {
   canAddFavoriteAnime,
   computeMalFavoritePatches,
@@ -101,6 +124,7 @@ import {
   extractMalIdFromExternalId,
   fetchAnimeBannersBatch,
   fetchMalScoresBatch,
+  getCachedAnimeAlternateTitlesMap,
   getCachedAnimeBannerMap,
   getCachedAnimeDetails,
   getCachedMalScoresMap,
@@ -193,6 +217,7 @@ function ReplayShell() {
     useState<DriveIndexSnapshot | null>(() =>
       loadDriveIndexSnapshot(activeProfile.id)
     );
+  const [driveLinkVersion, setDriveLinkVersion] = useState(0);
   const [profileHubOpen, setProfileHubOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -244,8 +269,18 @@ function ReplayShell() {
   const [formPreset, setFormPreset] = useState<Partial<GameFormInput> | null>(null);
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [profileInitialCharacterId, setProfileInitialCharacterId] = useState<
+    string | null
+  >(null);
+  const [quickDriveTarget, setQuickDriveTarget] = useState<{
+    game: GameItem;
+    mode: 'watch' | 'browse';
+  } | null>(null);
   const [editingGame, setEditingGame] = useState<GameItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GameItem | null>(null);
+  const cloudWorkspaceReadyRef = useRef<string | null>(null);
+  const cloudWorkspaceDocExistsRef = useRef<boolean>(false);
+  const lastCloudFingerprintRef = useRef<string>('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -307,6 +342,136 @@ function ReplayShell() {
     setDriveIndexSnapshot(loadDriveIndexSnapshot(activeProfile.id));
   }, [activeProfile.id]);
 
+  const buildLocalCloudWorkspaceSnapshot = useCallback((): CloudWorkspaceData => {
+    const favoriteCharactersByProfile: Record<string, FavoriteCharacterItem[]> = {};
+    const driveIndexByProfile: Record<string, DriveIndexSnapshot> = {};
+    for (const p of profiles) {
+      const chars =
+        p.id === activeProfile.id
+          ? favoriteCharacters
+          : loadFavoriteCharacters(p.id);
+      if (chars.length > 0) {
+        favoriteCharactersByProfile[p.id] = chars;
+      }
+      const idx =
+        p.id === activeProfile.id
+          ? driveIndexSnapshot
+          : loadDriveIndexSnapshot(p.id);
+      if (idx) {
+        driveIndexByProfile[p.id] = idx;
+      }
+    }
+    const driveLinks = Object.fromEntries(
+      loadAllLinkedDriveSourcesMap().entries()
+    );
+    return {
+      activeProfileId: activeProfile.id,
+      profiles,
+      favoriteCharactersByProfile,
+      driveLinks,
+      driveIndexByProfile,
+    };
+  }, [profiles, activeProfile.id, favoriteCharacters, driveIndexSnapshot]);
+
+  // Hydrate workspace metadata (profiles, favorite characters, Drive links & index) from Firestore on sign-in
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user?.uid || !user.emailVerified) {
+      cloudWorkspaceReadyRef.current = null;
+      cloudWorkspaceDocExistsRef.current = false;
+      lastCloudFingerprintRef.current = '';
+      return;
+    }
+
+    let cancelled = false;
+    const uid = user.uid;
+    void loadUserWorkspaceFromCloud(uid)
+      .then((res) => {
+        if (cancelled) return;
+        cloudWorkspaceDocExistsRef.current = res.exists;
+        if (res.exists && res.data) {
+          const localSnap = buildLocalCloudWorkspaceSnapshot();
+          const merged = mergeCloudWorkspaceWithLocal(res.data, localSnap);
+          const savedProfiles = saveProfiles(merged.profiles);
+          setProfiles(savedProfiles);
+          saveActiveProfileId(merged.activeProfileId);
+          setActiveProfileId(merged.activeProfileId);
+          for (const [pid, chars] of Object.entries(
+            merged.favoriteCharactersByProfile
+          )) {
+            saveFavoriteCharacters(chars, pid);
+          }
+          for (const [pid, snap] of Object.entries(
+            merged.driveIndexByProfile
+          )) {
+            saveDriveIndexSnapshot(snap, pid);
+          }
+          for (const [animeKey, src] of Object.entries(merged.driveLinks)) {
+            saveLinkedDriveSource(animeKey, src);
+          }
+          setFavoriteCharacters(
+            merged.favoriteCharactersByProfile[merged.activeProfileId] ?? []
+          );
+          setDriveIndexSnapshot(
+            merged.driveIndexByProfile[merged.activeProfileId] ?? null
+          );
+          setDriveLinkVersion((v) => v + 1);
+          lastCloudFingerprintRef.current = computeWorkspaceFingerprint(merged);
+        }
+        cloudWorkspaceReadyRef.current = uid;
+      })
+      .catch(() => {
+        // Keep offline-first local state if Firestore is unreachable
+        if (!cancelled) {
+          cloudWorkspaceReadyRef.current = uid;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // Intentionally scoped to authentication identity changes only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, user?.emailVerified, authLoading]);
+
+  // Debounced cloud write when profiles, favorite characters, or Drive links change while authenticated
+  useEffect(() => {
+    if (authLoading || !user?.uid || !user.emailVerified) return;
+    if (cloudWorkspaceReadyRef.current !== user.uid) return;
+
+    const uid = user.uid;
+    const snapshot = buildLocalCloudWorkspaceSnapshot();
+    const fingerprint = computeWorkspaceFingerprint(snapshot);
+    if (fingerprint === lastCloudFingerprintRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void saveUserWorkspaceToCloud(
+        uid,
+        snapshot,
+        cloudWorkspaceDocExistsRef.current
+      )
+        .then(() => {
+          cloudWorkspaceDocExistsRef.current = true;
+          lastCloudFingerprintRef.current = fingerprint;
+        })
+        .catch(() => {
+          // Graceful offline fallback; next change will retry
+        });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authLoading,
+    user?.uid,
+    user?.emailVerified,
+    profiles,
+    activeProfile.id,
+    favoriteCharacters,
+    driveIndexSnapshot,
+    driveLinkVersion,
+    buildLocalCloudWorkspaceSnapshot,
+  ]);
+
   // Auto-dismiss transient app notices
   useEffect(() => {
     if (!appNotice) return;
@@ -332,6 +497,7 @@ function ReplayShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSelectedGameId(null);
+        setProfileOpen(false);
         window.requestAnimationFrame(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -348,6 +514,7 @@ function ReplayShell() {
       if (e.key === '/' && !isEditable && !formOpen && !importExportOpen) {
         e.preventDefault();
         setSelectedGameId(null);
+        setProfileOpen(false);
         window.requestAnimationFrame(() => {
           searchInputRef.current?.focus();
         });
@@ -362,9 +529,185 @@ function ReplayShell() {
     [games, activeMediaType]
   );
 
+  // Compute Google Drive streaming matches across all anime items (explicit links + lexical/alias root-index matches)
+  const driveMatchesByItemId = useMemo(() => {
+    void driveLinkVersion;
+    const explicitLinks = loadAllLinkedDriveSourcesMap();
+    const alternateTitlesMap = getCachedAnimeAlternateTitlesMap();
+    const matches = new Map<
+      number,
+      {
+        animeDriveKey: string;
+        folderId: string;
+        folderName: string;
+        score: number;
+        matchKind: DriveAnimeMatchResult['matchKind'] | 'linked';
+        isExplicitlyLinked: boolean;
+      }
+    >();
+
+    for (const item of games) {
+      if (getItemMediaType(item) !== 'anime') continue;
+      const malId = extractMalIdFromExternalId(item.externalId);
+      const animeDriveKey = malId ? `mal-${malId}` : `item-${item.id}`;
+      const explicit = explicitLinks.get(animeDriveKey);
+      if (explicit) {
+        matches.set(item.id, {
+          animeDriveKey,
+          folderId: explicit.id,
+          folderName: explicit.name,
+          score: 1,
+          matchKind: 'linked',
+          isExplicitlyLinked: true,
+        });
+        continue;
+      }
+      if (!driveIndexSnapshot || driveIndexSnapshot.folders.length === 0) {
+        continue;
+      }
+      const altTitles = malId ? alternateTitlesMap[malId] : undefined;
+      const detailed = matchAnimeToIndexedDriveFolderDetailed(
+        item.title,
+        driveIndexSnapshot,
+        altTitles
+      );
+      if (detailed) {
+        matches.set(item.id, {
+          animeDriveKey,
+          folderId: detailed.source.id,
+          folderName: detailed.source.name,
+          score: detailed.score,
+          matchKind: detailed.matchKind,
+          isExplicitlyLinked: false,
+        });
+      }
+    }
+    return matches;
+  }, [games, driveIndexSnapshot, driveLinkVersion]);
+
+  const driveAvailableIds = useMemo(
+    () => new Set<number>(driveMatchesByItemId.keys()),
+    [driveMatchesByItemId]
+  );
+
+  const driveUnlinkedAutoMatchCount = useMemo(() => {
+    let count = 0;
+    for (const entry of driveMatchesByItemId.values()) {
+      if (!entry.isExplicitlyLinked) count += 1;
+    }
+    return count;
+  }, [driveMatchesByItemId]);
+
+  const handleAutoLinkAllDriveMatches = useCallback(() => {
+    let linkedCount = 0;
+    const nowIso = new Date().toISOString();
+    for (const entry of driveMatchesByItemId.values()) {
+      if (entry.isExplicitlyLinked) continue;
+      saveLinkedDriveSource(entry.animeDriveKey, {
+        id: entry.folderId,
+        name: entry.folderName,
+        kind: 'folder',
+        mimeType: 'application/vnd.google-apps.folder',
+        linkedAt: nowIso,
+      });
+      linkedCount += 1;
+    }
+    if (linkedCount > 0) {
+      setDriveLinkVersion((v) => v + 1);
+      setAppNotice(
+        isPt
+          ? `${linkedCount} ${linkedCount === 1 ? 'anime vinculado' : 'animes vinculados'} automaticamente ao Google Drive.`
+          : `Auto-linked ${linkedCount} anime ${linkedCount === 1 ? 'folder' : 'folders'} from Google Drive.`
+      );
+    }
+  }, [driveMatchesByItemId, isPt]);
+
+  const handleManageDriveFolder = useCallback(
+    (game: GameItem, mode: 'watch' | 'browse') => {
+      setQuickDriveTarget({ game, mode });
+    },
+    []
+  );
+
+  const handleUnlinkDriveFolder = useCallback(
+    (game: GameItem) => {
+      const malId = extractMalIdFromExternalId(game.externalId);
+      const animeDriveKey = malId ? `mal-${malId}` : `item-${game.id}`;
+      removeLinkedDriveSource(animeDriveKey);
+      setDriveLinkVersion((v) => v + 1);
+      setAppNotice(
+        isPt
+          ? `Pasta do Drive desvinculada de ${game.title}.`
+          : `Unlinked Google Drive folder from ${game.title}.`
+      );
+    },
+    [isPt]
+  );
+
+  const unifiedSearchResults = useMemo(
+    () =>
+      buildUnifiedSearchResults({
+        query: searchQuery,
+        allItems: games,
+        activeMediaType,
+        favoriteCharacters,
+        driveIndexSnapshot,
+        driveMatchesByItemId,
+      }),
+    [
+      searchQuery,
+      games,
+      activeMediaType,
+      favoriteCharacters,
+      driveIndexSnapshot,
+      driveMatchesByItemId,
+    ]
+  );
+
+  const handleSelectSearchHit = useCallback(
+    (hit: UnifiedSearchHit) => {
+      if (hit.kind === 'title') {
+        if (hit.mediaType !== activeMediaType) {
+          setActiveMediaType(hit.mediaType);
+        }
+        setSearchQuery('');
+        setProfileOpen(false);
+        setIsDetailExiting(false);
+        setSelectedGameId(hit.item.id);
+        return;
+      }
+      if (hit.kind === 'character') {
+        setSearchQuery('');
+        setSelectedGameId(null);
+        setIsDetailExiting(false);
+        setProfileInitialCharacterId(hit.character.id);
+        setProfileOpen(true);
+        return;
+      }
+      if (hit.kind === 'drive_folder') {
+        setSearchQuery('');
+        setActiveMediaType('anime');
+        if (hit.matchedAnime) {
+          setProfileOpen(false);
+          setIsDetailExiting(false);
+          setSelectedGameId(hit.matchedAnime.id);
+        } else {
+          setActiveCollection('drive');
+          setProfileOpen(false);
+          setSelectedGameId(null);
+        }
+      }
+    },
+    [activeMediaType]
+  );
+
   const counts = useMemo(
-    () => computeCollectionCounts(mediaScopedItems),
-    [mediaScopedItems]
+    () =>
+      computeCollectionCounts(
+        mediaScopedItems,
+        activeMediaType === 'anime' ? driveAvailableIds : undefined
+      ),
+    [mediaScopedItems, activeMediaType, driveAvailableIds]
   );
   const platforms = useMemo(
     () => getDistinctValues(mediaScopedItems, 'platform'),
@@ -385,6 +728,8 @@ function ReplayShell() {
         sortBy,
         mediaType: activeMediaType,
         malScores: activeMediaType === 'anime' ? malScoresMap : undefined,
+        driveAvailableIds:
+          activeMediaType === 'anime' ? driveAvailableIds : undefined,
       }),
     [
       mediaScopedItems,
@@ -395,6 +740,7 @@ function ReplayShell() {
       sortBy,
       activeMediaType,
       malScoresMap,
+      driveAvailableIds,
     ]
   );
 
@@ -457,11 +803,28 @@ function ReplayShell() {
         scrollContainerRef.current
       );
     }
+    setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(item.id);
   }, []);
 
+  const handleOpenProfile = useCallback(() => {
+    if (!wasShowingDetailRef.current) {
+      savedLibraryScrollRef.current = readScrollOffset(
+        scrollContainerRef.current
+      );
+    }
+    setSelectedGameId(null);
+    setIsDetailExiting(false);
+    setProfileOpen(true);
+  }, []);
+
+  const handleCloseProfile = useCallback(() => {
+    setProfileOpen(false);
+  }, []);
+
   const handleBackToLibrary = useCallback(() => {
+    setProfileOpen(false);
     setSelectedGameId((prev) => {
       if (prev !== null) {
         setIsDetailExiting(true);
@@ -620,10 +983,7 @@ function ReplayShell() {
         const watched = item.episodesWatched ?? 0;
         const total = item.totalEpisodes ?? null;
         if (total && total > 0 && watched >= total) return false;
-        return (
-          item.status === 'playing' ||
-          Boolean(matchAnimeToIndexedDriveFolder(item.title, driveIndexSnapshot))
-        );
+        return item.status === 'playing' || driveAvailableIds.has(item.id);
       })
       .sort((a, b) => {
         const aPlaying = a.status === 'playing' ? 1 : 0;
@@ -632,7 +992,7 @@ function ReplayShell() {
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       })
       .slice(0, 8);
-  }, [activeMediaType, mediaScopedItems, driveIndexSnapshot]);
+  }, [activeMediaType, mediaScopedItems, driveAvailableIds]);
 
   // Auto-fetch official horizontal 16:9 banners for Continue Watching anime
   const continueWatchingMalKey = useMemo(
@@ -700,19 +1060,22 @@ function ReplayShell() {
   const handleSelectMediaType = (nextMedia: MediaType) => {
     savedLibraryScrollRef.current = 0;
     setActiveMediaType(nextMedia);
+    setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(null);
     setPlatformFilter('all');
     setGenreFilter('all');
     setSearchQuery('');
-    if (nextMedia === 'game' && sortBy === 'mal_score') {
-      setSortBy('rating');
+    if (nextMedia === 'game') {
+      if (sortBy === 'mal_score') setSortBy('rating');
+      if (activeCollection === 'drive') setActiveCollection('all');
     }
   };
 
   const handleSelectCollection = (collection: SidebarCollection) => {
     savedLibraryScrollRef.current = 0;
     setActiveCollection(collection);
+    setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(null);
   };
@@ -766,7 +1129,8 @@ function ReplayShell() {
   const hasCustomTitlebar = shouldShowCustomTrafficLights();
 
   const activeDetailId = selectedGame?.id ?? null;
-  const isLibraryHidden = Boolean(selectedGame) || isDetailExiting;
+  const isShowingFullPageOverlay = Boolean(selectedGame) || profileOpen;
+  const isLibraryHidden = isShowingFullPageOverlay || isDetailExiting;
 
   // Safety fallback in case prefers-reduced-motion skips AnimatePresence onExitComplete
   useEffect(() => {
@@ -776,7 +1140,7 @@ function ReplayShell() {
   }, [isDetailExiting]);
 
   useLayoutEffect(() => {
-    const isShowingDetail = activeDetailId !== null;
+    const isShowingDetail = activeDetailId !== null || profileOpen;
     const container = hasCustomTitlebar ? scrollContainerRef.current : null;
     let rafId: number | null = null;
     if (isShowingDetail) {
@@ -798,7 +1162,7 @@ function ReplayShell() {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [activeDetailId, isLibraryHidden, hasCustomTitlebar]);
+  }, [activeDetailId, profileOpen, isLibraryHidden, hasCustomTitlebar]);
 
   const isSwitcherCoveringApp = profileHubOpen && profileHubMode === 'switcher';
 
@@ -822,6 +1186,8 @@ function ReplayShell() {
 
         <motion.div
           ref={hasCustomTitlebar ? scrollContainerRef : undefined}
+          aria-hidden={profileHubOpen || undefined}
+          inert={profileHubOpen ? true : undefined}
           initial={false}
           animate={
             isSwitcherCoveringApp
@@ -870,7 +1236,7 @@ function ReplayShell() {
               searchInputRef={searchInputRef}
               onOpenNewGame={handleOpenNewGame}
               onOpenImportExport={() => setImportExportOpen(true)}
-              onOpenProfile={() => setProfileOpen(true)}
+              onOpenProfile={handleOpenProfile}
               activeProfile={activeProfile}
               onOpenProfileSwitcher={() => {
                 setProfileHubMode('switcher');
@@ -890,6 +1256,8 @@ function ReplayShell() {
               onSignOut={signOut}
               onSelectCollection={handleSelectCollection}
               selectedGame={selectedGame}
+              profileOpen={profileOpen}
+              onCloseProfile={handleCloseProfile}
               onBackToLibrary={handleBackToLibrary}
               onToggleFavoriteSelected={
                 selectedGame
@@ -912,6 +1280,8 @@ function ReplayShell() {
                   ? () => void updater.checkForUpdates({ manual: true })
                   : undefined
               }
+              unifiedSearchResults={unifiedSearchResults}
+              onSelectSearchHit={handleSelectSearchHit}
             />
 
           <main className="flex-1 [overflow-anchor:none]">
@@ -944,7 +1314,7 @@ function ReplayShell() {
               mode="wait"
               onExitComplete={() => setIsDetailExiting(false)}
             >
-              {selectedGame && (
+              {selectedGame ? (
                 <GameDetailView
                   key={`detail-${selectedGame.id}`}
                   game={selectedGame}
@@ -959,7 +1329,42 @@ function ReplayShell() {
                   onEdit={() => handleOpenEditGame(selectedGame)}
                   onRequestDelete={() => setDeleteTarget(selectedGame)}
                 />
-              )}
+              ) : profileOpen ? (
+                <ProfileView
+                  key={`profile-${activeProfile.id}`}
+                  onBack={handleCloseProfile}
+                  user={user}
+                  activeProfile={activeProfile}
+                  allItems={games}
+                  favoriteCharacters={favoriteCharacters}
+                  driveAvailableAnimeCount={driveAvailableIds.size}
+                  driveRootFolderName={driveIndexSnapshot?.rootFolderName ?? null}
+                  onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  onSelectMediaType={handleSelectMediaType}
+                  onOpenDriveCollection={() => {
+                    setActiveMediaType('anime');
+                    setActiveCollection('drive');
+                    setProfileOpen(false);
+                    setSelectedGameId(null);
+                  }}
+                  onSelectItem={handleSelectGame}
+                  onOpenImportExport={() => setImportExportOpen(true)}
+                  onOpenProfileSwitcher={() => {
+                    setProfileHubMode('switcher');
+                    setProfileHubOpen(true);
+                  }}
+                  onOpenPreferences={() => {
+                    setProfileHubMode('preferences');
+                    setProfileHubOpen(true);
+                  }}
+                  initialCharacterId={profileInitialCharacterId}
+                  onConsumeInitialCharacter={() =>
+                    setProfileInitialCharacterId(null)
+                  }
+                />
+              ) : null}
             </AnimatePresence>
 
             <motion.div
@@ -1171,6 +1576,83 @@ function ReplayShell() {
                           </div>
                         </div>
 
+                  {/* Google Drive Streaming Summary Bar when filtering by "No Drive" */}
+                  {activeMediaType === 'anime' &&
+                    activeCollection === 'drive' &&
+                    !loading && (
+                      <section
+                        data-testid="drive-streaming-banner"
+                        className="flex flex-col gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/65 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-surface)] text-[var(--accent)] ring-1 ring-inset ring-[var(--border-hairline)]">
+                            <HardDrive className="h-4 w-4" strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                              {driveIndexSnapshot
+                                ? `${driveIndexSnapshot.rootFolderName} · ${driveIndexSnapshot.folders.length} ${
+                                    isPt
+                                      ? driveIndexSnapshot.folders.length === 1
+                                        ? 'pasta indexada'
+                                        : 'pastas indexadas'
+                                      : driveIndexSnapshot.folders.length === 1
+                                        ? 'indexed folder'
+                                        : 'indexed folders'
+                                  }`
+                                : isPt
+                                  ? 'Google Drive ainda não indexado'
+                                  : 'Google Drive not indexed yet'}
+                            </p>
+                            <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                              {driveAvailableIds.size > 0
+                                ? isPt
+                                  ? `${driveAvailableIds.size} ${driveAvailableIds.size === 1 ? 'anime detectado' : 'animes detectados'} para streaming direto`
+                                  : `${driveAvailableIds.size} ${driveAvailableIds.size === 1 ? 'anime detected' : 'anime detected'} for direct streaming`
+                                : isPt
+                                  ? 'Selecione sua pasta raiz de animes (ex.: Animes/) nas preferências para detecção automática.'
+                                  : 'Select your root anime folder (e.g. Animes/) in Preferences for automatic matching.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {driveUnlinkedAutoMatchCount > 0 && (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              data-testid="drive-autolink-all-button"
+                              onClick={handleAutoLinkAllDriveMatches}
+                              className="h-8.5 rounded-full px-3.5 text-[12.5px]"
+                            >
+                              <Link2 className="h-3.5 w-3.5" />
+                              <span>
+                                {isPt
+                                  ? `Vincular todos (${driveUnlinkedAutoMatchCount})`
+                                  : `Auto-link all (${driveUnlinkedAutoMatchCount})`}
+                              </span>
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setProfileHubMode('preferences');
+                              setProfileHubOpen(true);
+                            }}
+                            className="h-8.5 rounded-full px-3.5 text-[12.5px]"
+                          >
+                            <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            <span>
+                              {isPt ? 'Gerenciar Drive' : 'Manage Drive'}
+                            </span>
+                          </Button>
+                        </div>
+                      </section>
+                    )}
+
                   {/* Apple TV+ "Up Next" Widescreen Continue Watching Shelf */}
                   {activeMediaType === 'anime' &&
                     activeCollection === 'all' &&
@@ -1308,38 +1790,86 @@ function ReplayShell() {
                       transition={{ duration: 0.22, ease: APPLE_EASE }}
                       className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 px-6 py-20 text-center"
                     >
-                      <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-                        {activeMediaType === 'anime'
-                          ? t.media.emptyAnimeTitle
-                          : t.library.emptyTitle}
-                      </h2>
-                      <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
-                        {hasActiveFilters
-                          ? t.library.emptyFilteredDescription
-                          : activeMediaType === 'anime'
-                            ? t.media.emptyAnimeDescription
-                            : t.library.emptyDefaultDescription}
-                      </p>
-                      <div className="mt-5 flex items-center gap-2.5">
-                        {hasActiveFilters && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={handleClearFilters}
-                          >
-                            {t.library.contextClearFilters}
-                          </Button>
-                        )}
-                        <Button
-                          type="button"
-                          variant="primary"
-                          onClick={handleOpenNewGame}
-                        >
-                          {activeMediaType === 'anime'
-                            ? t.media.addAnime
-                            : t.library.addGame}
-                        </Button>
-                      </div>
+                      {activeMediaType === 'anime' &&
+                      activeCollection === 'drive' ? (
+                        <>
+                          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-surface)] text-[var(--accent)] ring-1 ring-inset ring-[var(--border-hairline)]">
+                            <Cloud className="h-5 w-5" strokeWidth={1.85} />
+                          </div>
+                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
+                            {isPt
+                              ? 'Nenhum anime encontrado no Drive'
+                              : 'No anime matched in Drive'}
+                          </h2>
+                          <p className="mt-1.5 max-w-md text-[14px] text-[var(--text-secondary)]">
+                            {driveIndexSnapshot
+                              ? isPt
+                                ? 'Nenhuma pasta de sua raiz indexada corresponde aos filtros atuais. Reindexe sua pasta Animes/ ou limpe os filtros.'
+                                : 'No folder in your indexed root matches the active filters. Re-index your Animes/ folder or clear filters.'
+                              : isPt
+                                ? 'Indexe sua pasta raiz Animes/ do Google Drive para detectar automaticamente quais animes estão prontos para streaming.'
+                                : 'Index your Google Drive Animes/ root folder to automatically detect which anime are ready to stream.'}
+                          </p>
+                          <div className="mt-5 flex items-center gap-2.5">
+                            <Button
+                              type="button"
+                              variant="primary"
+                              onClick={() => {
+                                setProfileHubMode('preferences');
+                                setProfileHubOpen(true);
+                              }}
+                            >
+                              {isPt
+                                ? 'Configurar pasta do Drive'
+                                : 'Configure Drive Folder'}
+                            </Button>
+                            {hasActiveFilters && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={handleClearFilters}
+                              >
+                                {t.library.contextClearFilters}
+                              </Button>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
+                            {activeMediaType === 'anime'
+                              ? t.media.emptyAnimeTitle
+                              : t.library.emptyTitle}
+                          </h2>
+                          <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
+                            {hasActiveFilters
+                              ? t.library.emptyFilteredDescription
+                              : activeMediaType === 'anime'
+                                ? t.media.emptyAnimeDescription
+                                : t.library.emptyDefaultDescription}
+                          </p>
+                          <div className="mt-5 flex items-center gap-2.5">
+                            {hasActiveFilters && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={handleClearFilters}
+                              >
+                                {t.library.contextClearFilters}
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="primary"
+                              onClick={handleOpenNewGame}
+                            >
+                              {activeMediaType === 'anime'
+                                ? t.media.addAnime
+                                : t.library.addGame}
+                            </Button>
+                          </div>
+                        </>
+                      )}
                     </motion.div>
                   ) : viewMode === 'list' ? (
                     <div className="space-y-6">
@@ -1370,12 +1900,22 @@ function ReplayShell() {
                         </div>
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
+                          const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
                           return (
                             <GameListRow
                               key={game.id}
                               game={game}
                               malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
                               highlightMalScore={sortBy === 'mal_score'}
+                              driveMatch={
+                                driveEntry
+                                  ? {
+                                      folderName: driveEntry.folderName,
+                                      isExplicitlyLinked: driveEntry.isExplicitlyLinked,
+                                    }
+                                  : null
+                              }
+                              showDriveFolderCaption={activeCollection === 'drive'}
                               onSelect={handleSelectGame}
                               onToggleFavorite={handleToggleFavoriteItem}
                               onEdit={handleOpenEditGame}
@@ -1383,6 +1923,12 @@ function ReplayShell() {
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
+                              onManageDriveFolder={
+                                isAnimeMedia ? handleManageDriveFolder : undefined
+                              }
+                              onUnlinkDriveFolder={
+                                isAnimeMedia ? handleUnlinkDriveFolder : undefined
+                              }
                             />
                           );
                         })}
@@ -1431,6 +1977,7 @@ function ReplayShell() {
                       >
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
+                          const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
                           return (
                             <GameCard
                               key={game.id}
@@ -1439,6 +1986,15 @@ function ReplayShell() {
                               highlightMalScore={
                                 sortBy === 'mal_score' || sortBy === 'rating'
                               }
+                              driveMatch={
+                                driveEntry
+                                  ? {
+                                      folderName: driveEntry.folderName,
+                                      isExplicitlyLinked: driveEntry.isExplicitlyLinked,
+                                    }
+                                  : null
+                              }
+                              showDriveFolderCaption={activeCollection === 'drive'}
                               onSelect={handleSelectGame}
                               onToggleFavorite={handleToggleFavoriteItem}
                               onEdit={handleOpenEditGame}
@@ -1446,6 +2002,12 @@ function ReplayShell() {
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
+                              onManageDriveFolder={
+                                isAnimeMedia ? handleManageDriveFolder : undefined
+                              }
+                              onUnlinkDriveFolder={
+                                isAnimeMedia ? handleUnlinkDriveFolder : undefined
+                              }
                             />
                           );
                         })}
@@ -1728,31 +2290,6 @@ function ReplayShell() {
           onExportCsv={exportLibraryCsv}
         />
 
-        <ProfileDrawer
-          open={profileOpen}
-          onClose={() => setProfileOpen(false)}
-          user={user}
-          activeProfile={activeProfile}
-          allItems={games}
-          favoriteCharacters={favoriteCharacters}
-          onRemoveFavoriteCharacter={handleRemoveFavoriteCharacter}
-          onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
-          reduceTransparency={reduceTransparency}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onSelectMediaType={handleSelectMediaType}
-          onSelectItem={handleSelectGame}
-          onOpenImportExport={() => setImportExportOpen(true)}
-          onOpenProfileSwitcher={() => {
-            setProfileHubMode('switcher');
-            setProfileHubOpen(true);
-          }}
-          onOpenPreferences={() => {
-            setProfileHubMode('preferences');
-            setProfileHubOpen(true);
-          }}
-        />
-
         <ProfileSwitcherModal
           open={profileHubOpen}
           initialMode={profileHubMode}
@@ -1778,6 +2315,52 @@ function ReplayShell() {
           onSaveDriveIndex={handleSaveDriveIndex}
           onApplyMalFavorites={handleApplyMalFavorites}
         />
+
+        {quickDriveTarget && (
+          <AnimeWatchDriveModal
+            open={Boolean(quickDriveTarget)}
+            onOpenChange={(open) => {
+              if (!open) setQuickDriveTarget(null);
+            }}
+            animeKey={(() => {
+              const mid = extractMalIdFromExternalId(
+                quickDriveTarget.game.externalId
+              );
+              return mid ? `mal-${mid}` : `item-${quickDriveTarget.game.id}`;
+            })()}
+            animeTitle={quickDriveTarget.game.title}
+            coverUrl={quickDriveTarget.game.coverUrl}
+            episodesWatched={quickDriveTarget.game.episodesWatched ?? 0}
+            totalEpisodes={quickDriveTarget.game.totalEpisodes ?? null}
+            linkedSource={(() => {
+              const mid = extractMalIdFromExternalId(
+                quickDriveTarget.game.externalId
+              );
+              const key = mid
+                ? `mal-${mid}`
+                : `item-${quickDriveTarget.game.id}`;
+              return loadLinkedDriveSource(key);
+            })()}
+            onLinkedSourceChange={(source: LinkedDriveSource | null) => {
+              setDriveLinkVersion((v) => v + 1);
+              if (source) {
+                setAppNotice(
+                  isPt
+                    ? `Pasta "${source.name}" vinculada a ${quickDriveTarget.game.title}.`
+                    : `Linked "${source.name}" to ${quickDriveTarget.game.title}.`
+                );
+              }
+            }}
+            onMarkEpisodeWatched={(nextEp) => {
+              void updateGame(quickDriveTarget.game.id, {
+                episodesWatched: nextEp,
+              });
+            }}
+            profileId={activeProfile.id}
+            driveIndexSnapshot={driveIndexSnapshot}
+            initialBrowse={quickDriveTarget.mode === 'browse'}
+          />
+        )}
 
         {/* Delete Confirmation Dialog */}
         <Dialog
@@ -1829,7 +2412,7 @@ function ReplayShell() {
               transition={{ duration: 0.22, ease: APPLE_EASE }}
               className="fixed bottom-6 left-1/2 z-[120] -translate-x-1/2 pointer-events-auto max-w-[calc(100vw-2rem)]"
             >
-              <div className="glass-surface flex items-center gap-2.5 rounded-full border border-[var(--border-strong)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-[0_14px_40px_rgba(0,0,0,0.28)]">
+              <div className="replay-glass-popover flex items-center gap-2.5 rounded-full px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
                   <Check className="h-3 w-3" strokeWidth={2.75} />
                 </span>

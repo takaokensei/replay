@@ -54,6 +54,7 @@ interface AnimeWatchDriveModalProps {
   onOpenChange: (open: boolean) => void;
   animeKey: string;
   animeTitle: string;
+  alternateTitles?: string[];
   coverUrl?: string | null;
   episodesWatched: number;
   totalEpisodes: number | null;
@@ -62,6 +63,7 @@ interface AnimeWatchDriveModalProps {
   onMarkEpisodeWatched: (nextEpisode: number) => Promise<void> | void;
   profileId?: string;
   driveIndexSnapshot?: DriveIndexSnapshot | null;
+  initialBrowse?: boolean;
 }
 
 interface BreadcrumbNode {
@@ -137,6 +139,7 @@ export function AnimeWatchDriveModal({
   onOpenChange,
   animeKey,
   animeTitle,
+  alternateTitles,
   coverUrl,
   episodesWatched,
   totalEpisodes,
@@ -145,6 +148,7 @@ export function AnimeWatchDriveModal({
   onMarkEpisodeWatched,
   profileId,
   driveIndexSnapshot = null,
+  initialBrowse = false,
 }: AnimeWatchDriveModalProps) {
   const { t } = useI18n();
   const { driveAccessToken, connectGoogleDrive, clearDriveAccessToken } = useAuth();
@@ -154,8 +158,12 @@ export function AnimeWatchDriveModal({
   const effectiveLinkedSource = useMemo(
     () =>
       linkedSource ??
-      matchAnimeToIndexedDriveFolder(animeTitle, driveIndexSnapshot),
-    [linkedSource, animeTitle, driveIndexSnapshot]
+      matchAnimeToIndexedDriveFolder(
+        animeTitle,
+        driveIndexSnapshot,
+        alternateTitles
+      ),
+    [linkedSource, animeTitle, driveIndexSnapshot, alternateTitles]
   );
 
   const [connecting, setConnecting] = useState(false);
@@ -201,8 +209,8 @@ export function AnimeWatchDriveModal({
     setSearchQuery(animeTitle);
     setBreadcrumbs([]);
     setErrorMsg(null);
-    setBrowsing(!effectiveLinkedSource);
-  }, [open, animeTitle, effectiveLinkedSource]);
+    setBrowsing(Boolean(initialBrowse) || !effectiveLinkedSource);
+  }, [open, animeTitle, effectiveLinkedSource, initialBrowse]);
 
   const handleDriveError = useCallback(
     (err: unknown) => {
