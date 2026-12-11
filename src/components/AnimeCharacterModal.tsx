@@ -42,6 +42,7 @@ interface AnimeCharacterModalProps {
   onSelectIndex: (nextIndex: number | null) => void;
   favoriteCharacters?: FavoriteCharacterItem[];
   onToggleFavoriteCharacter?: (character: FavoriteCharacterItem) => void;
+  loadingDetails?: boolean;
 }
 
 function getInitials(name: string): string {
@@ -86,10 +87,14 @@ export function AnimeCharacterModal({
   onSelectIndex,
   favoriteCharacters = [],
   onToggleFavoriteCharacter,
+  loadingDetails = false,
 }: AnimeCharacterModalProps) {
   const { locale, t } = useI18n();
   const isPt = locale === 'pt-BR';
-  const [portraitFailed, setPortraitFailed] = useState(false);
+  const [failedPortraitUrls, setFailedPortraitUrls] = useState<
+    Record<string, boolean>
+  >({});
+  const [activePortraitIndex, setActivePortraitIndex] = useState(0);
   const [vaImageFailed, setVaImageFailed] = useState(false);
   const [showSpoilers, setShowSpoilers] = useState(false);
   const [portraitZoomOpen, setPortraitZoomOpen] = useState(false);
@@ -101,11 +106,65 @@ export function AnimeCharacterModal({
       ? characters[selectedIndex]
       : null;
 
+  const characterStableKey = character
+    ? character.favoriteId ?? String(character.id)
+    : null;
+
+  const portraits = useMemo(() => {
+    if (!character) return [];
+    const seen = new Set<string>();
+    const list: Array<{ url: string; label: string }> = [];
+    const pushUnique = (url: string | null | undefined, label: string) => {
+      const trimmed = url?.trim();
+      if (!trimmed) return;
+      const key = trimmed.replace(/^http:\/\//i, 'https://');
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({ url: trimmed, label });
+    };
+
+    const inferPortraitLabel = (
+      url: string | null | undefined,
+      fallback: string
+    ) => {
+      const lower = (url ?? '').toLowerCase();
+      if (lower.includes('myanimelist.net')) return 'MAL';
+      if (lower.includes('anilist.co')) return 'AniList';
+      return fallback;
+    };
+
+    const primaryUrl = character.largeImageUrl ?? character.imageUrl ?? null;
+    pushUnique(
+      primaryUrl,
+      inferPortraitLabel(primaryUrl, isPt ? 'Foto 1' : 'Photo 1')
+    );
+
+    if (Array.isArray(character.alternatePortraits)) {
+      character.alternatePortraits.forEach((alt, idx) => {
+        pushUnique(
+          alt.url,
+          alt.label ||
+            inferPortraitLabel(
+              alt.url,
+              isPt ? `Foto ${idx + 2}` : `Photo ${idx + 2}`
+            )
+        );
+      });
+    }
+    return list;
+  }, [character, isPt]);
+
   useEffect(() => {
-    setPortraitFailed(false);
+    setActivePortraitIndex(0);
     setVaImageFailed(false);
     setShowSpoilers(false);
-  }, [character?.id]);
+  }, [characterStableKey]);
+
+  useEffect(() => {
+    if (activePortraitIndex >= portraits.length && portraits.length > 0) {
+      setActivePortraitIndex(0);
+    }
+  }, [activePortraitIndex, portraits.length]);
 
   useEffect(() => {
     if (selectedIndex === null) {
@@ -113,18 +172,23 @@ export function AnimeCharacterModal({
     }
   }, [selectedIndex]);
 
-  // Preload all cast high-res portraits when modal opens so sideways stepping is 0ms instant
+  // Preload all cast & alternate high-res portraits when modal opens so stepping is 0ms instant
   useEffect(() => {
     if (selectedIndex === null || characters.length === 0) return;
     const preloaded: HTMLImageElement[] = [];
     for (const member of characters) {
-      const url = member.largeImageUrl ?? member.imageUrl;
-      if (!url) continue;
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.decoding = 'async';
-      img.src = url;
-      preloaded.push(img);
+      const urls = [
+        member.largeImageUrl ?? member.imageUrl,
+        ...(member.alternatePortraits?.map((p) => p.url) ?? []),
+      ];
+      for (const url of urls) {
+        if (!url) continue;
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.decoding = 'async';
+        img.src = url;
+        preloaded.push(img);
+      }
     }
     return () => {
       preloaded.length = 0;
@@ -200,7 +264,11 @@ export function AnimeCharacterModal({
     return list;
   }, [character, bcp47, t]);
 
-  const portraitUrl = character?.largeImageUrl ?? character?.imageUrl ?? null;
+  const activePortrait =
+    portraits[activePortraitIndex] ?? portraits[0] ?? null;
+  const portraitUrl = activePortrait?.url ?? null;
+  const portraitFailed = Boolean(portraitUrl && failedPortraitUrls[portraitUrl]);
+  const hasMultiplePortraits = portraits.length > 1;
   const roleLabel =
     character?.role === 'MAIN'
       ? t.animeInsights.roleMain
@@ -257,50 +325,128 @@ export function AnimeCharacterModal({
         >
           {character && (
             <>
-              {/* Top Sheet Header: Interactive Zoomable Portrait + Identity */}
+              {/* Top Sheet Header: Interactive Zoomable Portrait (+ Optional Dual-Photo Switcher) + Identity */}
               <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 pt-4 pb-5 sm:px-6 sm:pt-6">
                 <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 pr-8">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (portraitUrl && !portraitFailed) {
-                        setPortraitZoomOpen(true);
-                      }
-                    }}
-                    disabled={!portraitUrl || portraitFailed}
-                    aria-label={interpolate(
-                      t.animeInsights.characterZoomPortraitAria,
-                      { name: character.name }
-                    )}
-                    className={cn(
-                      'group relative h-[132px] w-[96px] sm:h-[148px] sm:w-[108px] shrink-0 overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_10px_24px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_28px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
-                      portraitUrl && !portraitFailed
-                        ? 'cursor-zoom-in'
-                        : 'cursor-default'
-                    )}
-                  >
-                    {portraitUrl && !portraitFailed ? (
-                      <>
-                        <img
-                          src={portraitUrl}
-                          alt={character.name}
-                          referrerPolicy="no-referrer"
-                          onError={() => setPortraitFailed(true)}
-                          className="h-full w-full object-cover object-top transition-transform duration-200 ease-out group-hover:scale-[1.05]"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
-                        >
-                          <Maximize2 className="h-3 w-3" />
-                        </span>
-                      </>
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-[20px] font-semibold tracking-tight text-[var(--text-tertiary)]">
-                        {getInitials(character.name)}
+                  <div className="flex w-[96px] sm:w-[108px] shrink-0 flex-col gap-2">
+                    <div className="relative h-[132px] w-full sm:h-[148px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (portraitUrl && !portraitFailed) {
+                            setPortraitZoomOpen(true);
+                          }
+                        }}
+                        disabled={!portraitUrl || portraitFailed}
+                        aria-label={interpolate(
+                          t.animeInsights.characterZoomPortraitAria,
+                          { name: character.name }
+                        )}
+                        data-testid="character-modal-portrait-button"
+                        className={cn(
+                          'group relative h-full w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_10px_24px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_28px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                          portraitUrl && !portraitFailed
+                            ? 'cursor-zoom-in'
+                            : 'cursor-default'
+                        )}
+                      >
+                        {portraitUrl && !portraitFailed ? (
+                          <>
+                            <AnimatePresence initial={false}>
+                              <motion.img
+                                key={portraitUrl}
+                                src={portraitUrl}
+                                alt={character.name}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedPortraitUrls((prev) => ({
+                                    ...prev,
+                                    [portraitUrl]: true,
+                                  }))
+                                }
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                transition={{ duration: 0.18, ease: APPLE_EASE }}
+                                className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+                              />
+                            </AnimatePresence>
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                            >
+                              <Maximize2 className="h-3 w-3" />
+                            </span>
+                          </>
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[20px] font-semibold tracking-tight text-[var(--text-tertiary)]">
+                            {getInitials(character.name)}
+                          </div>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Visual Dual-Portrait Thumbnail Strip (MAL / AniList) tucked cleanly under the portrait */}
+                    {hasMultiplePortraits && (
+                      <div
+                        role="group"
+                        aria-label={
+                          isPt
+                            ? 'Alternar retrato do personagem'
+                            : 'Switch character portrait'
+                        }
+                        data-testid="character-portrait-switcher"
+                        className="grid grid-cols-2 gap-1.5"
+                      >
+                        {portraits.slice(0, 2).map((item, idx) => {
+                          const isSelected = idx === activePortraitIndex;
+                          const thumbFailed = Boolean(failedPortraitUrls[item.url]);
+                          return (
+                            <button
+                              key={item.url}
+                              type="button"
+                              onClick={() => setActivePortraitIndex(idx)}
+                              aria-pressed={isSelected}
+                              title={item.label}
+                              aria-label={`${item.label} (${idx + 1}/${portraits.length})`}
+                              data-testid={`character-portrait-thumb-${idx}`}
+                              className={cn(
+                                'group/thumb relative h-[36px] w-full overflow-hidden rounded-[8px] bg-[var(--bg-subtle)] transition-[opacity,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                                isSelected
+                                  ? 'ring-2 ring-[var(--accent)] opacity-100'
+                                  : 'ring-1 ring-inset ring-[var(--border-hairline)] opacity-55 hover:opacity-95'
+                              )}
+                            >
+                              {!thumbFailed ? (
+                                <img
+                                  src={item.url}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setFailedPortraitUrls((prev) => ({
+                                      ...prev,
+                                      [item.url]: true,
+                                    }))
+                                  }
+                                  className="h-full w-full object-cover object-top"
+                                />
+                              ) : (
+                                <span className="flex h-full w-full items-center justify-center text-[10px] font-medium text-[var(--text-tertiary)]">
+                                  {item.label}
+                                </span>
+                              )}
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1 py-0.5 text-center text-[9px] font-semibold tracking-tight text-white/95"
+                              >
+                                {item.label}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
-                  </button>
+                  </div>
 
                   <DialogHeader className="min-w-0 flex-1 pr-0 space-y-1.5 pt-0.5">
                     <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
@@ -336,21 +482,24 @@ export function AnimeCharacterModal({
                       )}
 
                     {onToggleFavoriteCharacter && (() => {
+                      const favId = character.favoriteId ?? String(character.id);
                       const favActive = isCharacterFavorited(favoriteCharacters, {
-                        id: String(character.id),
+                        id: favId,
+                        malId: character.malId ?? null,
                         name: character.name,
                       });
                       const atLimit =
                         !favActive &&
                         favoriteCharacters.length >= MAX_MAL_FAVORITE_CHARACTERS;
                       return (
-                        <div className="pt-2">
+                        <div className="pt-2 flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             disabled={atLimit}
                             onClick={() =>
                               onToggleFavoriteCharacter({
-                                id: String(character.id),
+                                id: favId,
+                                malId: character.malId ?? null,
                                 name: character.name,
                                 nativeName: character.nativeName ?? null,
                                 imageUrl:
@@ -365,7 +514,7 @@ export function AnimeCharacterModal({
                             className={cn(
                               'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                               favActive
-                                ? 'border-[var(--danger)]/40 bg-[var(--danger)]/12 text-[var(--danger)]'
+                                ? 'border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)]/18'
                                 : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                             )}
                           >
@@ -398,8 +547,8 @@ export function AnimeCharacterModal({
 
               {/* Scrollable Body: Facts, Bio, Spoilers & Voice Actor */}
               <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 space-y-6">
-                {/* Unboxed Editorial Facts Strip */}
-                {facts.length > 0 && (
+                {/* Unboxed Editorial Facts Strip (or calm skeleton while AniList loads) */}
+                {facts.length > 0 ? (
                   <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3 pb-5 border-b border-[var(--border-hairline)]">
                     {facts.map((fact) => (
                       <div key={fact.label} className="space-y-0.5">
@@ -416,9 +565,22 @@ export function AnimeCharacterModal({
                       </div>
                     ))}
                   </dl>
-                )}
+                ) : loadingDetails ? (
+                  <div
+                    aria-hidden="true"
+                    data-testid="character-facts-skeleton"
+                    className="grid grid-cols-3 gap-x-5 pb-5 border-b border-[var(--border-hairline)]"
+                  >
+                    {[0, 1, 2].map((i) => (
+                      <div key={i} className="space-y-2">
+                        <div className="h-2.5 w-14 rounded-full bg-[var(--bg-subtle)] animate-pulse" />
+                        <div className="h-3.5 w-20 rounded-full bg-[var(--bg-subtle)]/80 animate-pulse" />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
 
-                {/* Biography */}
+                {/* Biography (never flashes empty copy while loadingDetails is active) */}
                 <section className="space-y-2.5">
                   <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
                     {t.animeInsights.characterBioTitle}
@@ -430,8 +592,22 @@ export function AnimeCharacterModal({
                         <p key={idx}>{paragraph}</p>
                       ))}
                     </div>
+                  ) : loadingDetails ? (
+                    <div
+                      role="status"
+                      aria-label={isPt ? 'Carregando biografia' : 'Loading biography'}
+                      data-testid="character-bio-skeleton"
+                      className="space-y-2.5 pt-1"
+                    >
+                      <div className="h-3.5 w-[94%] rounded-full bg-[var(--bg-subtle)] animate-pulse" />
+                      <div className="h-3.5 w-[88%] rounded-full bg-[var(--bg-subtle)] animate-pulse" />
+                      <div className="h-3.5 w-[72%] rounded-full bg-[var(--bg-subtle)]/80 animate-pulse" />
+                    </div>
                   ) : parsedBio.spoilers.length === 0 ? (
-                    <p className="text-[13.5px] text-[var(--text-tertiary)]">
+                    <p
+                      data-testid="character-no-bio"
+                      className="text-[13.5px] text-[var(--text-tertiary)]"
+                    >
                       {t.animeInsights.characterNoBio}
                     </p>
                   ) : null}
@@ -646,7 +822,7 @@ export function AnimeCharacterModal({
                   >
                     <AnimatePresence initial={false}>
                       <motion.div
-                        key={character.id}
+                        key={`${character.id}-${portraitUrl ?? 'none'}`}
                         initial={{ opacity: 0, scale: 0.985 }}
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.99 }}
@@ -659,7 +835,12 @@ export function AnimeCharacterModal({
                             alt={character.name}
                             referrerPolicy="no-referrer"
                             decoding="sync"
-                            onError={() => setPortraitFailed(true)}
+                            onError={() =>
+                              setFailedPortraitUrls((prev) => ({
+                                ...prev,
+                                [portraitUrl]: true,
+                              }))
+                            }
                             className="h-full w-full rounded-[20px] object-cover object-top shadow-[0_28px_70px_rgba(0,0,0,0.65)] ring-1 ring-white/15 bg-white/5"
                           />
                         ) : (
@@ -670,6 +851,38 @@ export function AnimeCharacterModal({
                       </motion.div>
                     </AnimatePresence>
                   </div>
+
+                  {/* Dual-Portrait Segmented Switcher inside Lightbox */}
+                  {hasMultiplePortraits && (
+                    <div
+                      role="group"
+                      aria-label={
+                        isPt ? 'Alternar foto do personagem' : 'Switch character photo'
+                      }
+                      data-testid="lightbox-portrait-switcher"
+                      className="inline-flex items-center gap-1 rounded-full bg-white/12 p-1 backdrop-blur-md ring-1 ring-white/18"
+                    >
+                      {portraits.map((item, idx) => {
+                        const isSelected = idx === activePortraitIndex;
+                        return (
+                          <button
+                            key={item.url}
+                            type="button"
+                            onClick={() => setActivePortraitIndex(idx)}
+                            aria-pressed={isSelected}
+                            className={cn(
+                              'rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer tabular-nums',
+                              isSelected
+                                ? 'bg-white text-black shadow-xs'
+                                : 'text-white/75 hover:text-white'
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Quiet Identity Caption (anchored cleanly below fixed stage) */}
                   <div className="text-center space-y-0.5">

@@ -47,6 +47,12 @@ function applyThemeToDom(next: ThemeMode) {
   } else {
     root.classList.remove('dark');
   }
+  const themeColorMeta = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]'
+  );
+  if (themeColorMeta) {
+    themeColorMeta.content = next === 'dark' ? '#1c1c1e' : '#ffffff';
+  }
   try {
     window.localStorage.setItem(STORAGE_KEY, next);
   } catch {
@@ -146,8 +152,8 @@ export function useTheme() {
               ],
             },
             {
-              duration: 420,
-              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              duration: 260,
+              easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
               pseudoElement: '::view-transition-new(root)',
             }
           );

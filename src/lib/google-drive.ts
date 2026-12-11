@@ -10,6 +10,7 @@ export interface GoogleDriveItem {
   thumbnailUrl: string | null;
   webViewLink: string | null;
   episodeNumber: number | null;
+  parentIds?: string[];
 }
 
 export interface LinkedDriveSource {
@@ -132,6 +133,9 @@ export interface DriveSubtitleTrack {
 
 export interface DriveMediaProbeResult {
   duration: number | null;
+  videoCodec?: string | null;
+  videoPixFmt?: string | null;
+  needsTranscode?: boolean;
   audioTracks: DriveAudioTrack[];
   subtitleTracks: DriveSubtitleTrack[];
 }
@@ -208,7 +212,14 @@ export async function probeDriveMediaInfo(
   signal?: AbortSignal
 ): Promise<DriveMediaProbeResult> {
   if (!probeUrl) {
-    return { duration: null, audioTracks: [], subtitleTracks: [] };
+    return {
+      duration: null,
+      videoCodec: null,
+      videoPixFmt: null,
+      needsTranscode: false,
+      audioTracks: [],
+      subtitleTracks: [],
+    };
   }
   try {
     const res = await fetch(probeUrl, {
@@ -216,7 +227,14 @@ export async function probeDriveMediaInfo(
       signal,
     });
     if (!res.ok) {
-      return { duration: null, audioTracks: [], subtitleTracks: [] };
+      return {
+        duration: null,
+        videoCodec: null,
+        videoPixFmt: null,
+        needsTranscode: false,
+        audioTracks: [],
+        subtitleTracks: [],
+      };
     }
     const data = (await res.json()) as Partial<DriveMediaProbeResult>;
     return {
@@ -226,11 +244,21 @@ export async function probeDriveMediaInfo(
         data.duration > 0
           ? data.duration
           : null,
+      videoCodec: typeof data.videoCodec === 'string' ? data.videoCodec : null,
+      videoPixFmt: typeof data.videoPixFmt === 'string' ? data.videoPixFmt : null,
+      needsTranscode: Boolean(data.needsTranscode),
       audioTracks: Array.isArray(data.audioTracks) ? data.audioTracks : [],
       subtitleTracks: Array.isArray(data.subtitleTracks) ? data.subtitleTracks : [],
     };
   } catch {
-    return { duration: null, audioTracks: [], subtitleTracks: [] };
+    return {
+      duration: null,
+      videoCodec: null,
+      videoPixFmt: null,
+      needsTranscode: false,
+      audioTracks: [],
+      subtitleTracks: [],
+    };
   }
 }
 
@@ -257,6 +285,38 @@ function escapeDriveQueryValue(raw: string): string {
   return raw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+const DRIVE_VIDEO_EXTENSION_PATTERN =
+  /\.(mp4|mkv|webm|mov|m4v|avi|ts|m2ts|mts|flv|ogv|wmv|mpg|mpeg)$/i;
+
+/**
+ * Recognizes video files even when Google Drive classifies `.mkv`, `.ts`, or
+ * fansub releases as `application/octet-stream` or `application/x-matroska`.
+ */
+export function isDriveVideoItem(item: {
+  name?: string | null;
+  mimeType?: string | null;
+}): boolean {
+  const mime = (item.mimeType || '').toLowerCase();
+  if (mime === DRIVE_FOLDER_MIME) return false;
+  if (
+    mime.startsWith('video/') ||
+    mime === 'application/x-matroska' ||
+    mime === 'application/vnd.rn-realmedia'
+  ) {
+    return true;
+  }
+  const name = (item.name || '').trim();
+  return DRIVE_VIDEO_EXTENSION_PATTERN.test(name);
+}
+
+function upgradeDriveThumbnailUrl(rawUrl: string | null): string | null {
+  if (!rawUrl) return null;
+  if (/=s\d+(-[a-z0-9-]+)?$/i.test(rawUrl)) {
+    return rawUrl.replace(/=s\d+(-[a-z0-9-]+)?$/i, '=s640');
+  }
+  return rawUrl;
+}
+
 function normalizeDriveFile(raw: Record<string, unknown>): GoogleDriveItem | null {
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
@@ -270,12 +330,15 @@ function normalizeDriveFile(raw: Record<string, unknown>): GoogleDriveItem | nul
       : NaN;
   const thumbnailRaw =
     typeof raw.thumbnailLink === 'string' && raw.thumbnailLink.startsWith('https://')
-      ? raw.thumbnailLink
+      ? upgradeDriveThumbnailUrl(raw.thumbnailLink)
       : null;
   const webViewRaw =
     typeof raw.webViewLink === 'string' && raw.webViewLink.startsWith('https://')
       ? raw.webViewLink
       : buildDriveWebViewUrl(id, isFolder);
+  const parentIds = Array.isArray(raw.parents)
+    ? raw.parents.filter((p): p is string => typeof p === 'string' && p.length > 0)
+    : undefined;
 
   return {
     id,
@@ -287,25 +350,30 @@ function normalizeDriveFile(raw: Record<string, unknown>): GoogleDriveItem | nul
     thumbnailUrl: thumbnailRaw,
     webViewLink: webViewRaw,
     episodeNumber: isFolder ? null : parseEpisodeNumberFromFilename(name),
+    parentIds,
   };
 }
 
-async function fetchDriveFiles(
+async function fetchDriveFilesPage(
   accessToken: string,
   queryParts: string[],
-  pageSize = 60,
-  signal?: AbortSignal
-): Promise<GoogleDriveItem[]> {
+  pageSize = 100,
+  signal?: AbortSignal,
+  pageToken?: string | null
+): Promise<{ items: GoogleDriveItem[]; nextPageToken: string | null }> {
   const url = new URL(DRIVE_API_BASE);
   url.searchParams.set('q', queryParts.join(' and '));
   url.searchParams.set(
     'fields',
-    'files(id,name,mimeType,size,modifiedTime,thumbnailLink,webViewLink)'
+    'nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink,webViewLink,parents)'
   );
-  url.searchParams.set('pageSize', String(Math.min(100, Math.max(1, pageSize))));
+  url.searchParams.set('pageSize', String(Math.min(200, Math.max(1, pageSize))));
   url.searchParams.set('orderBy', 'folder,name_natural');
   url.searchParams.set('supportsAllDrives', 'true');
   url.searchParams.set('includeItemsFromAllDrives', 'true');
+  if (pageToken) {
+    url.searchParams.set('pageToken', pageToken);
+  }
 
   const response = await fetch(url.toString(), {
     headers: {
@@ -325,18 +393,48 @@ async function fetchDriveFiles(
 
   const payload = (await response.json()) as {
     files?: Array<Record<string, unknown>>;
+    nextPageToken?: string;
   };
 
   const normalized = (payload.files ?? [])
     .map(normalizeDriveFile)
     .filter((item): item is GoogleDriveItem => item !== null);
 
-  return sortDriveEpisodes(normalized);
+  return {
+    items: normalized,
+    nextPageToken:
+      typeof payload.nextPageToken === 'string' ? payload.nextPageToken : null,
+  };
+}
+
+async function fetchDriveFiles(
+  accessToken: string,
+  queryParts: string[],
+  pageSize = 100,
+  signal?: AbortSignal,
+  maxPages = 3
+): Promise<GoogleDriveItem[]> {
+  const collected: GoogleDriveItem[] = [];
+  let pageToken: string | null = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await fetchDriveFilesPage(
+      accessToken,
+      queryParts,
+      pageSize,
+      signal,
+      pageToken
+    );
+    collected.push(...res.items);
+    if (!res.nextPageToken) break;
+    pageToken = res.nextPageToken;
+  }
+  return sortDriveEpisodes(collected);
 }
 
 /**
  * Lists folders and video files inside a specific Google Drive folder, or
- * searches across Drive when `query` is provided.
+ * searches across Drive when `query` is provided. Recognizes `.mkv`/`.ts` files
+ * even when Drive reports `application/octet-stream`.
  */
 export async function searchDriveAnimeMedia(
   accessToken: string,
@@ -346,21 +444,42 @@ export async function searchDriveAnimeMedia(
     signal?: AbortSignal;
   } = {}
 ): Promise<GoogleDriveItem[]> {
-  const mediaClause = `(mimeType = '${DRIVE_FOLDER_MIME}' or mimeType contains 'video/')`;
-  const parts: string[] = ['trashed = false', mediaClause];
-
   const trimmedQuery = options.query?.trim() ?? '';
   if (trimmedQuery) {
-    parts.push(`name contains '${escapeDriveQueryValue(trimmedQuery)}'`);
-  } else if (options.folderId) {
-    parts.push(`'${escapeDriveQueryValue(options.folderId)}' in parents`);
+    const mediaClause = `(mimeType = '${DRIVE_FOLDER_MIME}' or mimeType contains 'video/' or name contains '.mkv' or name contains '.mp4' or name contains '.webm')`;
+    const parts: string[] = [
+      'trashed = false',
+      mediaClause,
+      `name contains '${escapeDriveQueryValue(trimmedQuery)}'`,
+    ];
+    const items = await fetchDriveFiles(accessToken, parts, 80, options.signal, 1);
+    return items.filter((item) => item.isFolder || isDriveVideoItem(item));
   }
 
-  return fetchDriveFiles(accessToken, parts, 60, options.signal);
+  if (options.folderId) {
+    const parts: string[] = [
+      'trashed = false',
+      `'${escapeDriveQueryValue(options.folderId)}' in parents`,
+    ];
+    const items = await fetchDriveFiles(accessToken, parts, 150, options.signal, 3);
+    return items.filter((item) => item.isFolder || isDriveVideoItem(item));
+  }
+
+  const mediaClause = `(mimeType = '${DRIVE_FOLDER_MIME}' or mimeType contains 'video/' or name contains '.mkv' or name contains '.mp4')`;
+  const items = await fetchDriveFiles(
+    accessToken,
+    ['trashed = false', mediaClause],
+    80,
+    options.signal,
+    1
+  );
+  return items.filter((item) => item.isFolder || isDriveVideoItem(item));
 }
 
 /**
- * Lists video episodes inside a linked Google Drive anime folder.
+ * Lists all video episodes inside a linked Google Drive anime folder, including
+ * `.mkv`/`.ts` files Drive stores as `application/octet-stream` and 1-level
+ * season subfolders when the anime folder groups episodes inside subdirectories.
  */
 export async function listDriveFolderVideos(
   accessToken: string,
@@ -369,10 +488,87 @@ export async function listDriveFolderVideos(
 ): Promise<GoogleDriveItem[]> {
   const parts = [
     'trashed = false',
-    `mimeType contains 'video/'`,
     `'${escapeDriveQueryValue(folderId)}' in parents`,
   ];
-  return fetchDriveFiles(accessToken, parts, 100, signal);
+  const allEntries = await fetchDriveFiles(accessToken, parts, 150, signal, 4);
+  const directVideos = allEntries.filter(
+    (item) => !item.isFolder && isDriveVideoItem(item)
+  );
+  const subfolders = allEntries.filter((item) => item.isFolder);
+
+  // If the linked folder wraps episodes inside season subfolders, scan 1 level deep
+  if (directVideos.length <= 1 && subfolders.length > 0) {
+    const nested: GoogleDriveItem[] = [...directVideos];
+    const seen = new Set(directVideos.map((v) => v.id));
+    for (const sub of subfolders.slice(0, 6)) {
+      if (signal?.aborted) break;
+      try {
+        const subEntries = await fetchDriveFiles(
+          accessToken,
+          [
+            'trashed = false',
+            `'${escapeDriveQueryValue(sub.id)}' in parents`,
+            `mimeType != '${DRIVE_FOLDER_MIME}'`,
+          ],
+          150,
+          signal,
+          2
+        );
+        for (const item of subEntries) {
+          if (isDriveVideoItem(item) && !seen.has(item.id)) {
+            seen.add(item.id);
+            nested.push(item);
+          }
+        }
+      } catch {
+        // Ignore individual subfolder access failures
+      }
+    }
+    return sortDriveEpisodes(nested);
+  }
+
+  return sortDriveEpisodes(directVideos);
+}
+
+/**
+ * Given a single Google Drive video file ID, fetches sibling video episodes from
+ * its parent folder so the Cinema Episodes Drawer displays the full season list.
+ */
+export async function listSiblingDriveVideos(
+  accessToken: string,
+  fileId: string,
+  knownParentId?: string | null,
+  signal?: AbortSignal
+): Promise<{ parentFolderId: string | null; videos: GoogleDriveItem[] }> {
+  let parentId = knownParentId?.trim() || null;
+
+  if (!parentId) {
+    const url = `${DRIVE_API_BASE}/${encodeURIComponent(fileId)}?fields=parents&supportsAllDrives=true`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+      signal,
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new GoogleDriveAuthExpiredError();
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { parents?: string[] };
+      parentId =
+        Array.isArray(data.parents) && typeof data.parents[0] === 'string'
+          ? data.parents[0]
+          : null;
+    }
+  }
+
+  if (!parentId) {
+    return { parentFolderId: null, videos: [] };
+  }
+
+  const videos = await listDriveFolderVideos(accessToken, parentId, signal);
+  return { parentFolderId: parentId, videos };
 }
 
 /**

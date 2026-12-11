@@ -62,6 +62,19 @@ import {
   type VideoFitMode,
 } from '@/src/lib/player-prefs';
 import { matchSidecarSubtitlesForEpisode } from '@/src/lib/drive-indexer';
+import { buildApiUrl } from '@/src/lib/api';
+import { resolveSubtitleMatchTokens } from '@/src/lib/onboarding';
+import {
+  buildSubtitleTranslationCacheKey,
+  formatSubtitleTargetLabel,
+  inferSourceTrackCode,
+  loadCachedTranslatedCues,
+  mergeTranslatedCues,
+  resolveTranslationTargetLang,
+  saveCachedTranslatedCues,
+  selectNextTranslationBatch,
+  shouldAutoTranslateSubtitleTrack,
+} from '@/src/lib/subtitle-translator';
 import {
   SKIP_INTRO_SECONDS,
   buildTranscodeStreamUrl,
@@ -109,6 +122,7 @@ export interface CinemaEpisodeItem {
   mimeType?: string;
   sizeBytes: number | null;
   episodeNumber: number | null;
+  thumbnailUrl?: string | null;
 }
 
 interface AnimeCinemaPlayerProps {
@@ -194,11 +208,14 @@ export function AnimeCinemaPlayer({
   // Source & fallback mode
   const [driveSession, setDriveSession] = useState<DriveStreamSession | null>(null);
   const [transcodeOffset, setTranscodeOffset] = useState(0);
+  const [transcodeCompatMode, setTranscodeCompatMode] = useState(false);
   const [loadingStream, setLoadingStream] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<'direct' | 'transcode' | 'cloud'>('direct');
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [streamError, setStreamError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [skipIntroDismissed, setSkipIntroDismissed] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
   // Discovered media tracks & custom Apple Cinema subtitles
   const [audioTracks, setAudioTracks] = useState<DriveAudioTrack[]>([]);
@@ -210,6 +227,17 @@ export function AnimeCinemaPlayer({
   const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
   const userChoseSubtitleRef = useRef(false);
+
+  // Real-time simultaneous subtitle translation (sliding-window context + local cache)
+  const [liveTranslateEnabled, setLiveTranslateEnabled] = useState(false);
+  const [liveTranslateManualOverride, setLiveTranslateManualOverride] = useState<boolean | null>(
+    null
+  );
+  const [translatedCuesMap, setTranslatedCuesMap] = useState<Record<number, string>>({});
+  const [liveTranslateBusy, setLiveTranslateBusy] = useState(false);
+  const [liveTranslateError, setLiveTranslateError] = useState<string | null>(null);
+  const liveTranslateInFlightRef = useRef(false);
+  const liveTranslateCurrentTimeRef = useRef(0);
 
   // Playback state + persisted preferences
   const [isPlaying, setIsPlaying] = useState(false);
@@ -426,13 +454,191 @@ export function AnimeCinemaPlayer({
     [activeSubtitleId, subtitleOptions]
   );
 
+  const liveTranslateTargetLang = useMemo(() => {
+    const prefs = loadPlayerPreferences(undefined, profileId);
+    return resolveTranslationTargetLang(prefs.preferredSubtitleLang, locale);
+  }, [locale, profileId, open]);
+
+  const liveTranslatePairLabel = useMemo(() => {
+    const src = inferSourceTrackCode(activeSubtitleOption);
+    const dst = formatSubtitleTargetLabel(liveTranslateTargetLang);
+    return `${src} → ${dst}`;
+  }, [activeSubtitleOption, liveTranslateTargetLang]);
+
+  const displaySubtitleCues = useMemo(
+    () =>
+      liveTranslateEnabled
+        ? mergeTranslatedCues(activeSubtitleCues, translatedCuesMap)
+        : activeSubtitleCues,
+    [activeSubtitleCues, liveTranslateEnabled, translatedCuesMap]
+  );
+
   const activeCues = useMemo(
     () =>
       activeSubtitleOption
-        ? findActiveSubtitleCues(activeSubtitleCues, currentTime, subtitleOffsetSeconds)
+        ? findActiveSubtitleCues(displaySubtitleCues, currentTime, subtitleOffsetSeconds)
         : [],
-    [activeSubtitleCues, activeSubtitleOption, currentTime, subtitleOffsetSeconds]
+    [displaySubtitleCues, activeSubtitleOption, currentTime, subtitleOffsetSeconds]
   );
+
+  useEffect(() => {
+    liveTranslateCurrentTimeRef.current = currentTime;
+  }, [currentTime]);
+
+  // Auto-enable simultaneous translation when the chosen track lacks the user's preferred language
+  useEffect(() => {
+    if (!open || !activeSubtitleOption) {
+      setLiveTranslateEnabled(false);
+      setTranslatedCuesMap({});
+      setLiveTranslateError(null);
+      return;
+    }
+    const prefs = loadPlayerPreferences(undefined, profileId);
+    const autoShouldRun = shouldAutoTranslateSubtitleTrack(
+      activeSubtitleOption,
+      prefs.preferredSubtitleLang,
+      locale,
+      prefs.autoTranslateSubtitles
+    );
+    const nextEnabled =
+      liveTranslateManualOverride !== null ? liveTranslateManualOverride : autoShouldRun;
+    setLiveTranslateEnabled(nextEnabled);
+    setLiveTranslateError(null);
+
+    if (episodeResumeKey) {
+      const cacheKey = buildSubtitleTranslationCacheKey(
+        episodeResumeKey,
+        activeSubtitleOption.id,
+        liveTranslateTargetLang
+      );
+      setTranslatedCuesMap(loadCachedTranslatedCues(cacheKey));
+    } else {
+      setTranslatedCuesMap({});
+    }
+  }, [
+    episodeResumeKey,
+    activeSubtitleOption,
+    liveTranslateManualOverride,
+    liveTranslateTargetLang,
+    locale,
+    open,
+    profileId,
+  ]);
+
+  // Reset manual override when switching episodes or subtitle tracks
+  useEffect(() => {
+    setLiveTranslateManualOverride(null);
+  }, [episodeResumeKey, activeSubtitleId]);
+
+  // Rolling-window real-time subtitle batch translator prioritized around playhead
+  useEffect(() => {
+    if (
+      !open ||
+      !liveTranslateEnabled ||
+      !activeSubtitleOption ||
+      activeSubtitleCues.length === 0 ||
+      liveTranslateError
+    ) {
+      return;
+    }
+    if (liveTranslateInFlightRef.current) return;
+
+    const plan = selectNextTranslationBatch(
+      activeSubtitleCues,
+      translatedCuesMap,
+      liveTranslateCurrentTimeRef.current,
+      20,
+      4
+    );
+    if (!plan) return;
+
+    const controller = new AbortController();
+    liveTranslateInFlightRef.current = true;
+    setLiveTranslateBusy(true);
+
+    void (async () => {
+      try {
+        const res = await fetch(buildApiUrl('/api/subtitles/translate'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetLang: liveTranslateTargetLang,
+            sourceLang: inferSourceTrackCode(activeSubtitleOption),
+            animeTitle,
+            previousContext: plan.previousContext,
+            cues: plan.items,
+          }),
+          signal: controller.signal,
+        });
+
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          translations?: Array<{ index: number; text: string }>;
+        };
+
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            setLiveTranslateError(
+              data.error ||
+                (locale === 'en'
+                  ? 'Live translation unavailable right now.'
+                  : 'Tradução simultânea indisponível no momento.')
+            );
+          }
+          return;
+        }
+
+        if (controller.signal.aborted) return;
+        const incoming = data.translations ?? [];
+        if (incoming.length === 0) return;
+
+        setTranslatedCuesMap((prev) => {
+          const next = { ...prev };
+          for (const item of incoming) {
+            next[item.index] = item.text;
+          }
+          if (episodeResumeKey) {
+            const cacheKey = buildSubtitleTranslationCacheKey(
+              episodeResumeKey,
+              activeSubtitleOption.id,
+              liveTranslateTargetLang
+            );
+            saveCachedTranslatedCues(cacheKey, liveTranslateTargetLang, next);
+          }
+          return next;
+        });
+      } catch {
+        if (!controller.signal.aborted) {
+          setLiveTranslateError(
+            locale === 'en'
+              ? 'Connection error during subtitle translation.'
+              : 'Erro de conexão durante a tradução simultânea.'
+          );
+        }
+      } finally {
+        liveTranslateInFlightRef.current = false;
+        if (!controller.signal.aborted) {
+          setLiveTranslateBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+      liveTranslateInFlightRef.current = false;
+    };
+  }, [
+    episodeResumeKey,
+    activeSubtitleCues,
+    activeSubtitleOption,
+    animeTitle,
+    liveTranslateEnabled,
+    liveTranslateError,
+    liveTranslateTargetLang,
+    locale,
+    open,
+    translatedCuesMap,
+  ]);
 
   const episodeHeadline = useMemo(() => {
     if (!activeEpisode) return '';
@@ -537,12 +743,11 @@ export function AnimeCinemaPlayer({
     const prefs = loadPlayerPreferences(undefined, profileId);
     if (prefs.preferredSubtitleLang === 'off') return;
 
-    const preferredTokens =
-      prefs.preferredSubtitleLang !== 'auto'
-        ? [prefs.preferredSubtitleLang.toLowerCase()]
-        : locale === 'pt-BR'
-          ? ['pob', 'pt-br', 'por', 'pt', 'português', 'eng', 'en']
-          : ['eng', 'en', 'english', 'por', 'pt'];
+    const preferredTokens = resolveSubtitleMatchTokens(
+      prefs.preferredSubtitleLang,
+      locale
+    );
+    if (preferredTokens.length === 0) return;
 
     let picked: CinemaSubtitleOption | null = null;
     for (const token of preferredTokens) {
@@ -684,6 +889,8 @@ export function AnimeCinemaPlayer({
     setDuration(0);
     setBufferedPercent(0);
     setTranscodeOffset(0);
+    setTranscodeCompatMode(false);
+    setSkipIntroDismissed(false);
     setIsPlaying(false);
     setIsBuffering(false);
     setStreamError(false);
@@ -760,7 +967,7 @@ export function AnimeCinemaPlayer({
     retryNonce,
   ]);
 
-  // Background probe of duration, audio tracks, and embedded subtitle tracks for Drive episodes
+  // Background probe of duration, codec compatibility, audio tracks, and embedded subtitle tracks
   useEffect(() => {
     if (!open || !driveSession?.probeUrl) return;
     const controller = new AbortController();
@@ -774,10 +981,37 @@ export function AnimeCinemaPlayer({
         }
         setAudioTracks(info.audioTracks);
         setSubtitleTracks(info.subtitleTracks);
+
+        // Proactively switch to live H.264/AAC transcode when file uses HEVC, Hi10P, DTS, AC3/EAC3, or FLAC
+        if (
+          info.needsTranscode &&
+          playbackMode === 'direct' &&
+          driveSession.transcodeUrl
+        ) {
+          const resumeTarget =
+            pendingResumeRef.current ??
+            (latestPlaybackRef.current.currentTime > 1
+              ? latestPlaybackRef.current.currentTime
+              : 0);
+          pendingResumeRef.current = null;
+          setPlaybackMode('transcode');
+          setTranscodeOffset(Math.floor(resumeTarget));
+          if (resumeTarget > 0) {
+            setCurrentTime(resumeTarget);
+          }
+          setIsBuffering(true);
+          setFallbackNotice(t.cinemaPlayer.transcodingHint);
+        }
       }
     );
     return () => controller.abort();
-  }, [open, driveSession?.probeUrl, playbackMode]);
+  }, [
+    open,
+    driveSession?.probeUrl,
+    driveSession?.transcodeUrl,
+    playbackMode,
+    t.cinemaPlayer.transcodingHint,
+  ]);
 
   const resolvedVideoSrc = useMemo(() => {
     if (!activeEpisode) return null;
@@ -787,11 +1021,19 @@ export function AnimeCinemaPlayer({
       return buildTranscodeStreamUrl(
         driveSession.transcodeUrl,
         transcodeOffset,
-        selectedAudioStream
+        selectedAudioStream,
+        transcodeCompatMode
       );
     }
     return driveSession.streamUrl;
-  }, [activeEpisode, driveSession, playbackMode, transcodeOffset, selectedAudioStream]);
+  }, [
+    activeEpisode,
+    driveSession,
+    playbackMode,
+    transcodeOffset,
+    selectedAudioStream,
+    transcodeCompatMode,
+  ]);
 
   const isNativeOsdMode = playbackMode === 'direct' || playbackMode === 'transcode';
   const effectivePlaybackRate = holdSpeedActive ? 2 : playbackRate;
@@ -1401,7 +1643,16 @@ export function AnimeCinemaPlayer({
         return;
       }
 
-      if (e.key === 'Escape') {
+      const isTvBackKey =
+        e.key === 'Escape' ||
+        e.key === 'GoBack' ||
+        e.key === 'BrowserBack' ||
+        e.key === 'XF86Back' ||
+        e.keyCode === 4 ||
+        e.keyCode === 461 ||
+        e.keyCode === 10009;
+
+      if (isTvBackKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (shortcutsOpen) {
@@ -1433,19 +1684,48 @@ export function AnimeCinemaPlayer({
       }
 
       const lower = e.key.toLowerCase();
-      if (e.key === ' ' || lower === 'k') {
+      const isTvPlayPause =
+        e.key === ' ' ||
+        lower === 'k' ||
+        e.key === 'MediaPlayPause' ||
+        e.key === 'DPAD_CENTER' ||
+        e.key === 'Select' ||
+        e.keyCode === 23 ||
+        e.keyCode === 85 ||
+        e.keyCode === 179;
+
+      if (isTvPlayPause) {
+        // If user focused an explicit OSD button via Tab/D-pad, let Enter/Select click it
+        if (
+          (e.key === 'DPAD_CENTER' || e.key === 'Select' || e.keyCode === 23) &&
+          target instanceof HTMLButtonElement
+        ) {
+          return;
+        }
         e.preventDefault();
         togglePlay();
-      } else if (e.key === 'ArrowLeft' || lower === 'j') {
+      } else if (
+        e.key === 'ArrowLeft' ||
+        e.key === 'DPAD_LEFT' ||
+        e.key === 'MediaRewind' ||
+        e.keyCode === 21 ||
+        lower === 'j'
+      ) {
         e.preventDefault();
         seekBy(-seekIntervalSeconds, undefined, 'left');
-      } else if (e.key === 'ArrowRight' || lower === 'l') {
+      } else if (
+        e.key === 'ArrowRight' ||
+        e.key === 'DPAD_RIGHT' ||
+        e.key === 'MediaFastForward' ||
+        e.keyCode === 22 ||
+        lower === 'l'
+      ) {
         e.preventDefault();
         seekBy(seekIntervalSeconds, undefined, 'right');
-      } else if (e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowUp' || e.key === 'DPAD_UP' || e.keyCode === 19) {
         e.preventDefault();
         adjustVolume(0.1);
-      } else if (e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowDown' || e.key === 'DPAD_DOWN' || e.keyCode === 20) {
         e.preventDefault();
         adjustVolume(-0.1);
       } else if (lower === 'm') {
@@ -1588,8 +1868,14 @@ export function AnimeCinemaPlayer({
   if (!open || !activeEpisode || typeof document === 'undefined') return null;
 
   const progressPercent = computeTimelinePercent(currentTime, duration);
+  const inSkipIntroBriefEntrance = currentTime >= 3 && currentTime <= 15;
   const showSkipIntroPill =
-    isNativeOsdMode && !streamError && shouldShowSkipIntro(currentTime, duration);
+    isNativeOsdMode &&
+    !streamError &&
+    !episodesOpen &&
+    !settingsOpen &&
+    shouldShowSkipIntro(currentTime, duration, { dismissed: skipIntroDismissed }) &&
+    (osdVisible || inSkipIntroBriefEntrance);
   const showUpNextCard =
     isNativeOsdMode &&
     !streamError &&
@@ -1645,6 +1931,7 @@ export function AnimeCinemaPlayer({
       aria-modal="true"
       aria-label={`${animeTitle} — ${episodeHeadline}`}
       data-testid="anime-cinema-player"
+      data-cinema-player="true"
       data-playback-mode={playbackMode}
       data-osd-visible={osdVisible ? 'true' : 'false'}
       data-subtitle-active={activeSubtitleOption ? 'true' : 'false'}
@@ -1746,6 +2033,26 @@ export function AnimeCinemaPlayer({
               setStreamError(false);
               if (playbackMode === 'transcode') {
                 setFallbackNotice(null);
+              }
+            }}
+            onLoadedData={(e) => {
+              const v = e.currentTarget;
+              // Detect audio-only black screen (e.g. HEVC / Hi10P MKV decoded without video track)
+              if (
+                playbackMode === 'direct' &&
+                activeEpisode.source === 'drive' &&
+                driveSession?.transcodeUrl &&
+                v.readyState >= 2 &&
+                v.videoWidth === 0
+              ) {
+                const resumeTarget =
+                  pendingResumeRef.current ??
+                  (Number.isFinite(v.currentTime) ? v.currentTime : 0);
+                pendingResumeRef.current = null;
+                setPlaybackMode('transcode');
+                setTranscodeOffset(Math.floor(resumeTarget));
+                setIsBuffering(true);
+                setFallbackNotice(t.cinemaPlayer.transcodingHint);
               }
             }}
             onLoadedMetadata={(e) => {
@@ -1850,14 +2157,31 @@ export function AnimeCinemaPlayer({
                 activeEpisode.source === 'drive' &&
                 driveSession?.transcodeUrl
               ) {
-                const resumeTarget = pendingResumeRef.current ?? 0;
+                const resumeTarget =
+                  pendingResumeRef.current ??
+                  (latestPlaybackRef.current.currentTime > 1
+                    ? latestPlaybackRef.current.currentTime
+                    : 0);
                 pendingResumeRef.current = null;
                 setPlaybackMode('transcode');
+                setTranscodeCompatMode(false);
                 setTranscodeOffset(Math.floor(resumeTarget));
                 if (resumeTarget > 0) {
                   setCurrentTime(resumeTarget);
                   showResumeBanner(resumeTarget);
                 }
+                setIsBuffering(true);
+                setFallbackNotice(t.cinemaPlayer.transcodingHint);
+                return;
+              }
+              if (
+                playbackMode === 'transcode' &&
+                !transcodeCompatMode &&
+                activeEpisode.source === 'drive' &&
+                driveSession?.transcodeUrl
+              ) {
+                // Retry once with safe 720p Main-profile compatibility transcoding
+                setTranscodeCompatMode(true);
                 setIsBuffering(true);
                 setFallbackNotice(t.cinemaPlayer.transcodingHint);
                 return;
@@ -2386,13 +2710,12 @@ export function AnimeCinemaPlayer({
           )}
         </AnimatePresence>
 
-        {/* Skip Intro (+85s) Floating Pill */}
+        {/* Contextual Skip Intro (+85s) Floating Control (dismissible & auto-hides with OSD) */}
         <AnimatePresence>
           {showSkipIntroPill && (
-            <motion.button
-              type="button"
+            <motion.div
               data-cinema-control="true"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
               animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
               transition={
@@ -2400,13 +2723,30 @@ export function AnimeCinemaPlayer({
                   ? { duration: 0.01 }
                   : { duration: 0.2, ease: APPLE_EASE }
               }
-              onClick={() => seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`)}
-              data-testid="cinema-skip-intro-button"
-              className="replay-cinema-glass pointer-events-auto absolute right-4 bottom-[148px] sm:right-7 sm:bottom-[156px] z-20 inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white transition-colors hover:bg-white hover:text-black cursor-pointer"
+              className="replay-cinema-glass pointer-events-auto absolute right-4 bottom-[148px] sm:right-7 sm:bottom-[156px] z-20 inline-flex items-center rounded-full p-1 text-white"
             >
-              <span>{t.cinemaPlayer.skipIntro}</span>
-              <FastForward className="h-4 w-4" strokeWidth={2.1} />
-            </motion.button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSkipIntroDismissed(true);
+                  seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`);
+                }}
+                data-testid="cinema-skip-intro-button"
+                className="inline-flex min-h-[34px] items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-white hover:text-black cursor-pointer"
+              >
+                <span>{t.cinemaPlayer.skipIntro}</span>
+                <FastForward className="h-3.5 w-3.5" strokeWidth={2.1} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSkipIntroDismissed(true)}
+                aria-label={t.updater.close}
+                data-testid="cinema-skip-intro-dismiss"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/65 hover:bg-white/14 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
           )}
         </AnimatePresence>
 
@@ -2674,6 +3014,27 @@ export function AnimeCinemaPlayer({
                     onToggleStreamMode={handleToggleStreamMode}
                     onOpenShortcuts={() => setShortcutsOpen(true)}
                     prefersReducedMotion={prefersReducedMotion}
+                    liveTranslateActive={liveTranslateEnabled}
+                    liveTranslatePairLabel={liveTranslatePairLabel}
+                    liveTranslateStatusText={
+                      liveTranslateEnabled && activeSubtitleCues.length > 0
+                        ? `${liveTranslatePairLabel} · ${Object.keys(translatedCuesMap).length}/${activeSubtitleCues.length}${liveTranslateBusy ? '…' : ''}`
+                        : null
+                    }
+                    liveTranslateError={liveTranslateError}
+                    onToggleLiveTranslate={() => {
+                      setLiveTranslateError(null);
+                      const next = !liveTranslateEnabled;
+                      setLiveTranslateManualOverride(next);
+                      setLiveTranslateEnabled(next);
+                      showTransientFeedback(
+                        next
+                          ? `${liveTranslatePairLabel}`
+                          : locale === 'en'
+                            ? 'Original subtitles'
+                            : 'Legenda original'
+                      );
+                    }}
                   />
                 </div>
 
@@ -2799,7 +3160,7 @@ export function AnimeCinemaPlayer({
               onMouseLeave={() => {
                 pointerOverControlsRef.current = false;
               }}
-              className="replay-cinema-popover absolute inset-y-0 right-0 z-40 flex w-[360px] max-w-[90vw] flex-col border-y-0 border-r-0"
+              className="replay-cinema-popover absolute inset-y-0 right-0 z-40 flex w-[392px] max-w-[92vw] flex-col border-y-0 border-r-0"
             >
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
                 <div className="flex min-w-0 items-center gap-3">
@@ -2815,8 +3176,11 @@ export function AnimeCinemaPlayer({
                     <p className="truncate text-[11.5px] font-medium text-white/55">
                       {animeTitle}
                     </p>
-                    <h3 className="text-[16px] font-semibold text-white">
-                      {t.cinemaPlayer.episodesDrawerTitle}
+                    <h3 className="flex items-baseline gap-2 text-[16px] font-semibold text-white">
+                      <span>{t.cinemaPlayer.episodesDrawerTitle}</span>
+                      <span className="text-[12.5px] font-medium text-white/50 tabular-nums">
+                        {episodes.length}
+                      </span>
                     </h3>
                   </div>
                 </div>
@@ -2830,7 +3194,7 @@ export function AnimeCinemaPlayer({
                 </button>
               </div>
 
-              <ul className="flex-1 overflow-y-auto divide-y divide-white/8 p-2">
+              <ul className="flex-1 overflow-y-auto space-y-1.5 p-3">
                 {episodes.map((ep, idx) => {
                   const isCurrent = ep.id === activeEpisode.id;
                   const epWatched =
@@ -2856,71 +3220,129 @@ export function AnimeCinemaPlayer({
                     animeTitle,
                     ep.episodeNumber
                   );
+                  const resolvedThumb =
+                    ep.thumbnailUrl && !failedThumbIds[ep.id]
+                      ? ep.thumbnailUrl
+                      : null;
 
                   return (
                     <li key={ep.id}>
                       <button
                         type="button"
+                        data-testid={`cinema-episode-row-${ep.id}`}
                         onClick={() => {
                           flushCurrentResume();
                           onSelectEpisode(ep);
                           setEpisodesOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-[56px] w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors cursor-pointer',
+                          'group/ep flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors cursor-pointer',
                           isCurrent
-                            ? 'bg-white/14 text-white'
-                            : 'text-white/86 hover:bg-white/8'
+                            ? 'bg-white/14 text-white ring-1 ring-white/18'
+                            : 'text-white/88 hover:bg-white/8'
                         )}
                       >
-                        <span
-                          className={cn(
-                            'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[12px] font-semibold tabular-nums',
-                            isCurrent
-                              ? 'bg-white text-black'
-                              : epWatched
-                                ? 'bg-[#30D158]/20 text-[#8FF5A8]'
-                                : 'bg-white/10 text-white/75'
-                          )}
-                        >
-                          {isCurrent ? (
-                            <Play className="h-3.5 w-3.5 fill-current" />
-                          ) : epWatched ? (
-                            <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-                          ) : ep.episodeNumber ? (
-                            ep.episodeNumber
+                        {/* 16:9 Episode Thumbnail */}
+                        <div className="relative aspect-video w-[112px] shrink-0 overflow-hidden rounded-lg bg-white/8 ring-1 ring-white/12">
+                          {resolvedThumb ? (
+                            <img
+                              src={resolvedThumb}
+                              alt=""
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedThumbIds((prev) => ({
+                                  ...prev,
+                                  [ep.id]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover transition-transform duration-200 group-hover/ep:scale-[1.04]"
+                            />
+                          ) : coverUrl ? (
+                            <img
+                              src={coverUrl}
+                              alt=""
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover opacity-55 blur-[1px] scale-105"
+                            />
                           ) : (
-                            <Film className="h-3.5 w-3.5" />
+                            <div className="flex h-full w-full items-center justify-center bg-white/6 text-white/35">
+                              <Film className="h-5 w-5" />
+                            </div>
                           )}
-                        </span>
 
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <p className="truncate text-[13.5px] font-semibold">
-                            {ep.episodeNumber
-                              ? interpolate(t.animeInsights.episodeTileAria, {
-                                  episode: ep.episodeNumber,
-                                })
-                              : `${t.driveWatch.videoLabel} ${idx + 1}`}
-                          </p>
-                          <p className="truncate text-[11.5px] text-white/55 tabular-nums">
-                            {remainingSec > 0
-                              ? interpolate(t.cinemaPlayer.remainingTimeLeft, {
-                                  time: formatVideoTime(remainingSec),
-                                })
-                              : cleanSubTitle
-                                ? sizeLabel
-                                  ? `${cleanSubTitle} · ${sizeLabel}`
-                                  : cleanSubTitle
-                                : sizeLabel ?? ep.name}
-                          </p>
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"
+                          />
+
+                          {/* Play / Playing center indicator */}
+                          <span
+                            className={cn(
+                              'absolute inset-0 flex items-center justify-center transition-opacity duration-150',
+                              isCurrent
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover/ep:opacity-100'
+                            )}
+                          >
+                            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-md ring-1 ring-white/25">
+                              <Play className="h-3 w-3 fill-current translate-x-[0.5px]" />
+                            </span>
+                          </span>
+
+                          {/* Episode number micro-label */}
+                          {ep.episodeNumber !== null && (
+                            <span className="absolute left-1.5 bottom-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white/92 backdrop-blur-xs tabular-nums">
+                              E{ep.episodeNumber}
+                            </span>
+                          )}
+
+                          {epWatched && !isCurrent && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute right-1.5 top-1.5 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#30D158]/90 text-black shadow-xs"
+                            >
+                              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                            </span>
+                          )}
+
                           {resumePct > 0 && (
-                            <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/18">
+                            <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
                               <div
                                 style={{ width: `${resumePct}%` }}
-                                className="h-full rounded-full bg-white"
+                                className="h-full bg-[#0A84FF]"
                               />
                             </div>
                           )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-[13.5px] font-semibold">
+                              {ep.episodeNumber
+                                ? interpolate(t.animeInsights.episodeTileAria, {
+                                    episode: ep.episodeNumber,
+                                  })
+                                : `${t.driveWatch.videoLabel} ${idx + 1}`}
+                            </p>
+                          </div>
+                          {cleanSubTitle && (
+                            <p className="line-clamp-1 text-[12px] text-white/70">
+                              {cleanSubTitle}
+                            </p>
+                          )}
+                          <p className="truncate text-[11px] text-white/50 tabular-nums">
+                            {isCurrent
+                              ? locale === 'pt-BR'
+                                ? 'Reproduzindo agora'
+                                : 'Playing now'
+                              : remainingSec > 0
+                                ? interpolate(t.cinemaPlayer.remainingTimeLeft, {
+                                    time: formatVideoTime(remainingSec),
+                                  })
+                                : sizeLabel ?? ''}
+                          </p>
                         </div>
                       </button>
                     </li>

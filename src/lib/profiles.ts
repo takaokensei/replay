@@ -293,3 +293,18 @@ export function getWallpaperPresetCss(presetId: string): string {
     PROFILE_WALLPAPER_PRESETS[0].cssBackground
   );
 }
+
+/**
+ * Apple HIG (launching.md): launch directly into content when there is only a single profile,
+ * reserving the full-screen profile gate for multi-profile households (unless explicitly overridden).
+ */
+export function shouldShowStartupProfileGate(
+  profilesCount: number,
+  search = ''
+): boolean {
+  const params = new URLSearchParams(search);
+  if (params.get('autostart') === '1') return false;
+  if (params.get('profiles') === '1') return true;
+  return profilesCount > 1;
+}
+

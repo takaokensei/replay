@@ -33,3 +33,38 @@ export const APPLE_TRANSITION_VIEW = {
   duration: 0.24,
   ease: APPLE_EASE,
 } as const;
+
+export type ScrollEdgeMode = 'detail' | 'profile' | 'library';
+
+export function getScrollEdgeRange(mode: ScrollEdgeMode): {
+  startPx: number;
+  endPx: number;
+} {
+  if (mode === 'library') {
+    return { startPx: 8, endPx: 72 };
+  }
+  // On hero-backed Detail and Profile views, keep the top edge crystal clear while
+  // viewing the hero artwork, then feather in softly as content scrolls past the hero.
+  return { startPx: 96, endPx: 260 };
+}
+
+/**
+ * Computes a continuous cubic-smoothstep opacity [0..1] for the macOS Tahoe soft scroll-edge effect.
+ * Zero-derivative start and end prevents any perceptible pop or hard band over artwork.
+ */
+export function computeScrollEdgeProgress(
+  scrollTop: number,
+  startPx: number,
+  endPx: number
+): number {
+  if (!Number.isFinite(scrollTop) || scrollTop <= startPx) {
+    return 0;
+  }
+  if (!Number.isFinite(endPx) || endPx <= startPx) {
+    return 1;
+  }
+  const linear = Math.min(1, Math.max(0, (scrollTop - startPx) / (endPx - startPx)));
+  const smooth = linear * linear * (3 - 2 * linear);
+  return Math.round(smooth * 1000) / 1000;
+}
+

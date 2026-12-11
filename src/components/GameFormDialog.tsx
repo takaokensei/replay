@@ -46,11 +46,11 @@ import {
 } from '@/src/lib/games-logic';
 import {
   APPLE_EASE,
-  APPLE_SPRING,
   APPLE_SPRING_SNAPPY,
   APPLE_TRANSITION_FAST,
 } from '@/src/lib/motion';
 import { useI18n } from '@/src/hooks/useI18n';
+import { interpolate, translateGenre } from '@/src/lib/i18n';
 import { cn } from '@/src/lib/utils';
 
 interface GameFormDialogProps {
@@ -106,7 +106,7 @@ export function GameFormDialog({
   defaultMediaType = 'game',
   onSubmit,
 }: GameFormDialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [mode, setMode] = useState<SheetMode>('search');
   const [form, setForm] = useState<GameFormInput>(DEFAULT_FORM);
   const [errors, setErrors] = useState<GameValidationErrors>({});
@@ -197,7 +197,7 @@ export function GameFormDialog({
             buildApiUrl(`/api/anime/search?q=${encodeURIComponent(trimmed)}`),
             { signal: controller.signal }
           );
-          if (!res.ok) throw new Error('Falha na busca');
+          if (!res.ok) throw new Error(t.gameForm.catalogSearchError);
           const data = (await res.json()) as {
             results?: AnimeCatalogSearchResult[];
           };
@@ -205,25 +205,25 @@ export function GameFormDialog({
           setAnimeResults(items);
           setCatalogResults([]);
           if (items.length === 0) {
-            setCatalogMessage('Nenhum anime encontrado no catálogo MyAnimeList / Tenrai.');
+            setCatalogMessage(t.gameForm.emptyAnimeCatalog);
           }
         } else {
           const res = await fetch(
             buildApiUrl(`/api/catalog/search?q=${encodeURIComponent(trimmed)}`),
             { signal: controller.signal }
           );
-          if (!res.ok) throw new Error('Falha na busca');
+          if (!res.ok) throw new Error(t.gameForm.catalogSearchError);
           const data = (await res.json()) as { results?: CatalogSearchResult[] };
           const items = data.results ?? [];
           setCatalogResults(items);
           setAnimeResults([]);
           if (items.length === 0) {
-            setCatalogMessage('Nenhum título encontrado no catálogo Steam.');
+            setCatalogMessage(t.gameForm.emptySteamCatalog);
           }
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          setCatalogMessage('Não foi possível consultar o catálogo agora.');
+          setCatalogMessage(t.gameForm.catalogUnavailable);
         }
       } finally {
         setSearchingCatalog(false);
@@ -234,7 +234,7 @@ export function GameFormDialog({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [catalogQuery, open, isAnime]);
+  }, [catalogQuery, open, isAnime, t]);
 
   const handleSelectAnimeResult = (result: AnimeCatalogSearchResult) => {
     setErrors((prev) => ({ ...prev, title: undefined, developer: undefined }));
@@ -315,7 +315,7 @@ export function GameFormDialog({
       setSubmitError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível salvar o jogo.'
+          : t.gameForm.saveErrorFallback
       );
     } finally {
       setSubmitting(false);
@@ -339,42 +339,51 @@ export function GameFormDialog({
             <DialogTitle>
               {editingGame
                 ? isAnime
-                  ? 'Editar anime'
-                  : 'Editar jogo'
+                  ? t.gameForm.titleEditAnime
+                  : t.gameForm.titleEditGame
                 : isAnime
-                  ? 'Adicionar anime'
-                  : 'Adicionar à biblioteca'}
+                  ? t.gameForm.titleAddAnime
+                  : t.gameForm.titleAddGame}
             </DialogTitle>
             <DialogDescription>
               {editingGame
-                ? 'Atualize status, capa ou informações pessoais deste título.'
+                ? t.gameForm.descEdit
                 : mode === 'search'
                   ? isAnime
-                    ? 'Busque capas, sinopses e episódios via Tenrai / MyAnimeList.'
-                    : 'Encontre a capa oficial e os dados no catálogo Steam.'
-                  : 'Revise os detalhes essenciais antes de salvar na sua coleção.'}
+                    ? t.gameForm.descSearchAnime
+                    : t.gameForm.descSearchGame
+                  : t.gameForm.descDetails}
             </DialogDescription>
           </DialogHeader>
 
-          {/* Apple Segmented Control: Buscar | Detalhes */}
+          {/* Apple Segmented Control: Search | Details (GPU-only sliding thumb) */}
           <div
             role="tablist"
-            aria-label="Modo de cadastro"
-            className="grid grid-cols-2 rounded-[11px] bg-[var(--bg-subtle)] p-1 border border-[var(--border-hairline)]"
+            aria-label={t.gameForm.modeTablistAria}
+            className="relative grid grid-cols-2 rounded-[11px] bg-[var(--bg-subtle)] p-1 border border-[var(--border-hairline)]"
           >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[8px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                mode === 'details' ? 'translate-x-full' : 'translate-x-0'
+              )}
+            />
             {(
               [
                 {
                   id: 'search',
                   label: editingGame
-                    ? 'Buscar capa'
+                    ? t.gameForm.tabSearchCover
                     : isAnime
-                      ? 'Buscar no MAL (Tenrai)'
-                      : 'Buscar na Steam',
+                      ? t.gameForm.tabSearchAnime
+                      : t.gameForm.tabSearchSteam,
                 },
                 {
                   id: 'details',
-                  label: editingGame ? 'Detalhes' : 'Manual / Detalhes',
+                  label: editingGame
+                    ? t.gameForm.tabDetailsEdit
+                    : t.gameForm.tabDetailsNew,
                 },
               ] as const
             ).map((tab) => {
@@ -387,20 +396,13 @@ export function GameFormDialog({
                   aria-selected={active}
                   onClick={() => setMode(tab.id)}
                   className={cn(
-                    'relative h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
+                    'relative z-10 h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
                     active
                       ? 'text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="game-form-segment"
-                      transition={APPLE_SPRING}
-                      className="absolute inset-0 rounded-[8px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
@@ -409,16 +411,14 @@ export function GameFormDialog({
 
         {/* Scrollable Sheet Body */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
-          <AnimatePresence mode="wait" initial={false}>
-            {mode === 'search' ? (
-              <motion.div
-                key="sheet-mode-search"
-                initial={{ opacity: 0, x: -8 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 8 }}
-                transition={{ duration: 0.16, ease: APPLE_EASE }}
-                className="space-y-4"
-              >
+          {mode === 'search' ? (
+            <motion.div
+              key="sheet-mode-search"
+              initial={{ opacity: 0.35, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.14, ease: APPLE_EASE }}
+              className="space-y-4"
+            >
                 <div className="relative">
                   <Search
                     className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
@@ -432,13 +432,13 @@ export function GameFormDialog({
                     onChange={(e) => setCatalogQuery(e.target.value)}
                     placeholder={
                       isAnime
-                        ? 'Buscar anime (ex: Frieren, Steins;Gate, Vinland Saga)'
-                        : 'Buscar título (ex: Elden Ring, Hades, Portal 2)'
+                        ? t.gameForm.searchAnimePlaceholder
+                        : t.gameForm.searchGamePlaceholder
                     }
                     aria-label={
                       isAnime
-                        ? 'Buscar capa e dados no catálogo MyAnimeList via Tenrai'
-                        : 'Buscar capa e dados no catálogo Steam'
+                        ? t.gameForm.searchAnimeAria
+                        : t.gameForm.searchGameAria
                     }
                     className="h-11 w-full rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors hover:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
                   />
@@ -448,7 +448,7 @@ export function GameFormDialog({
                     <button
                       type="button"
                       onClick={() => setCatalogQuery('')}
-                      aria-label="Limpar busca do catálogo"
+                      aria-label={t.gameForm.clearSearchAria}
                       className="absolute right-3 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
                       <X className="h-3 w-3" strokeWidth={2.3} />
@@ -459,7 +459,7 @@ export function GameFormDialog({
                 {isAnime && animeResults.length > 0 ? (
                   <ul
                     role="listbox"
-                    aria-label="Resultados do catálogo MyAnimeList"
+                    aria-label={t.gameForm.resultsAnimeAria}
                     className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45"
                   >
                     {animeResults.map((item) => (
@@ -481,12 +481,12 @@ export function GameFormDialog({
                             </p>
                             <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
                               {item.studio} · {item.releaseYear}
-                              {item.totalEpisodes ? ` · ${item.totalEpisodes} ep` : ''}
+                              {item.totalEpisodes ? ` · ${item.totalEpisodes} ${t.media.episodesShort}` : ''}
                               {item.score ? ` · ★ ${item.score}` : ''}
                             </p>
                           </div>
                           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent)] shrink-0">
-                            Escolher
+                            {t.gameForm.chooseAction}
                           </span>
                         </button>
                       </li>
@@ -495,7 +495,7 @@ export function GameFormDialog({
                 ) : !isAnime && catalogResults.length > 0 ? (
                   <ul
                     role="listbox"
-                    aria-label="Resultados do catálogo Steam"
+                    aria-label={t.gameForm.resultsSteamAria}
                     className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45"
                   >
                     {catalogResults.map((item) => (
@@ -516,14 +516,14 @@ export function GameFormDialog({
                               {item.title}
                             </p>
                             <p className="text-[12px] text-[var(--text-tertiary)]">
-                              Capa oficial Steam
+                              {t.gameForm.officialSteamCover}
                             </p>
                           </div>
                           {loadingDetailsId === item.appId ? (
                             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent)] shrink-0">
-                              Escolher
+                              {t.gameForm.chooseAction}
                             </span>
                           )}
                         </button>
@@ -548,7 +548,11 @@ export function GameFormDialog({
                       }}
                       className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                     >
-                      <span>Cadastrar “{catalogQuery.trim()}” manualmente</span>
+                      <span>
+                        {interpolate(t.gameForm.addManuallyPrompt, {
+                          query: catalogQuery.trim(),
+                        })}
+                      </span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -556,12 +560,12 @@ export function GameFormDialog({
                   <div className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/35 px-4 py-6 text-center space-y-4">
                     <div className="space-y-1">
                       <p className="text-[14px] font-medium text-[var(--text-primary)]">
-                        Preenchimento automático
+                        {t.gameForm.autoFillTitle}
                       </p>
                       <p className="mx-auto max-w-[34ch] text-[13px] leading-relaxed text-[var(--text-secondary)]">
                         {isAnime
-                          ? 'Digite o nome de qualquer anime para importar capa oficial do MyAnimeList, estúdio, episódios e sinopse via Tenrai.'
-                          : 'Digite o nome de qualquer jogo para importar capa em alta resolução, estúdio, gênero e sinopse.'}
+                          ? t.gameForm.autoFillAnimeHint
+                          : t.gameForm.autoFillGameHint}
                       </p>
                     </div>
 
@@ -585,19 +589,18 @@ export function GameFormDialog({
                     </div>
                   </div>
                 )}
-              </motion.div>
-            ) : (
-              <motion.form
-                id="replay-game-form"
-                key="sheet-mode-details"
-                initial={{ opacity: 0, x: 8 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -8 }}
-                transition={{ duration: 0.16, ease: APPLE_EASE }}
-                onSubmit={handleSubmit}
-                noValidate
-                className="space-y-5"
-              >
+            </motion.div>
+          ) : (
+            <motion.form
+              id="replay-game-form"
+              key="sheet-mode-details"
+              initial={{ opacity: 0.35, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.14, ease: APPLE_EASE }}
+              onSubmit={handleSubmit}
+              noValidate
+              className="space-y-5"
+            >
                 {submitError && (
                   <div
                     role="alert"
@@ -612,7 +615,9 @@ export function GameFormDialog({
                     <span className="inline-flex items-center gap-1.5 font-medium truncate">
                       <Sparkles className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">
-                        Capa e dados preenchidos pelo catálogo Steam
+                        {isAnime
+                          ? t.gameForm.filledFromMal
+                          : t.gameForm.filledFromSteam}
                       </span>
                     </span>
                     <button
@@ -620,7 +625,7 @@ export function GameFormDialog({
                       onClick={() => setMode('search')}
                       className="shrink-0 font-medium underline underline-offset-2 cursor-pointer"
                     >
-                      Trocar
+                      {t.gameForm.changeSelection}
                     </button>
                   </div>
                 )}
@@ -629,7 +634,12 @@ export function GameFormDialog({
                 <div className="flex items-start gap-4">
                   <div className="w-[80px] sm:w-[88px] shrink-0">
                     <GameCover
-                      title={form.title || 'Novo jogo'}
+                      title={
+                        form.title ||
+                        (isAnime
+                          ? t.gameForm.newAnimeFallback
+                          : t.gameForm.newGameFallback)
+                      }
                       developer={form.developer || 'REPLAY'}
                       releaseYear={form.releaseYear}
                       coverUrl={form.coverUrl}
@@ -645,7 +655,9 @@ export function GameFormDialog({
                         htmlFor="game-title-input"
                         className="block text-[12px] font-medium text-[var(--text-secondary)]"
                       >
-                        Título do jogo
+                        {isAnime
+                          ? t.gameForm.titleLabelAnime
+                          : t.gameForm.titleLabelGame}
                       </label>
                       <input
                         id="game-title-input"
@@ -659,7 +671,11 @@ export function GameFormDialog({
                           if (errors.title)
                             setErrors((prev) => ({ ...prev, title: undefined }));
                         }}
-                        placeholder="Ex: Metaphor: ReFantazio"
+                        placeholder={
+                          isAnime
+                            ? t.gameForm.titlePlaceholderAnime
+                            : t.gameForm.titlePlaceholderGame
+                        }
                         aria-invalid={Boolean(errors.title)}
                         className={inputBaseClass}
                       />
@@ -675,7 +691,9 @@ export function GameFormDialog({
                         htmlFor="game-developer-input"
                         className="block text-[12px] font-medium text-[var(--text-secondary)]"
                       >
-                        Estúdio / Desenvolvedora
+                        {isAnime
+                          ? t.gameForm.developerLabelAnime
+                          : t.gameForm.developerLabelGame}
                       </label>
                       <input
                         id="game-developer-input"
@@ -692,7 +710,11 @@ export function GameFormDialog({
                               developer: undefined,
                             }));
                         }}
-                        placeholder="Ex: Atlus"
+                        placeholder={
+                          isAnime
+                            ? t.gameForm.developerPlaceholderAnime
+                            : t.gameForm.developerPlaceholderGame
+                        }
                         aria-invalid={Boolean(errors.developer)}
                         className={inputBaseClass}
                       />
@@ -708,7 +730,7 @@ export function GameFormDialog({
                 {/* 2. Apple Grouped Inset List: Core Library Organization */}
                 <div className="space-y-1.5">
                   <p className="px-1 text-[11.5px] font-semibold text-[var(--text-tertiary)]">
-                    Na sua biblioteca
+                    {t.gameForm.inYourLibrary}
                   </p>
                   <div className="divide-y divide-[var(--border-hairline)] rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
                     {/* Status Row */}
@@ -717,7 +739,7 @@ export function GameFormDialog({
                         htmlFor="game-status-select"
                         className="text-[13.5px] font-medium text-[var(--text-primary)]"
                       >
-                        Status
+                        {t.gameForm.statusLabel}
                       </label>
                       <div className="w-[178px] sm:w-[196px]">
                         <Select
@@ -752,7 +774,9 @@ export function GameFormDialog({
                         htmlFor="game-platform-select"
                         className="text-[13.5px] font-medium text-[var(--text-primary)]"
                       >
-                        {isAnime ? 'Serviço / Plataforma' : 'Plataforma'}
+                        {isAnime
+                          ? t.gameForm.platformLabelAnime
+                          : t.gameForm.platformLabelGame}
                       </label>
                       <div className="w-[178px] sm:w-[196px]">
                         <Select
@@ -784,7 +808,7 @@ export function GameFormDialog({
                         htmlFor="game-genre-select"
                         className="text-[13.5px] font-medium text-[var(--text-primary)]"
                       >
-                        Gênero
+                        {t.gameForm.genreLabel}
                       </label>
                       <div className="w-[178px] sm:w-[196px]">
                         <Select
@@ -802,7 +826,7 @@ export function GameFormDialog({
                           <SelectContent>
                             {(isAnime ? ANIME_GENRES : GENRES).map((genre) => (
                               <SelectItem key={genre} value={genre}>
-                                {genre}
+                                {translateGenre(genre, locale)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -825,7 +849,9 @@ export function GameFormDialog({
                                 rating: prev.rating === star ? null : star,
                               }))
                             }
-                            aria-label={`${star} estrelas`}
+                            aria-label={interpolate(t.gameForm.starsAria, {
+                              count: star,
+                            })}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Star
@@ -864,7 +890,7 @@ export function GameFormDialog({
                             form.isFavorite && 'fill-current'
                           )}
                         />
-                        <span>Favorito</span>
+                        <span>{t.gameForm.favoriteLabel}</span>
                       </motion.button>
                     </div>
                   </div>
@@ -880,12 +906,12 @@ export function GameFormDialog({
                   >
                     <div className="min-w-0">
                       <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                        Mais detalhes e notas
+                        {t.gameForm.moreDetailsTitle}
                       </p>
                       <p className="truncate text-[12px] text-[var(--text-tertiary)]">
                         {hasExtraInfo
-                          ? 'Ano, horas, capa personalizada, resumo e notas'
-                          : 'Opcional · Ano, horas, capa e notas pessoais'}
+                          ? t.gameForm.moreDetailsFilled
+                          : t.gameForm.moreDetailsOptional}
                       </p>
                     </div>
                     <ChevronDown
@@ -914,7 +940,7 @@ export function GameFormDialog({
                                 htmlFor="game-year-input"
                                 className="block text-[12px] font-medium text-[var(--text-secondary)]"
                               >
-                                Ano de lançamento
+                                {t.gameForm.releaseYearLabel}
                               </label>
                               <input
                                 id="game-year-input"
@@ -944,7 +970,7 @@ export function GameFormDialog({
                                     htmlFor="anime-ep-watched-input"
                                     className="block text-[12px] font-medium text-[var(--text-secondary)]"
                                   >
-                                    Eps. vistos
+                                    {t.gameForm.episodesWatchedLabel}
                                   </label>
                                   <input
                                     id="anime-ep-watched-input"
@@ -969,7 +995,7 @@ export function GameFormDialog({
                                     htmlFor="anime-ep-total-input"
                                     className="block text-[12px] font-medium text-[var(--text-secondary)]"
                                   >
-                                    Total eps.
+                                    {t.gameForm.totalEpisodesLabel}
                                   </label>
                                   <input
                                     id="anime-ep-total-input"
@@ -997,7 +1023,7 @@ export function GameFormDialog({
                                   htmlFor="game-hours-input"
                                   className="block text-[12px] font-medium text-[var(--text-secondary)]"
                                 >
-                                  Horas jogadas
+                                  {t.gameForm.hoursPlayedLabel}
                                 </label>
                                 <input
                                   id="game-hours-input"
@@ -1028,7 +1054,7 @@ export function GameFormDialog({
                               htmlFor="game-cover-url-input"
                               className="block text-[12px] font-medium text-[var(--text-secondary)]"
                             >
-                              URL da capa ou capa editorial
+                              {t.gameForm.coverUrlLabel}
                             </label>
                             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                               <input
@@ -1052,7 +1078,7 @@ export function GameFormDialog({
                                       coverUrl: undefined,
                                     }));
                                 }}
-                                placeholder="https://..."
+                                placeholder="https://…"
                                 className={cn(inputBaseClass, 'flex-1')}
                               />
 
@@ -1079,7 +1105,10 @@ export function GameFormDialog({
                                           accentTone: preset.accentTone,
                                         }))
                                       }
-                                      aria-label={`Escolher ${preset.label}`}
+                                      aria-label={interpolate(
+                                        t.gameForm.chooseCoverAria,
+                                        { label: preset.label }
+                                      )}
                                       aria-pressed={selected}
                                       className={cn(
                                         'h-9 w-7 rounded-md transition-transform cursor-pointer',
@@ -1106,7 +1135,7 @@ export function GameFormDialog({
                               htmlFor="game-summary-input"
                               className="block text-[12px] font-medium text-[var(--text-secondary)]"
                             >
-                              Resumo breve
+                              {t.gameForm.summaryLabel}
                             </label>
                             <input
                               id="game-summary-input"
@@ -1118,7 +1147,11 @@ export function GameFormDialog({
                                   summary: e.target.value,
                                 }))
                               }
-                              placeholder="Uma frase sobre o universo ou estilo do jogo"
+                              placeholder={
+                                isAnime
+                                  ? t.gameForm.summaryPlaceholderAnime
+                                  : t.gameForm.summaryPlaceholderGame
+                              }
                               className={inputBaseClass}
                             />
                           </div>
@@ -1129,7 +1162,7 @@ export function GameFormDialog({
                               htmlFor="game-notes-input"
                               className="block text-[12px] font-medium text-[var(--text-secondary)]"
                             >
-                              Notas pessoais
+                              {t.gameForm.notesLabel}
                             </label>
                             <textarea
                               id="game-notes-input"
@@ -1141,7 +1174,7 @@ export function GameFormDialog({
                                   notes: e.target.value,
                                 }))
                               }
-                              placeholder="Impressões, builds, objetivos ou progresso atual..."
+                              placeholder={t.gameForm.notesPlaceholder}
                               className="w-full resize-none rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 text-[16px] sm:text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
                             />
                           </div>
@@ -1152,7 +1185,6 @@ export function GameFormDialog({
                 </div>
               </motion.form>
             )}
-          </AnimatePresence>
         </div>
 
         {/* Sticky Apple Sheet Footer */}
@@ -1163,7 +1195,7 @@ export function GameFormDialog({
             onClick={() => onOpenChange(false)}
             className="flex-1 sm:flex-none"
           >
-            Cancelar
+            {t.gameForm.cancel}
           </Button>
 
           {mode === 'search' ? (
@@ -1174,7 +1206,9 @@ export function GameFormDialog({
               className="flex-1 sm:flex-none"
             >
               <span>
-                {editingGame ? 'Voltar aos detalhes' : 'Preencher manualmente'}
+                {editingGame
+                  ? t.gameForm.backToDetails
+                  : t.gameForm.fillManually}
               </span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>
@@ -1187,10 +1221,12 @@ export function GameFormDialog({
               className="flex-1 sm:flex-none"
             >
               {submitting
-                ? 'Salvando...'
+                ? t.gameForm.saving
                 : editingGame
-                  ? 'Salvar alterações'
-                  : 'Adicionar jogo'}
+                  ? t.gameForm.saveChanges
+                  : isAnime
+                    ? t.gameForm.addAnimeAction
+                    : t.gameForm.addGameAction}
             </Button>
           )}
         </div>

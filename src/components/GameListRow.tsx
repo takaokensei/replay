@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   Pencil,
   Play,
+  Plus,
   Sparkles,
   Star,
   Tag,
@@ -17,6 +18,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { GameCover } from '@/src/components/GameCover';
+import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -66,6 +68,8 @@ interface GameListRowProps {
     gameId: number,
     patch: Partial<GameFormInput>
   ) => Promise<GameItem | null> | void;
+  onQuickProgress?: (game: GameItem) => void;
+  onSetEpisodeProgress?: (game: GameItem, targetEpisodes: number) => void;
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
@@ -83,6 +87,8 @@ export const GameListRow = memo(function GameListRow({
   onToggleFavorite,
   onEdit,
   onUpdate,
+  onQuickProgress,
+  onSetEpisodeProgress,
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
@@ -115,13 +121,13 @@ export const GameListRow = memo(function GameListRow({
       }}
     >
       <ContextMenuTrigger asChild>
-        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_auto] items-center gap-3 sm:gap-4 rounded-[12px] px-2.5 py-2 transition-colors hover:bg-[var(--bg-hover)]">
+        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-3 sm:gap-4 rounded-[11px] px-3 py-2.5 odd:bg-[var(--bg-subtle)]/42 transition-colors duration-150 hover:bg-[var(--bg-hover)]">
           {/* Cover thumbnail + Title + Studio */}
           <button
             type="button"
             onClick={() => onSelect(game)}
             aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
-            className="flex min-w-0 items-center gap-3.5 text-left cursor-pointer"
+            className="flex min-w-0 items-center gap-3.5 text-left cursor-pointer focus-visible:outline-none"
           >
             <div className="w-[38px] shrink-0">
               <GameCover
@@ -159,14 +165,23 @@ export const GameListRow = memo(function GameListRow({
             </div>
           </button>
 
-          {/* Platform & Genre */}
+          {/* Platform & Genre (clean genre-first for MAL-imported anime) */}
           <div className="hidden sm:block min-w-0">
-            <p className="truncate text-[12.5px] text-[var(--text-primary)]/90">
-              {game.platform}
-            </p>
-            <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
-              {localizedGenre}
-            </p>
+            {isAnime &&
+            game.platform.trim().toLowerCase() === 'myanimelist' ? (
+              <p className="truncate text-[12.5px] text-[var(--text-primary)]/90">
+                {localizedGenre}
+              </p>
+            ) : (
+              <>
+                <p className="truncate text-[12.5px] text-[var(--text-primary)]/90">
+                  {game.platform}
+                </p>
+                <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
+                  {localizedGenre}
+                </p>
+              </>
+            )}
           </div>
 
           {/* Status */}
@@ -174,17 +189,43 @@ export const GameListRow = memo(function GameListRow({
             {localizedStatus.shortLabel}
           </div>
 
-          {/* Hours or Episodes */}
-          <div className="hidden sm:block text-right text-[12.5px] text-[var(--text-secondary)] tabular-nums">
-            {isAnime
-              ? game.totalEpisodes
-                ? `${game.episodesWatched ?? 0}/${game.totalEpisodes} ${t.media.episodesShort}`
-                : (game.episodesWatched ?? 0) > 0
-                  ? `${game.episodesWatched} ${t.media.episodesShort}`
-                  : '—'
-              : game.hoursPlayed > 0
-                ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
-                : '—'}
+          {/* Hours or Episodes + Apple QuickEpisodeControl on active anime */}
+          <div className="hidden sm:flex items-center justify-end gap-2 text-right text-[12.5px] text-[var(--text-secondary)] tabular-nums whitespace-nowrap">
+            <span className="whitespace-nowrap">
+              {isAnime
+                ? game.totalEpisodes
+                  ? `${game.episodesWatched ?? 0}/${game.totalEpisodes} ${t.media.episodesShort}`
+                  : (game.episodesWatched ?? 0) > 0
+                    ? `${game.episodesWatched} ${t.media.episodesShort}`
+                    : '—'
+                : game.hoursPlayed > 0
+                  ? `${game.hoursPlayed} ${t.sidebar.hoursShort}`
+                  : '—'}
+            </span>
+            {isAnime &&
+              game.status === 'playing' &&
+              (onSetEpisodeProgress || onQuickProgress) && (
+                <QuickEpisodeControl
+                  anime={game}
+                  variant="inline"
+                  testIdPrefix="list"
+                  align="end"
+                  side="bottom"
+                  driveLinked={Boolean(driveMatch)}
+                  onSetEpisodeProgress={(item, target) => {
+                    if (onSetEpisodeProgress) {
+                      onSetEpisodeProgress(item, target);
+                    } else if (onQuickProgress) {
+                      onQuickProgress(item);
+                    }
+                  }}
+                  onWatchDrive={
+                    driveMatch && onManageDriveFolder
+                      ? (item) => onManageDriveFolder(item, 'watch')
+                      : undefined
+                  }
+                />
+              )}
           </div>
 
           {/* Rating */}
@@ -193,7 +234,7 @@ export const GameListRow = memo(function GameListRow({
               <span className="font-medium text-[var(--text-primary)]">
                 {formatMalScore(malScore)}
               </span>
-            ) : game.rating !== null ? (
+            ) : game.rating !== null && game.rating > 0 ? (
               <>
                 <Star
                   className="h-3.5 w-3.5 fill-[var(--favorite)] text-[var(--favorite)]"
@@ -265,20 +306,27 @@ export const GameListRow = memo(function GameListRow({
                     <span>{t.toolbar.editDetails}</span>
                   </DropdownMenuItem>
                 )}
-                {onUpdate && (
+                {(onQuickProgress || onUpdate) && (
                   <DropdownMenuItem
-                    onSelect={() =>
-                      isAnime
-                        ? void onUpdate(game.id, {
-                            episodesWatched: Math.min(
-                              game.totalEpisodes ?? 99999,
-                              (game.episodesWatched ?? 0) + 1
-                            ),
-                          })
-                        : void onUpdate(game.id, {
-                            hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                          })
-                    }
+                    onSelect={() => {
+                      if (onQuickProgress) {
+                        onQuickProgress(game);
+                        return;
+                      }
+                      if (!onUpdate) return;
+                      if (isAnime) {
+                        void onUpdate(game.id, {
+                          episodesWatched: Math.min(
+                            game.totalEpisodes ?? 99999,
+                            (game.episodesWatched ?? 0) + 1
+                          ),
+                        });
+                      } else {
+                        void onUpdate(game.id, {
+                          hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                        });
+                      }
+                    }}
                   >
                     <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                     <span>
@@ -401,18 +449,24 @@ export const GameListRow = memo(function GameListRow({
             </ContextMenuSub>
 
             <ContextMenuItem
-              onSelect={() =>
-                isAnime
-                  ? void onUpdate(game.id, {
-                      episodesWatched: Math.min(
-                        game.totalEpisodes ?? 99999,
-                        (game.episodesWatched ?? 0) + 1
-                      ),
-                    })
-                  : void onUpdate(game.id, {
-                      hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                    })
-              }
+              onSelect={() => {
+                if (onQuickProgress) {
+                  onQuickProgress(game);
+                  return;
+                }
+                if (isAnime) {
+                  void onUpdate(game.id, {
+                    episodesWatched: Math.min(
+                      game.totalEpisodes ?? 99999,
+                      (game.episodesWatched ?? 0) + 1
+                    ),
+                  });
+                } else {
+                  void onUpdate(game.id, {
+                    hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                  });
+                }
+              }}
             >
               <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
               <span>

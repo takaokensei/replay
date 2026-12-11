@@ -1,30 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowLeftRight,
-  Award,
-  BookOpen,
+  Camera,
+  Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Cloud,
-  Compass,
-  Flame,
-  Gamepad2,
-  Heart,
-  Layers,
-  Moon,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
   SlidersHorizontal,
-  Sparkles,
-  Star,
-  Sun,
-  Trophy,
-  Tv,
   Users,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
+import { MilestoneMedallion } from '@/src/components/MilestoneMedallion';
 import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
 import { fetchAnimeCharacterDetailsCached } from '@/src/lib/anime-details-cache';
 import {
@@ -32,6 +23,7 @@ import {
   getItemMediaType,
   type AnimeCharacterItem,
   type GameItem,
+  type GameStatus,
   type MediaType,
 } from '@/src/lib/games-logic';
 import {
@@ -39,10 +31,15 @@ import {
   MAX_MAL_FAVORITE_CHARACTERS,
   type FavoriteCharacterItem,
 } from '@/src/lib/mal-favorites';
+import { computeLibraryMilestones } from '@/src/lib/milestones';
 import {
-  computeLibraryMilestones,
-  type MilestoneIconKey,
-} from '@/src/lib/milestones';
+  computeAnnualGoalStats,
+  loadAnnualGoals,
+  saveAnnualGoals,
+  type AnnualGoals,
+} from '@/src/lib/library-features';
+import type { CompletionDateMap } from '@/src/lib/completion-dates';
+import type { MalOAuthStatus } from '@/src/hooks/useMalOAuth';
 import {
   getWallpaperPresetCss,
   type UserProfile,
@@ -51,31 +48,6 @@ import { useI18n } from '@/src/hooks/useI18n';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { APPLE_EASE } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
-
-function renderMilestoneIcon(icon: MilestoneIconKey) {
-  const cls = 'h-4 w-4 text-[var(--accent)]';
-  switch (icon) {
-    case 'library':
-      return <Layers className={cls} strokeWidth={1.85} />;
-    case 'clock':
-      return <Clock className={cls} strokeWidth={1.85} />;
-    case 'episodes':
-      return <Tv className={cls} strokeWidth={1.85} />;
-    case 'sparkles':
-      return <Sparkles className={cls} strokeWidth={1.85} />;
-    case 'compass':
-      return <Compass className={cls} strokeWidth={1.85} />;
-    case 'heart':
-      return <Heart className={cls} strokeWidth={1.85} />;
-    case 'book':
-      return <BookOpen className={cls} strokeWidth={1.85} />;
-    case 'flame':
-      return <Flame className={cls} strokeWidth={1.85} />;
-    case 'award':
-    default:
-      return <Award className={cls} strokeWidth={1.85} />;
-  }
-}
 
 interface ProfileViewProps {
   onBack: () => void;
@@ -94,9 +66,47 @@ interface ProfileViewProps {
   onOpenImportExport: () => void;
   onOpenProfileSwitcher: () => void;
   onOpenPreferences: () => void;
+  onOpenVisualStudio?: (initialTab?: 'wallpaper' | 'avatar') => void;
   initialCharacterId?: string | null;
   onConsumeInitialCharacter?: () => void;
+  completionDates?: CompletionDateMap;
+  malOAuthStatus?: MalOAuthStatus;
+  malOAuthBusy?: boolean;
+  onConnectMalOAuth?: () => void;
+  onSyncMalOAuth?: () => void;
 }
+
+const STATUS_SEGMENT_ORDER: Array<{
+  key: GameStatus;
+  barClass: string;
+  dotClass: string;
+}> = [
+  {
+    key: 'playing',
+    barClass: 'bg-[var(--accent)]',
+    dotClass: 'bg-[var(--accent)]',
+  },
+  {
+    key: 'completed',
+    barClass: 'bg-[var(--text-primary)]/80',
+    dotClass: 'bg-[var(--text-primary)]/80',
+  },
+  {
+    key: 'wishlist',
+    barClass: 'bg-[var(--text-secondary)]/55',
+    dotClass: 'bg-[var(--text-secondary)]/55',
+  },
+  {
+    key: 'paused',
+    barClass: 'bg-[var(--text-tertiary)]/45',
+    dotClass: 'bg-[var(--text-tertiary)]/45',
+  },
+  {
+    key: 'dropped',
+    barClass: 'bg-[var(--text-tertiary)]/25',
+    dotClass: 'bg-[var(--text-tertiary)]/25',
+  },
+];
 
 export function ProfileView({
   onBack,
@@ -107,20 +117,25 @@ export function ProfileView({
   driveAvailableAnimeCount,
   driveRootFolderName,
   onToggleFavoriteCharacter,
-  theme,
-  onToggleTheme,
   onSelectMediaType,
   onOpenDriveCollection,
   onSelectItem,
-  onOpenImportExport,
   onOpenProfileSwitcher,
   onOpenPreferences,
+  onOpenVisualStudio,
   initialCharacterId = null,
   onConsumeInitialCharacter,
+  completionDates = {},
+  malOAuthStatus,
+  malOAuthBusy = false,
+  onConnectMalOAuth,
+  onSyncMalOAuth,
 }: ProfileViewProps) {
-  const { locale, t, translateGenre } = useI18n();
+  const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
   const prefersReducedMotion = useReducedMotion();
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const [selectedGoalYear, setSelectedGoalYear] = useState<number>(currentYear);
 
   const stats = useMemo(() => computeProfileStats(allItems), [allItems]);
   const milestones = useMemo(
@@ -128,10 +143,90 @@ export function ProfileView({
     [allItems, locale]
   );
 
+  const [annualGoals, setAnnualGoals] = useState<AnnualGoals>(() =>
+    loadAnnualGoals(activeProfile.id, currentYear)
+  );
+  const [editingGoals, setEditingGoals] = useState(false);
+  const [draftAnimeTarget, setDraftAnimeTarget] = useState(String(annualGoals.animeTarget));
+  const [draftGamesTarget, setDraftGamesTarget] = useState(String(annualGoals.gamesTarget));
+  const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedGoalYear(currentYear);
+  }, [activeProfile.id, currentYear]);
+
+  useEffect(() => {
+    const loaded = loadAnnualGoals(activeProfile.id, selectedGoalYear);
+    setAnnualGoals(loaded);
+    setDraftAnimeTarget(String(loaded.animeTarget));
+    setDraftGamesTarget(String(loaded.gamesTarget));
+    setEditingGoals(false);
+    setHoveredMonthIndex(null);
+  }, [activeProfile.id, selectedGoalYear]);
+
+  const annualStats = useMemo(
+    () => computeAnnualGoalStats(allItems, annualGoals, completionDates),
+    [allItems, annualGoals, completionDates]
+  );
+
+  const monthShortLabels = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat(locale, { month: 'narrow' });
+    const fullFmt = new Intl.DateTimeFormat(locale, { month: 'short' });
+    return Array.from({ length: 12 }, (_, idx) => ({
+      narrow: fmt.format(new Date(selectedGoalYear, idx, 15)),
+      short: fullFmt.format(new Date(selectedGoalYear, idx, 15)),
+    }));
+  }, [locale, selectedGoalYear]);
+
+  const handleSaveAnnualGoals = () => {
+    const next: AnnualGoals = {
+      year: selectedGoalYear,
+      animeTarget: Math.max(1, Math.min(500, Number(draftAnimeTarget) || 24)),
+      gamesTarget: Math.max(1, Math.min(500, Number(draftGamesTarget) || 12)),
+    };
+    setAnnualGoals(next);
+    saveAnnualGoals(activeProfile.id, next);
+    setEditingGoals(false);
+  };
+
   const [showPreviousMilestones, setShowPreviousMilestones] = useState(false);
+  const [hoveredMilestoneId, setHoveredMilestoneId] = useState<string | null>(
+    null
+  );
+  const [pinnedMilestoneId, setPinnedMilestoneId] = useState<string | null>(
+    null
+  );
+  const [hoveredStatus, setHoveredStatus] = useState<GameStatus | null>(null);
+  const [hoveredGenre, setHoveredGenre] = useState<string | null>(null);
   const [selectedCharIndex, setSelectedCharIndex] = useState<number | null>(
     null
   );
+  const [resolvedCharactersMap, setResolvedCharactersMap] = useState<
+    Record<string, { character: AnimeCharacterItem; animeTitle: string | null }>
+  >({});
+  const [loadingCharIds, setLoadingCharIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const fetchedCharIdsRef = useRef<Set<string>>(new Set());
+  const milestonesGridRef = useRef<HTMLDivElement | null>(null);
+
+  const activeMilestoneId = hoveredMilestoneId ?? pinnedMilestoneId;
+
+  // Dismiss any click-pinned milestone cleanly when clicking outside the grid
+  useEffect(() => {
+    if (!pinnedMilestoneId) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        milestonesGridRef.current &&
+        event.target instanceof Node &&
+        !milestonesGridRef.current.contains(event.target)
+      ) {
+        setPinnedMilestoneId(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [pinnedMilestoneId]);
 
   useEffect(() => {
     if (!initialCharacterId) return;
@@ -141,9 +236,6 @@ export function ProfileView({
     }
     onConsumeInitialCharacter?.();
   }, [initialCharacterId, favoriteCharacters, onConsumeInitialCharacter]);
-  const [resolvedCharactersMap, setResolvedCharactersMap] = useState<
-    Record<string, { character: AnimeCharacterItem; animeTitle: string | null }>
-  >({});
 
   const favoriteAnime = useMemo(
     () =>
@@ -161,41 +253,110 @@ export function ProfileView({
     [allItems]
   );
 
-  // Build AnimeCharacterItem array for AnimeCharacterModal (enriched live from AniList)
+  // Real status & genre breakdowns for Apple Screen Time-style editorial summary
+  const libraryBreakdown = useMemo(() => {
+    const statusCounts: Record<GameStatus, number> = {
+      playing: 0,
+      completed: 0,
+      wishlist: 0,
+      paused: 0,
+      dropped: 0,
+    };
+    const genreCounts = new Map<string, number>();
+    let animePrimary = 0;
+
+    for (const item of allItems) {
+      statusCounts[item.status] = (statusCounts[item.status] ?? 0) + 1;
+      if (getItemMediaType(item) === 'anime') animePrimary += 1;
+      const g = item.genre?.trim();
+      if (g) {
+        genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
+      }
+    }
+
+    const topGenres = Array.from(genreCounts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 5)
+      .map(([genre, count]) => ({ genre, count }));
+
+    const maxGenreCount = topGenres[0]?.count ?? 1;
+    const isAnimeDominant = animePrimary >= allItems.length - animePrimary;
+
+    return {
+      total: allItems.length,
+      statusCounts,
+      topGenres,
+      maxGenreCount,
+      isAnimeDominant,
+    };
+  }, [allItems]);
+
+  const estimatedAnimeDays = useMemo(() => {
+    if (stats.totalEpisodesWatched <= 0) return null;
+    const days = (stats.totalEpisodesWatched * 24) / (60 * 24);
+    return days >= 10 ? days.toFixed(0) : days.toFixed(1);
+  }, [stats.totalEpisodesWatched]);
+
+  // Build AnimeCharacterItem array preserving the clicked portrait as Photo 1
+  // and exposing AniList's distinct portrait as Photo 2 (zero jarring image jump).
   const modalCharacters = useMemo<AnimeCharacterItem[]>(
     () =>
       favoriteCharacters.map((fav, idx) => {
+        const numericId = Number(
+          String(fav.malId ?? fav.id)
+            .replace(/^mal(?:-char)?:/, '')
+            .replace(/^mal-char-/, '')
+        );
+        const parsedMalId =
+          Number.isFinite(numericId) && numericId > 0 ? numericId : null;
         const enriched = resolvedCharactersMap[fav.id]?.character;
         if (enriched) {
+          const primaryPortrait =
+            fav.imageUrl ?? enriched.largeImageUrl ?? enriched.imageUrl ?? null;
+          const aniListPortrait =
+            enriched.largeImageUrl ?? enriched.imageUrl ?? null;
+          const alternatePortraits: Array<{ url: string; label?: string }> = [];
+          if (
+            primaryPortrait &&
+            aniListPortrait &&
+            primaryPortrait.replace(/^http:\/\//i, 'https://') !==
+              aniListPortrait.replace(/^http:\/\//i, 'https://')
+          ) {
+            alternatePortraits.push({
+              url: aniListPortrait,
+              label: 'AniList',
+            });
+          }
+
           return {
             ...enriched,
-            imageUrl: enriched.imageUrl ?? fav.imageUrl ?? null,
-            largeImageUrl:
-              enriched.largeImageUrl ??
-              enriched.imageUrl ??
-              fav.imageUrl ??
-              null,
+            favoriteId: fav.id,
+            malId: parsedMalId,
+            imageUrl: primaryPortrait,
+            largeImageUrl: primaryPortrait,
+            alternatePortraits,
           };
         }
-        const numericId = Number(String(fav.id).replace(/^mal(?:-char)?:/, '').replace(/^mal-char-/, ''));
         return {
-          id: Number.isFinite(numericId) && numericId > 0 ? numericId : idx + 1,
+          id: parsedMalId ?? idx + 1,
+          favoriteId: fav.id,
+          malId: parsedMalId,
           name: fav.name,
           nativeName: fav.nativeName ?? null,
           alternativeNames: [],
           role: 'MAIN',
           imageUrl: fav.imageUrl ?? null,
           largeImageUrl: fav.imageUrl ?? null,
+          alternatePortraits: [],
           description: null,
           age: null,
           gender: null,
           bloodType: null,
           birthMonth: null,
           birthDay: null,
-          siteUrl:
-            Number.isFinite(numericId) && numericId > 0
-              ? `https://myanimelist.net/character/${numericId}`
-              : null,
+          siteUrl: parsedMalId
+            ? `https://myanimelist.net/character/${parsedMalId}`
+            : null,
           voiceActor: null,
         };
       }),
@@ -215,39 +376,65 @@ export function ProfileView({
         selectedFavCharacter.animeTitle
       : null) || (isPt ? 'Personagem favorito' : 'Favorite character');
 
-  useEffect(() => {
-    if (!selectedFavCharacter) return;
-    if (resolvedCharactersMap[selectedFavCharacter.id]) return;
+  const requestCharacterDetails = useCallback((fav: FavoriteCharacterItem) => {
+    if (fetchedCharIdsRef.current.has(fav.id)) return;
+    fetchedCharIdsRef.current.add(fav.id);
+    setLoadingCharIds((prev) => ({ ...prev, [fav.id]: true }));
 
-    let cancelled = false;
-    const malId = String(selectedFavCharacter.id)
+    const malId = String(fav.malId ?? fav.id)
       .replace(/^mal:/, '')
       .replace(/^mal-char-/, '');
+
     void fetchAnimeCharacterDetailsCached({
       malId: /^\d+$/.test(malId) ? malId : null,
-      name: selectedFavCharacter.name,
-    }).then((payload) => {
-      if (cancelled || !payload) return;
-      setResolvedCharactersMap((prev) => ({
-        ...prev,
-        [selectedFavCharacter.id]: payload,
-      }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedFavCharacter, resolvedCharactersMap]);
+      name: fav.name,
+    })
+      .then((payload) => {
+        if (!payload) return;
+        setResolvedCharactersMap((prev) => ({
+          ...prev,
+          [fav.id]: payload,
+        }));
+      })
+      .finally(() => {
+        setLoadingCharIds((prev) => ({ ...prev, [fav.id]: false }));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!selectedFavCharacter) return;
+    requestCharacterDetails(selectedFavCharacter);
+  }, [selectedFavCharacter, requestCharacterDetails]);
+
+  const isSelectedCharLoading = Boolean(
+    selectedFavCharacter &&
+      !resolvedCharactersMap[selectedFavCharacter.id] &&
+      (loadingCharIds[selectedFavCharacter.id] ||
+        !fetchedCharIdsRef.current.has(selectedFavCharacter.id))
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedCharIndex === null) {
-        e.preventDefault();
-        onBack();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (selectedCharIndex !== null) return;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"]'
+        )
+      ) {
+        return;
       }
+      if (pinnedMilestoneId) {
+        e.preventDefault();
+        setPinnedMilestoneId(null);
+        return;
+      }
+      e.preventDefault();
+      onBack();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onBack, selectedCharIndex]);
+  }, [onBack, selectedCharIndex, pinnedMilestoneId]);
 
   const displayName =
     activeProfile.name ||
@@ -261,53 +448,121 @@ export function ProfileView({
     ? { backgroundImage: `url("${activeProfile.wallpaperUrl}")` }
     : { backgroundImage: getWallpaperPresetCss(activeProfile.wallpaperPreset) };
 
+  const statusLabels = libraryBreakdown.isAnimeDominant
+    ? t.animeStatuses
+    : t.statuses;
+
   return (
     <>
       <motion.section
         aria-label={t.profile.drawerTitle}
         data-testid="profile-page"
-        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
-        transition={{ duration: 0.22, ease: APPLE_EASE }}
-        className="w-full pb-28 lg:pb-20"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: prefersReducedMotion ? 0.08 : 0.14, ease: APPLE_EASE }}
+        className="w-full pb-28 lg:pb-24"
       >
-        {/* Atmospheric Apple Music Profile Hero Band (seamless canvas melt, zero seam line) */}
+        {/* Atmospheric Apple Music Profile Hero Band (theme-intelligent daylight studio / dark dusk, zero 1px bottom seam) */}
         <div className="relative overflow-hidden bg-[var(--bg-canvas)]">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-[250px] sm:h-[280px] overflow-hidden"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[320px] sm:h-[372px] overflow-hidden"
           >
             <div
-              className="absolute inset-0 bg-cover bg-center opacity-55 dark:opacity-50 scale-[1.03]"
-              style={wallpaperStyle}
-            />
+              className="absolute inset-x-0 top-0 bottom-4 overflow-hidden"
+              style={{
+                maskImage:
+                  'linear-gradient(to bottom, #000 0%, #000 28%, rgba(0, 0, 0, 0.4) 60%, transparent 86%, transparent 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to bottom, #000 0%, #000 28%, rgba(0, 0, 0, 0.4) 60%, transparent 86%, transparent 100%)',
+                maskRepeat: 'no-repeat',
+                WebkitMaskRepeat: 'no-repeat',
+                maskSize: '100% 100%',
+                WebkitMaskSize: '100% 100%',
+              }}
+            >
+              {activeProfile.wallpaperUrl ? (
+                <div
+                  className="absolute inset-0 bg-cover bg-center opacity-34 dark:opacity-58 scale-[1.03]"
+                  style={wallpaperStyle}
+                />
+              ) : (
+                <>
+                  {/* Light Mode: Luminous Apple Studio Daylight wash (eliminates muddy gray band) */}
+                  <div
+                    className="absolute inset-0 dark:hidden"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(ellipse 75% 65% at 18% 10%, rgba(0, 122, 255, 0.085), transparent 62%), radial-gradient(ellipse 68% 58% at 84% 16%, rgba(0, 0, 0, 0.045), transparent 60%), linear-gradient(180deg, #f2f2f7 0%, rgba(255, 255, 255, 0) 100%)',
+                    }}
+                  />
+                  {/* Dark Mode: Cinematic Tahoe Dusk / selected preset studio lighting */}
+                  <div
+                    className="hidden dark:block absolute inset-0 bg-cover bg-center opacity-72 scale-[1.03]"
+                    style={wallpaperStyle}
+                  />
+                </>
+              )}
+            </div>
             <div
-              className="absolute -inset-px"
+              className="absolute inset-x-0 top-0 h-[38%]"
               style={{
                 background:
-                  'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 24%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 68%, transparent) 55%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
+                  'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 20%, transparent) 0%, transparent 100%)',
               }}
             />
-            <div className="absolute inset-x-0 -bottom-[2px] h-[4px] bg-[var(--bg-canvas)]" />
           </div>
 
-          {/* Identity Lockup + Editorial Metrics Bar */}
-          <div className="relative mx-auto w-full max-w-[1160px] px-4 sm:px-7 lg:px-8 pt-24 sm:pt-28 pb-6 space-y-7">
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-              <div className="flex items-center gap-4 sm:gap-5 min-w-0">
-                <div className="shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] shadow-[0_12px_32px_rgba(0,0,0,0.22)]">
-                  <ProfileAvatarBadge profile={activeProfile} size="lg" />
-                </div>
-                <div className="min-w-0 space-y-1">
-                  <h1 className="apple-display truncate text-[28px] sm:text-[36px] font-bold leading-[1.08] tracking-[-0.03em] text-[var(--text-primary)]">
+          <div className="relative mx-auto w-full max-w-[1160px] px-4 sm:px-7 lg:px-8 pt-24 sm:pt-32 pb-8 space-y-8">
+            {/* Editorial Identity Lockup */}
+            <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+                {onOpenVisualStudio ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenVisualStudio('avatar')}
+                    data-testid="profile-edit-avatar-button"
+                    aria-label={
+                      isPt ? 'Alterar foto de perfil' : 'Change profile photo'
+                    }
+                    className="group/avatar relative shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] shadow-[0_16px_40px_rgba(0,0,0,0.26)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                  >
+                    <ProfileAvatarBadge profile={activeProfile} size="xl" />
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-black/45 opacity-0 transition-opacity duration-200 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100">
+                      <Camera className="h-5 w-5 text-white" strokeWidth={2} />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] shadow-[0_16px_40px_rgba(0,0,0,0.26)]">
+                    <ProfileAvatarBadge profile={activeProfile} size="xl" />
+                  </div>
+                )}
+                <div className="min-w-0 space-y-1.5">
+                  <h1 className="apple-display truncate text-[28px] sm:text-[42px] font-bold leading-[1.06] tracking-[-0.032em] text-[var(--text-primary)]">
                     {displayName}
                   </h1>
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px] text-[var(--text-secondary)]">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px] sm:text-[14px] text-[var(--text-secondary)]">
                     <span className="truncate">{subtitle}</span>
+                    {activeProfile.malUsername ? (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="text-[var(--text-tertiary)]"
+                        >
+                          ·
+                        </span>
+                        <span className="font-medium text-[var(--text-primary)]">
+                          MAL @{activeProfile.malUsername}
+                        </span>
+                      </>
+                    ) : null}
                     {syncLabel && syncLabel !== subtitle ? (
                       <>
-                        <span aria-hidden="true" className="text-[var(--text-tertiary)]">
+                        <span
+                          aria-hidden="true"
+                          className="text-[var(--text-tertiary)]"
+                        >
                           ·
                         </span>
                         <span className="font-medium text-[var(--accent)]">
@@ -315,547 +570,1092 @@ export function ProfileView({
                         </span>
                       </>
                     ) : null}
-                    {activeProfile.malUsername ? (
-                      <>
-                        <span aria-hidden="true" className="text-[var(--text-tertiary)]">
-                          ·
-                        </span>
-                        <span className="text-[var(--text-secondary)]">
-                          MAL @{activeProfile.malUsername}
-                        </span>
-                      </>
-                    ) : null}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Liquid Glass Profile Actions */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onOpenVisualStudio && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenVisualStudio('wallpaper')}
+                    data-testid="profile-visual-studio-button"
+                    className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+                  >
+                    <ImageIcon
+                      className="h-3.5 w-3.5 text-[var(--accent)]"
+                      strokeWidth={2}
+                    />
+                    <span>{isPt ? 'Personalizar' : 'Customize'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenProfileSwitcher}
                   data-testid="profile-switch-profile-button"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 px-4 text-[13px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
                 >
-                  <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <Users
+                    className="h-3.5 w-3.5 text-[var(--text-secondary)]"
+                    strokeWidth={2}
+                  />
                   <span>{isPt ? 'Trocar perfil' : 'Switch profile'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenPreferences}
                   data-testid="profile-preferences-button"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 px-4 text-[13px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <SlidersHorizontal
+                    className="h-3.5 w-3.5 text-[var(--text-secondary)]"
+                    strokeWidth={2}
+                  />
                   <span>{isPt ? 'Preferências' : 'Preferences'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Clean Single-Elevation Horizontal Summary Ribbon (Apple Music Replay / Fitness style) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            {/* Architectural Bento Metrics Strip (Apple Music Replay / Apple Health precision) */}
+            <div className="replay-inspector-strip grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] rounded-2xl overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
                   onSelectMediaType('anime');
                   onBack();
                 }}
-                className="flex flex-col justify-between px-5 py-4 text-left hover:bg-[var(--bg-hover)]/60 transition-colors rounded-tl-[20px] sm:rounded-l-[20px] cursor-pointer"
+                className="group flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               >
-                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                <span className="text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
                   {t.profile.animeStat}
                 </span>
-                <p className="mt-1.5 apple-display text-[26px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
-                  {stats.animeCount}
+                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                  {stats.animeCount.toLocaleString(locale)}
                 </p>
-                <span className="mt-1 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-                  {stats.animeCompleted} {t.profile.completedLabel.toLowerCase()}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectMediaType('game');
-                  onBack();
-                }}
-                className="flex flex-col justify-between px-5 py-4 text-left hover:bg-[var(--bg-hover)]/60 transition-colors rounded-tr-[20px] sm:rounded-none cursor-pointer"
-              >
-                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  {t.profile.gamesStat}
-                </span>
-                <p className="mt-1.5 apple-display text-[26px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
-                  {stats.gamesCount}
-                </p>
-                <span className="mt-1 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-                  {stats.gamesCompleted} {t.profile.completedLabel.toLowerCase()}
+                <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                  {stats.animeCompleted.toLocaleString(locale)}{' '}
+                  {t.profile.completedLabel.toLowerCase()}
                 </span>
               </button>
 
               <div
                 data-testid="profile-episodes-card"
-                className="flex flex-col justify-between px-5 py-4"
+                className="flex flex-col items-start px-5 py-4"
               >
                 <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                   {t.profile.episodesWatched}
                 </span>
-                <p className="mt-1.5 apple-display text-[26px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
                   {stats.totalEpisodesWatched.toLocaleString(locale)}
                 </p>
-                <span className="mt-1 text-[11.5px] text-[var(--text-tertiary)]">
-                  {t.media.episodesShort}
+                <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                  {estimatedAnimeDays
+                    ? isPt
+                      ? `~${estimatedAnimeDays} dias assistidos`
+                      : `~${estimatedAnimeDays} days watched`
+                    : t.media.episodesShort}
                 </span>
               </div>
 
-              <div
+              <button
+                type="button"
                 data-testid="profile-hours-card"
-                className="flex flex-col justify-between px-5 py-4"
+                onClick={() => {
+                  onSelectMediaType('game');
+                  onBack();
+                }}
+                className="group flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               >
-                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  {t.profile.hoursLogged}
+                <span className="text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
+                  {t.profile.gamesStat}
                 </span>
-                <p className="mt-1.5 apple-display text-[26px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
-                  {stats.totalHours.toLocaleString(locale)}
-                  <span className="ml-0.5 text-[14px] font-medium text-[var(--text-tertiary)]">
-                    {t.sidebar.hoursShort}
-                  </span>
+                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                  {stats.gamesCount.toLocaleString(locale)}
                 </p>
-                <span className="mt-1 text-[11.5px] text-[var(--text-tertiary)]">
-                  {isPt ? 'Total registrado' : 'Total logged'}
+                <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                  {stats.totalHours.toLocaleString(locale)} {t.sidebar.hoursShort}{' '}
+                  {isPt ? 'jogadas' : 'logged'}
                 </span>
-              </div>
+              </button>
 
-              <div className="col-span-2 sm:col-span-1 flex flex-col justify-between px-5 py-4">
+              <div className="flex flex-col items-start px-5 py-4">
                 <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                   {t.profile.averageRating}
                 </span>
-                <p className="mt-1.5 apple-display text-[26px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
                   {stats.averageRating ? `${stats.averageRating}` : '—'}
                   {stats.averageRating ? (
-                    <span className="ml-0.5 text-[14px] font-medium text-[var(--text-tertiary)]">
+                    <span className="ml-0.5 text-[15px] font-medium text-[var(--text-tertiary)]">
                       / 5
                     </span>
                   ) : null}
                 </p>
-                <span className="mt-1 text-[11.5px] text-[var(--text-tertiary)] truncate">
+                <span className="mt-1.5 max-w-full truncate text-[12px] text-[var(--text-tertiary)]">
                   {stats.topGenre ? translateGenre(stats.topGenre) : '—'}
                 </span>
               </div>
+
+              <button
+                type="button"
+                onClick={onOpenDriveCollection}
+                className="group col-span-2 sm:col-span-1 flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
+                  <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
+                  <span>{isPt ? 'No Drive' : 'In Drive'}</span>
+                </span>
+                <p className="mt-1.5 inline-flex items-baseline gap-1 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                  <span>{driveAvailableAnimeCount}</span>
+                  <ChevronRight className="h-4 w-4 text-[var(--text-tertiary)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]" />
+                </p>
+                <span className="mt-1.5 max-w-full truncate text-[12px] text-[var(--text-tertiary)]">
+                  {driveRootFolderName ||
+                    (isPt ? 'Streaming direto' : 'Direct streaming')}
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Main 2-Column Editorial Profile Content */}
-        <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-7 lg:px-8 pt-2 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-8 lg:gap-10 items-start">
-          {/* LEFT COLUMN: Art-First Favorite Showcases (Animes 10, Characters 10, Games) */}
-          <div className="space-y-9 min-w-0">
-            {/* Favorite Anime (authentic MAL 10-slot showcase) */}
-            <section
-              aria-label={isPt ? 'Animes Favoritos' : 'Favorite Anime'}
-              data-testid="profile-favorite-anime-section"
-              className="space-y-4"
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="apple-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                    {isPt ? 'Animes Favoritos' : 'Favorite Anime'}
-                  </h2>
-                  <span className="text-[13px] font-medium text-[var(--text-tertiary)] tabular-nums">
-                    {favoriteAnime.length} / {MAX_MAL_FAVORITE_ANIME}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenPreferences}
-                  className="text-[13px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  {isPt ? 'Sincronizar MAL' : 'Sync MAL'}
-                </button>
+        {/* Main Content Canvas: Full-Width Art Showcases + Refined Analytical Footer */}
+        <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-7 lg:px-8 pt-4 space-y-12">
+          {/* 1. Favorite Anime — Full-Width Gallery (authentic MAL 10-slot showcase) */}
+          <section
+            aria-label={isPt ? 'Animes Favoritos' : 'Favorite Anime'}
+            data-testid="profile-favorite-anime-section"
+            className="space-y-4"
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="apple-display text-[22px] font-bold tracking-[-0.024em] text-[var(--text-primary)]">
+                  {isPt ? 'Animes Favoritos' : 'Favorite Anime'}
+                </h2>
+                <span className="text-[13.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                  {favoriteAnime.length} / {MAX_MAL_FAVORITE_ANIME}
+                </span>
               </div>
-
-              {favoriteAnime.length === 0 ? (
-                <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-8 text-center">
-                  <p className="text-[13.5px] text-[var(--text-secondary)]">
-                    {isPt
-                      ? 'Nenhum anime favoritado ainda (limite de 10, igual ao MyAnimeList).'
-                      : 'No favorite anime yet (up to 10, matching MyAnimeList).'}
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3.5">
-                  {favoriteAnime.map((fav) => (
-                    <button
-                      key={fav.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectMediaType('anime');
-                        onSelectItem(fav);
-                        onBack();
-                      }}
-                      className="group text-left space-y-2 focus-visible:outline-none cursor-pointer"
-                    >
-                      <div className="aspect-[2/3] w-full overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)] transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:ring-[var(--accent)]/60">
-                        <GameCover
-                          coverUrl={fav.coverUrl}
-                          title={fav.title}
-                          developer={fav.developer}
-                          releaseYear={fav.releaseYear}
-                          accentTone={fav.accentTone}
-                          compact
-                          className="h-full w-full"
-                        />
-                      </div>
-                      <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                        {fav.title}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Favorite Characters (authentic MAL 10-slot showcase — clickable for full details, zero accidental X button) */}
-            <section
-              aria-label={isPt ? 'Personagens Favoritos' : 'Favorite Characters'}
-              data-testid="profile-favorite-characters-section"
-              className="space-y-4"
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="apple-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                    {isPt ? 'Personagens Favoritos' : 'Favorite Characters'}
-                  </h2>
-                  <span className="text-[13px] font-medium text-[var(--text-tertiary)] tabular-nums">
-                    {favoriteCharacters.length} / {MAX_MAL_FAVORITE_CHARACTERS}
-                  </span>
-                </div>
-              </div>
-
-              {favoriteCharacters.length === 0 ? (
-                <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-8 text-center">
-                  <p className="text-[13.5px] text-[var(--text-secondary)]">
-                    {isPt
-                      ? 'Favorite até 10 personagens direto no elenco principal dos animes ou sincronize pelo MyAnimeList.'
-                      : 'Favorite up to 10 characters from Main Cast or sync from MyAnimeList.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3.5">
-                  {favoriteCharacters.map((char, idx) => (
-                    <button
-                      key={char.id}
-                      type="button"
-                      onClick={() => setSelectedCharIndex(idx)}
-                      aria-label={
-                        isPt
-                          ? `Ver detalhes de ${char.name}`
-                          : `View details for ${char.name}`
-                      }
-                      data-testid={`profile-favorite-character-${char.id}`}
-                      className="group text-left space-y-2 focus-visible:outline-none cursor-pointer"
-                    >
-                      <div className="aspect-[3/4] w-full overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)] transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:ring-[var(--accent)]/60">
-                        {char.imageUrl ? (
-                          <img
-                            src={char.imageUrl}
-                            alt={char.name}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover object-top"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[18px] font-semibold text-[var(--text-tertiary)]">
-                            {char.name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                          {char.name}
-                        </p>
-                        {char.animeTitle ? (
-                          <p className="truncate text-[11px] text-[var(--text-tertiary)]">
-                            {char.animeTitle}
-                          </p>
-                        ) : null}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Favorite Games */}
-            {favoriteGames.length > 0 && (
-              <section
-                aria-label={isPt ? 'Jogos Favoritos' : 'Favorite Games'}
-                className="space-y-4"
+              <button
+                type="button"
+                onClick={onOpenPreferences}
+                className="text-[13px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
               >
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="apple-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                    {isPt ? 'Jogos Favoritos' : 'Favorite Games'}
-                  </h2>
-                  <span className="text-[13px] font-medium text-[var(--text-tertiary)] tabular-nums">
-                    {favoriteGames.length}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3.5">
-                  {favoriteGames.map((fav) => (
-                    <button
-                      key={fav.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectMediaType('game');
-                        onSelectItem(fav);
-                        onBack();
-                      }}
-                      className="group text-left space-y-2 focus-visible:outline-none cursor-pointer"
-                    >
-                      <div className="aspect-[2/3] w-full overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)] transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:ring-[var(--accent)]/60">
-                        <GameCover
-                          coverUrl={fav.coverUrl}
-                          title={fav.title}
-                          developer={fav.developer}
-                          releaseYear={fav.releaseYear}
-                          accentTone={fav.accentTone}
-                          compact
-                          className="h-full w-full"
-                        />
-                      </div>
-                      <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                {isPt ? 'Sincronizar MAL' : 'Sync MAL'}
+              </button>
+            </div>
+
+            {favoriteAnime.length === 0 ? (
+              <p className="py-4 text-[14px] text-[var(--text-secondary)]">
+                {isPt
+                  ? 'Nenhum anime favoritado ainda (limite de 10, igual ao MyAnimeList).'
+                  : 'No favorite anime yet (up to 10, matching MyAnimeList).'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-x-5 gap-y-6">
+                {favoriteAnime.map((fav) => (
+                  <button
+                    key={fav.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectMediaType('anime');
+                      onSelectItem(fav);
+                      onBack();
+                    }}
+                    className="group relative text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                  >
+                    <div className="replay-hover-lift aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
+                      <GameCover
+                        coverUrl={fav.coverUrl}
+                        title={fav.title}
+                        developer={fav.developer}
+                        releaseYear={fav.releaseYear}
+                        accentTone={fav.accentTone}
+                        compact
+                        className="h-full w-full rounded-[14px]"
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                         {fav.title}
                       </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
+                      <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                        {fav.developer} · {fav.releaseYear}
+                      </p>
+                    </div>
+                    {fav.title.length > 20 && (
+                      <span
+                        role="tooltip"
+                        className="pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[230px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] shadow-[0_12px_28px_rgba(0,0,0,0.28)] backdrop-blur-xl opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+                      >
+                        {fav.title}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
             )}
-          </div>
+          </section>
 
-          {/* RIGHT COLUMN: Insights, Milestones & Utilities (Apple System Settings Grouped Lists) */}
-          <div className="space-y-8 min-w-0">
-            {/* Highlights & Streaming Readiness */}
-            <section aria-label={t.profile.highlightsSection} className="space-y-3">
-              <h2 className="apple-display text-[18px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                {t.profile.highlightsSection}
-              </h2>
+          {/* 2. Favorite Characters — Full-Width Portrait Showcase (10 slots, clickable inspector + hover prefetch) */}
+          <section
+            aria-label={isPt ? 'Personagens Favoritos' : 'Favorite Characters'}
+            data-testid="profile-favorite-characters-section"
+            className="space-y-4"
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="apple-display text-[22px] font-bold tracking-[-0.024em] text-[var(--text-primary)]">
+                  {isPt ? 'Personagens Favoritos' : 'Favorite Characters'}
+                </h2>
+                <span className="text-[13.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                  {favoriteCharacters.length} / {MAX_MAL_FAVORITE_CHARACTERS}
+                </span>
+              </div>
+            </div>
 
-              <div className="divide-y divide-[var(--border-hairline)] rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                <div className="flex items-center justify-between px-4 py-3 text-[13.5px]">
-                  <span className="inline-flex items-center gap-2.5 text-[var(--text-secondary)]">
-                    <Star className="h-4 w-4 text-[var(--text-tertiary)]" strokeWidth={1.85} />
-                    <span>{t.profile.averageRating}</span>
-                  </span>
-                  <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                    {stats.averageRating ? `${stats.averageRating} / 5` : '—'}
-                  </span>
-                </div>
+            {favoriteCharacters.length === 0 ? (
+              <p className="py-4 text-[14px] text-[var(--text-secondary)]">
+                {isPt
+                  ? 'Favorite até 10 personagens direto no elenco principal dos animes ou sincronize pelo MyAnimeList.'
+                  : 'Favorite up to 10 characters from Main Cast or sync from MyAnimeList.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-x-5 gap-y-6">
+                {favoriteCharacters.map((char, idx) => (
+                  <button
+                    key={char.id}
+                    type="button"
+                    onClick={() => setSelectedCharIndex(idx)}
+                    onPointerEnter={() => requestCharacterDetails(char)}
+                    onFocus={() => requestCharacterDetails(char)}
+                    aria-label={
+                      isPt
+                        ? `Ver detalhes de ${char.name}`
+                        : `View details for ${char.name}`
+                    }
+                    data-testid={`profile-favorite-character-${char.id}`}
+                    className="group relative text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                  >
+                    <div className="replay-hover-lift aspect-[3/4] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
+                      {char.imageUrl ? (
+                        <img
+                          src={char.imageUrl}
+                          alt={char.name}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover object-top"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[20px] font-semibold text-[var(--text-tertiary)]">
+                          {char.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {char.name}
+                      </p>
+                      {char.animeTitle ? (
+                        <p className="truncate text-[12px] text-[var(--text-tertiary)]">
+                          {char.animeTitle}
+                        </p>
+                      ) : null}
+                    </div>
+                    {char.name.length > 17 && (
+                      <span
+                        role="tooltip"
+                        className="pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[220px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] shadow-[0_12px_28px_rgba(0,0,0,0.28)] backdrop-blur-xl opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+                      >
+                        {char.name}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
 
-                <div className="flex items-center justify-between px-4 py-3 text-[13.5px]">
-                  <span className="inline-flex items-center gap-2.5 text-[var(--text-secondary)]">
-                    <Heart className="h-4 w-4 text-[var(--text-tertiary)]" strokeWidth={1.85} />
-                    <span>{t.profile.favoritesLabel}</span>
-                  </span>
-                  <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                    {stats.favoritesCount}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between px-4 py-3 text-[13.5px]">
-                  <span className="inline-flex items-center gap-2.5 text-[var(--text-secondary)]">
-                    <Gamepad2 className="h-4 w-4 text-[var(--text-tertiary)]" strokeWidth={1.85} />
-                    <span>{t.profile.topPlatform}</span>
-                  </span>
-                  <span className="max-w-[180px] truncate font-semibold text-[var(--text-primary)]">
-                    {stats.topPlatform ?? '—'}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between px-4 py-3 text-[13.5px]">
-                  <span className="inline-flex items-center gap-2.5 text-[var(--text-secondary)]">
-                    <Trophy className="h-4 w-4 text-[var(--text-tertiary)]" strokeWidth={1.85} />
-                    <span>{t.profile.topGenre}</span>
-                  </span>
-                  <span className="max-w-[180px] truncate font-semibold text-[var(--text-primary)]">
-                    {stats.topGenre ? translateGenre(stats.topGenre) : '—'}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onOpenDriveCollection}
-                  className="flex w-full items-center justify-between px-4 py-3 text-[13.5px] text-left hover:bg-[var(--bg-hover)]/60 transition-colors rounded-b-[18px] cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2.5 text-[var(--text-secondary)]">
-                    <Cloud className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.85} />
-                    <span>
-                      {isPt ? 'Animes no Drive' : 'Anime in Drive'}
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] tabular-nums">
-                    <span>
-                      {driveAvailableAnimeCount}
-                      {driveRootFolderName ? ` · ${driveRootFolderName}` : ''}
-                    </span>
-                    <ChevronRight className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-                  </span>
-                </button>
+          {/* 3. Favorite Games — Full-Width Gallery */}
+          {favoriteGames.length > 0 && (
+            <section
+              aria-label={isPt ? 'Jogos Favoritos' : 'Favorite Games'}
+              className="space-y-4"
+            >
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="apple-display text-[22px] font-bold tracking-[-0.024em] text-[var(--text-primary)]">
+                  {isPt ? 'Jogos Favoritos' : 'Favorite Games'}
+                </h2>
+                <span className="text-[13.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                  {favoriteGames.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-x-5 gap-y-6">
+                {favoriteGames.map((fav) => (
+                  <button
+                    key={fav.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectMediaType('game');
+                      onSelectItem(fav);
+                      onBack();
+                    }}
+                    className="group text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                  >
+                    <div className="replay-hover-lift aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)]">
+                      <GameCover
+                        coverUrl={fav.coverUrl}
+                        title={fav.title}
+                        developer={fav.developer}
+                        releaseYear={fav.releaseYear}
+                        accentTone={fav.accentTone}
+                        compact
+                        className="h-full w-full rounded-[14px]"
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {fav.title}
+                      </p>
+                      <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                        {fav.platform} · {fav.releaseYear}
+                      </p>
+                    </div>
+                  </button>
+                ))}
               </div>
             </section>
+          )}
 
-            {/* Milestones (Apple Fitness Awards / Replay style — calm monochrome + Apple Blue) */}
+          {/* 4. Lower Editorial Band: Sculptural Milestones (Apple Fitness Awards) + Library Panorama */}
+          <div className="border-t border-[var(--border-hairline)] pt-10 grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-10 lg:gap-14 items-start">
+            {/* Milestones — Sculptural Award Medallions with Hover Focus & Liquid Glass Progress Tooltips */}
             {milestones.current.length > 0 && (
               <section
                 aria-label={isPt ? 'Marcos da biblioteca' : 'Library Milestones'}
                 data-testid="profile-milestones-section"
-                className="space-y-3"
+                className="space-y-5 min-w-0"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="apple-display text-[18px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                  <h2 className="apple-display text-[20px] font-bold tracking-[-0.022em] text-[var(--text-primary)]">
                     {isPt ? 'Marcos' : 'Milestones'}
                   </h2>
-                  <span className="text-[12.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                  <span className="text-[13px] font-medium text-[var(--text-tertiary)] tabular-nums">
                     {milestones.totalUnlocked}{' '}
                     {isPt ? 'alcançados' : 'reached'}
                   </span>
                 </div>
 
-                <div className="divide-y divide-[var(--border-hairline)] rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                  {milestones.current.map((milestone) => (
-                    <div
-                      key={milestone.id}
-                      data-testid={`milestone-item-${milestone.id}`}
-                      className="flex items-start gap-3.5 px-4 py-3.5"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="mt-0.5 inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/10"
-                      >
-                        {renderMilestoneIcon(milestone.icon)}
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
-                            {milestone.title}
-                          </p>
-                          <span className="shrink-0 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
-                            {milestone.category} · {milestone.tierLabel}
-                          </span>
-                        </div>
-                        <p className="text-[12.5px] leading-snug text-[var(--text-secondary)]">
-                          {milestone.description}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-
-                  {milestones.previous.length > 0 && (
-                    <div className="px-4 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setShowPreviousMilestones((prev) => !prev)}
-                        aria-expanded={showPreviousMilestones}
-                        data-testid="toggle-previous-milestones"
-                        className="flex w-full items-center justify-between gap-2 py-1 text-[12.5px] font-medium text-[var(--accent)] hover:opacity-85 transition-opacity cursor-pointer"
-                      >
-                        <span>
-                          {showPreviousMilestones
-                            ? isPt
-                              ? 'Ocultar níveis anteriores'
-                              : 'Hide previous levels'
-                            : isPt
-                              ? `Ver ${milestones.previous.length} marcos de níveis anteriores`
-                              : `Show ${milestones.previous.length} previous-level milestones`}
-                        </span>
-                        <ChevronDown
+                <div
+                  ref={milestonesGridRef}
+                  onMouseLeave={() => {
+                    setHoveredMilestoneId(null);
+                    setPinnedMilestoneId(null);
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5"
+                >
+                  {milestones.current.map((milestone, milestoneIdx) => {
+                    const isFocused = activeMilestoneId === milestone.id;
+                    const isDimmed = Boolean(
+                      activeMilestoneId && activeMilestoneId !== milestone.id
+                    );
+                    const placeBelow = milestoneIdx < 2;
+                    return (
+                      <div key={milestone.id} className="relative">
+                        <button
+                          type="button"
+                          data-testid={`milestone-item-${milestone.id}`}
+                          onMouseEnter={() => {
+                            setPinnedMilestoneId(null);
+                            setHoveredMilestoneId(milestone.id);
+                          }}
+                          onMouseLeave={() =>
+                            setHoveredMilestoneId((prev) =>
+                              prev === milestone.id ? null : prev
+                            )
+                          }
+                          onFocus={() => setHoveredMilestoneId(milestone.id)}
+                          onBlur={() => {
+                            setHoveredMilestoneId((prev) =>
+                              prev === milestone.id ? null : prev
+                            );
+                            setPinnedMilestoneId((prev) =>
+                              prev === milestone.id ? null : prev
+                            );
+                          }}
+                          onClick={() =>
+                            setPinnedMilestoneId((prev) =>
+                              prev === milestone.id ? null : milestone.id
+                            )
+                          }
+                          aria-expanded={isFocused}
                           className={cn(
-                            'h-3.5 w-3.5 transition-transform duration-200',
-                            showPreviousMilestones && 'rotate-180'
+                            'group/award flex w-full items-start gap-4 rounded-2xl p-2.5 -m-2.5 text-left transition-[opacity,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer',
+                            isFocused
+                              ? 'bg-[var(--bg-subtle)]/65'
+                              : 'hover:bg-[var(--bg-subtle)]/50',
+                            isDimmed && 'opacity-50'
                           )}
-                        />
-                      </button>
-
-                      <AnimatePresence initial={false}>
-                        {showPreviousMilestones && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.2, ease: APPLE_EASE }}
-                            className="overflow-hidden"
-                          >
-                            <div className="mt-2 space-y-2 border-t border-[var(--border-hairline)] pt-2.5 pb-1">
-                              {milestones.previous.map((prev) => (
-                                <div
-                                  key={prev.id}
-                                  className="flex items-baseline justify-between gap-2 text-[12px]"
+                        >
+                          <MilestoneMedallion
+                            milestone={milestone}
+                            active={isFocused}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1 pt-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="truncate text-[14px] font-semibold text-[var(--text-primary)] group-hover/award:text-[var(--accent)] transition-colors">
+                                {milestone.title}
+                              </p>
+                              {milestone.maxTier > 1 && (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-flex shrink-0 items-center gap-1"
                                 >
-                                  <span className="truncate text-[var(--text-secondary)]">
-                                    {prev.title}
-                                  </span>
-                                  <span className="shrink-0 text-[11px] text-[var(--text-tertiary)] tabular-nums">
-                                    {prev.category} · {prev.tierLabel}
-                                  </span>
-                                </div>
-                              ))}
+                                  {Array.from(
+                                    { length: milestone.maxTier },
+                                    (_, pipIdx) => (
+                                      <span
+                                        key={pipIdx}
+                                        className={cn(
+                                          'h-1.5 w-1.5 rounded-full transition-colors',
+                                          pipIdx < milestone.tierIndex
+                                            ? milestone.isMax
+                                              ? 'bg-[var(--accent)]'
+                                              : 'bg-[var(--text-primary)]/80'
+                                            : 'bg-[var(--border-strong)]'
+                                        )}
+                                      />
+                                    )
+                                  )}
+                                </span>
+                              )}
                             </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  )}
+                            <p className="text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                              <span>{milestone.category}</span>
+                              <span aria-hidden="true" className="mx-1.5">
+                                ·
+                              </span>
+                              <span
+                                className={cn(
+                                  milestone.isMax && 'text-[var(--accent)]'
+                                )}
+                              >
+                                {milestone.tierLabel}
+                              </span>
+                            </p>
+                            <p className="text-[12.5px] leading-[1.45] text-[var(--text-secondary)]">
+                              {milestone.description}
+                            </p>
+                          </div>
+                        </button>
+
+                        {/* Floating macOS Liquid Glass Award Tooltip */}
+                        <AnimatePresence>
+                          {isFocused && (
+                            <motion.div
+                              role="tooltip"
+                              data-testid={`milestone-tooltip-${milestone.id}`}
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      opacity: 0,
+                                      y: placeBelow ? -6 : 6,
+                                      scale: 0.97,
+                                    }
+                              }
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      opacity: 0,
+                                      y: placeBelow ? -4 : 4,
+                                      scale: 0.98,
+                                    }
+                              }
+                              transition={{ duration: 0.16, ease: APPLE_EASE }}
+                              className={cn(
+                                'pointer-events-none absolute left-0 z-30 w-[min(264px,calc(100vw-2.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-3.5 py-3 shadow-[0_18px_42px_rgba(0,0,0,0.32)] backdrop-blur-xl',
+                                placeBelow
+                                  ? 'top-full mt-2.5'
+                                  : 'bottom-full mb-2.5'
+                              )}
+                            >
+                              <div className="flex items-baseline justify-between gap-2">
+                                <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                                  {milestone.category}
+                                </span>
+                                <span className="text-[12.5px] font-semibold text-[var(--accent)] tabular-nums">
+                                  {milestone.metricValue}
+                                </span>
+                              </div>
+                              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                <div
+                                  style={{
+                                    width: `${milestone.progressPercent}%`,
+                                  }}
+                                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                                />
+                              </div>
+                              <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                                {milestone.isMax ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                    <span>
+                                      {isPt
+                                        ? 'Nível máximo alcançado'
+                                        : 'Maximum tier reached'}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span>
+                                    {isPt
+                                      ? `Próximo nível em ${milestone.nextThresholdLabel}`
+                                      : `Next level at ${milestone.nextThresholdLabel}`}
+                                  </span>
+                                )}
+                              </p>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  })}
                 </div>
+
+                {milestones.previous.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setShowPreviousMilestones((prev) => !prev)}
+                      aria-expanded={showPreviousMilestones}
+                      data-testid="toggle-previous-milestones"
+                      className="inline-flex items-center gap-1.5 py-1 text-[13px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
+                    >
+                      <span>
+                        {showPreviousMilestones
+                          ? isPt
+                            ? 'Ocultar níveis anteriores'
+                            : 'Hide previous levels'
+                          : isPt
+                            ? `Ver ${milestones.previous.length} marcos de níveis anteriores`
+                            : `Show ${milestones.previous.length} previous-level milestones`}
+                      </span>
+                      <ChevronDown
+                        className={cn(
+                          'h-3.5 w-3.5 transition-transform duration-200',
+                          showPreviousMilestones && 'rotate-180'
+                        )}
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {showPreviousMilestones && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2, ease: APPLE_EASE }}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pb-1">
+                            {milestones.previous.map((prev) => (
+                              <div
+                                key={prev.id}
+                                className="flex items-baseline justify-between gap-2 text-[12.5px]"
+                              >
+                                <span className="truncate text-[var(--text-secondary)]">
+                                  {prev.title}
+                                </span>
+                                <span className="shrink-0 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                                  {prev.tierLabel}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )}
               </section>
             )}
 
-            {/* Quick Utilities */}
-            <section aria-label={isPt ? 'Ações da conta' : 'Account actions'} className="space-y-3">
-              <div className="divide-y divide-[var(--border-hairline)] rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                <button
-                  type="button"
-                  onClick={onOpenImportExport}
-                  className="flex w-full items-center justify-between px-4 py-3 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 transition-colors rounded-t-[18px] cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    <ArrowLeftRight className="h-4 w-4 text-[var(--text-secondary)]" />
-                    <span>{t.sidebar.importExport}</span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 text-[var(--text-tertiary)]" />
-                </button>
+            {/* Library Panorama — Apple Screen Time / macOS Storage style with interactive hover focus */}
+            <section
+              aria-label={t.profile.highlightsSection}
+              className="space-y-6 min-w-0"
+            >
+              <h2 className="apple-display text-[20px] font-bold tracking-[-0.022em] text-[var(--text-primary)]">
+                {isPt ? 'Panorama da biblioteca' : 'Library overview'}
+              </h2>
 
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    onToggleTheme({
-                      clientX: e.clientX,
-                      clientY: e.clientY,
-                      currentTarget: e.currentTarget,
-                    })
-                  }
-                  className="flex w-full items-center justify-between px-4 py-3 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 transition-colors rounded-b-[18px] cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    {theme === 'dark' ? (
-                      <Sun className="h-4 w-4 text-[var(--text-secondary)]" />
-                    ) : (
-                      <Moon className="h-4 w-4 text-[var(--text-secondary)]" />
-                    )}
-                    <span>
-                      {theme === 'dark' ? t.sidebar.lightMode : t.sidebar.darkMode}
+              {/* Interactive Status Distribution Bar */}
+              {libraryBreakdown.total > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-baseline justify-between gap-2 text-[12.5px] min-h-[20px]">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      {isPt ? 'Distribuição por status' : 'Status breakdown'}
                     </span>
+                    {hoveredStatus ? (
+                      <span
+                        data-testid="status-hover-readout"
+                        className="font-medium text-[var(--accent)] tabular-nums"
+                      >
+                        {statusLabels[hoveredStatus].shortLabel} ·{' '}
+                        {libraryBreakdown.statusCounts[hoveredStatus]} (
+                        {Math.round(
+                          (libraryBreakdown.statusCounts[hoveredStatus] /
+                            libraryBreakdown.total) *
+                            100
+                        )}
+                        %)
+                      </span>
+                    ) : (
+                      <span className="text-[var(--text-tertiary)] tabular-nums">
+                        {libraryBreakdown.total.toLocaleString(locale)}{' '}
+                        {isPt ? 'títulos' : 'titles'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label={
+                      isPt
+                        ? 'Distribuição de títulos por status'
+                        : 'Title distribution by status'
+                    }
+                    className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)] gap-[2px]"
+                  >
+                    {STATUS_SEGMENT_ORDER.map((seg) => {
+                      const count = libraryBreakdown.statusCounts[seg.key];
+                      if (count <= 0) return null;
+                      const pct = (count / libraryBreakdown.total) * 100;
+                      const isDimmed = Boolean(
+                        hoveredStatus && hoveredStatus !== seg.key
+                      );
+                      return (
+                        <button
+                          key={seg.key}
+                          type="button"
+                          data-testid={`status-segment-${seg.key}`}
+                          onMouseEnter={() => setHoveredStatus(seg.key)}
+                          onMouseLeave={() => setHoveredStatus(null)}
+                          onFocus={() => setHoveredStatus(seg.key)}
+                          onBlur={() => setHoveredStatus(null)}
+                          aria-label={`${statusLabels[seg.key].shortLabel}: ${count} (${Math.round(pct)}%)`}
+                          style={{ width: `${Math.max(pct, 1.8)}%` }}
+                          className={cn(
+                            'h-full first:rounded-l-full last:rounded-r-full transition-opacity duration-150 focus-visible:outline-none cursor-pointer',
+                            seg.barClass,
+                            isDimmed && 'opacity-30'
+                          )}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 pt-0.5">
+                    {STATUS_SEGMENT_ORDER.map((seg) => {
+                      const count = libraryBreakdown.statusCounts[seg.key];
+                      if (count <= 0) return null;
+                      const isHighlighted = hoveredStatus === seg.key;
+                      const isDimmed = Boolean(
+                        hoveredStatus && hoveredStatus !== seg.key
+                      );
+                      return (
+                        <div
+                          key={seg.key}
+                          onMouseEnter={() => setHoveredStatus(seg.key)}
+                          onMouseLeave={() => setHoveredStatus(null)}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-lg px-1.5 py-0.5 -mx-1.5 text-[12.5px] transition-[opacity,background-color] duration-150',
+                            isHighlighted && 'bg-[var(--bg-subtle)]/75',
+                            isDimmed && 'opacity-45'
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0 text-[var(--text-secondary)]">
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'h-2 w-2 shrink-0 rounded-full',
+                                seg.dotClass
+                              )}
+                            />
+                            <span
+                              className={cn(
+                                'truncate',
+                                isHighlighted &&
+                                  'font-medium text-[var(--text-primary)]'
+                              )}
+                            >
+                              {statusLabels[seg.key].shortLabel}
+                            </span>
+                          </span>
+                          <span className="font-medium text-[var(--text-primary)] tabular-nums">
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Top Genres Proportional Hairline Bars with Hover Focus & Share */}
+              {libraryBreakdown.topGenres.length > 0 && (
+                <div className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
+                  <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                    {isPt ? 'Gêneros mais presentes' : 'Top genres'}
+                  </p>
+                  <div className="space-y-2.5">
+                    {libraryBreakdown.topGenres.map(({ genre, count }, idx) => {
+                      const barPct = Math.max(
+                        6,
+                        Math.round((count / libraryBreakdown.maxGenreCount) * 100)
+                      );
+                      const sharePct =
+                        libraryBreakdown.total > 0
+                          ? Math.round((count / libraryBreakdown.total) * 100)
+                          : 0;
+                      const isHovered = hoveredGenre === genre;
+                      const isDimmed = Boolean(
+                        hoveredGenre && hoveredGenre !== genre
+                      );
+                      return (
+                        <div
+                          key={genre}
+                          onMouseEnter={() => setHoveredGenre(genre)}
+                          onMouseLeave={() => setHoveredGenre(null)}
+                          className={cn(
+                            'space-y-1 rounded-lg px-1.5 py-1 -mx-1.5 transition-[opacity,background-color] duration-150',
+                            isHovered && 'bg-[var(--bg-subtle)]/55',
+                            isDimmed && 'opacity-50'
+                          )}
+                        >
+                          <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                            <span className="truncate text-[var(--text-primary)]">
+                              {translateGenre(genre)}
+                            </span>
+                            <span className="shrink-0 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                              {isHovered ? (
+                                <span className="font-medium text-[var(--accent)]">
+                                  {count} · {sharePct}%
+                                </span>
+                              ) : (
+                                count
+                              )}
+                            </span>
+                          </div>
+                          <div className="h-[5px] w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                            <div
+                              style={{ width: `${barPct}%` }}
+                              className={cn(
+                                'h-full rounded-full transition-colors duration-150',
+                                idx === 0 || isHovered
+                                  ? 'bg-[var(--accent)]'
+                                  : 'bg-[var(--text-secondary)]/45'
+                              )}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Quiet Identity Metadata (Top Studio for Anime + Top Platform strictly for Games) */}
+              <div
+                data-testid="profile-identity-metadata"
+                className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]"
+              >
+                {stats.topStudio && (
+                  <div className="flex items-center justify-between py-2.5 text-[13px]">
+                    <span className="text-[var(--text-secondary)]">
+                      {isPt ? 'Estúdio favorito' : 'Top Studio'}
+                    </span>
+                    <span
+                      data-testid="profile-top-studio"
+                      className="max-w-[200px] truncate font-medium text-[var(--text-primary)]"
+                    >
+                      {stats.topStudio}
+                    </span>
+                  </div>
+                )}
+                {stats.topPlatform && (
+                  <div className="flex items-center justify-between py-2.5 text-[13px]">
+                    <span className="text-[var(--text-secondary)]">
+                      {t.profile.topPlatform}
+                    </span>
+                    <span
+                      data-testid="profile-top-platform"
+                      className="max-w-[200px] truncate font-medium text-[var(--text-primary)]"
+                    >
+                      {stats.topPlatform}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between py-2.5 text-[13px]">
+                  <span className="text-[var(--text-secondary)]">
+                    {t.profile.favoritesLabel}
                   </span>
-                  <span className="text-[12px] text-[var(--text-tertiary)]">
-                    {theme === 'dark'
-                      ? isPt
-                        ? 'Escuro'
-                        : 'Dark'
-                      : isPt
-                        ? 'Claro'
-                        : 'Light'}
+                  <span className="font-medium text-[var(--text-primary)] tabular-nums">
+                    {stats.favoritesCount}
                   </span>
-                </button>
+                </div>
               </div>
             </section>
           </div>
+
+          {/* 5. Annual Goals & 12-Month Completion Timeline (Apple Health / Screen Time calm aesthetic) */}
+          <section
+            aria-label={format(t.annualGoals.title, { year: selectedGoalYear })}
+            data-testid="profile-annual-goals-section"
+            className="border-t border-[var(--border-hairline)] pt-10 space-y-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h2 className="apple-display text-[20px] font-bold tracking-[-0.022em] text-[var(--text-primary)]">
+                  {format(t.annualGoals.title, { year: selectedGoalYear })}
+                </h2>
+                <span className="text-[13px] font-medium text-[var(--text-tertiary)] tabular-nums">
+                  {annualStats.animeCompleted + annualStats.gamesCompleted}{' '}
+                  {t.profile.completedLabel.toLowerCase()}
+                </span>
+                {annualStats.availableYears.length > 1 && (
+                  <label className="inline-flex items-center">
+                    <span className="sr-only">{t.annualGoals.yearLabel}</span>
+                    <select
+                      aria-label={t.annualGoals.yearLabel}
+                      data-testid="annual-goal-year-select"
+                      value={selectedGoalYear}
+                      onChange={(e) => setSelectedGoalYear(Number(e.target.value))}
+                      className="h-7 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-2.5 text-[12px] font-medium text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                    >
+                      {annualStats.availableYears.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {editingGoals ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveAnnualGoals();
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                    <span>{t.annualGoals.animeGoalLabel}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={draftAnimeTarget}
+                      onChange={(e) => setDraftAnimeTarget(e.target.value)}
+                      data-testid="annual-goal-anime-input"
+                      className="h-7 w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                    <span>{t.annualGoals.gamesGoalLabel}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={draftGamesTarget}
+                      onChange={(e) => setDraftGamesTarget(e.target.value)}
+                      data-testid="annual-goal-games-input"
+                      className="h-7 w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    data-testid="annual-goal-save-button"
+                    className="inline-flex h-7 items-center rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+                  >
+                    {t.annualGoals.saveGoal}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="annual-goal-edit-button"
+                  onClick={() => setEditingGoals(true)}
+                  className="text-[13px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
+                >
+                  {t.annualGoals.editGoal}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-8 items-start">
+              {/* Target progress bars */}
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {t.annualGoals.animeGoalLabel}
+                    </span>
+                    <span className="text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+                      {format(t.annualGoals.completedOf, {
+                        done: annualStats.animeCompleted,
+                        target: annualStats.animeTarget,
+                      })}{' '}
+                      · <strong className="font-semibold text-[var(--accent)]">{annualStats.animePct}%</strong>
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      style={{ width: `${annualStats.animePct}%` }}
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {t.annualGoals.gamesGoalLabel}
+                    </span>
+                    <span className="text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+                      {format(t.annualGoals.completedOf, {
+                        done: annualStats.gamesCompleted,
+                        target: annualStats.gamesTarget,
+                      })}{' '}
+                      · <strong className="font-semibold text-[var(--text-primary)]">{annualStats.gamesPct}%</strong>
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      style={{ width: `${annualStats.gamesPct}%` }}
+                      className="h-full rounded-full bg-[var(--text-primary)]/80 transition-[width] duration-300"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 12-Month Completion Timeline */}
+              <div className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2 text-[12.5px] min-h-[20px]">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    {t.annualGoals.monthlyTimeline}
+                  </span>
+                  {hoveredMonthIndex !== null ? (
+                    <span className="font-medium text-[var(--accent)] tabular-nums">
+                      {monthShortLabels[hoveredMonthIndex]?.short} ·{' '}
+                      {annualStats.months[hoveredMonthIndex].total}{' '}
+                      ({annualStats.months[hoveredMonthIndex].anime}{' '}
+                      {t.annualGoals.animeGoalLabel.toLowerCase()},{' '}
+                      {annualStats.months[hoveredMonthIndex].games}{' '}
+                      {t.annualGoals.gamesGoalLabel.toLowerCase()})
+                    </span>
+                  ) : annualStats.maxMonthTotal === 0 ? (
+                    <span className="text-[var(--text-tertiary)]">
+                      {format(t.annualGoals.noCompletionsYet, { year: selectedGoalYear })}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div
+                  data-testid="annual-goals-timeline"
+                  className="grid grid-cols-12 gap-1.5 sm:gap-2 items-end h-[88px] pt-2"
+                >
+                  {annualStats.months.map((pt) => {
+                    const heightPct =
+                      annualStats.maxMonthTotal > 0 && pt.total > 0
+                        ? Math.max(14, Math.round((pt.total / annualStats.maxMonthTotal) * 100))
+                        : 6;
+                    const isHovered = hoveredMonthIndex === pt.monthIndex;
+                    return (
+                      <button
+                        key={pt.monthIndex}
+                        type="button"
+                        onMouseEnter={() => setHoveredMonthIndex(pt.monthIndex)}
+                        onMouseLeave={() => setHoveredMonthIndex(null)}
+                        onFocus={() => setHoveredMonthIndex(pt.monthIndex)}
+                        onBlur={() => setHoveredMonthIndex(null)}
+                        aria-label={`${monthShortLabels[pt.monthIndex]?.short}: ${pt.total}`}
+                        className="group flex h-full flex-col items-center justify-end gap-1.5 focus-visible:outline-none cursor-pointer"
+                      >
+                        <div className="flex w-full flex-1 items-end justify-center">
+                          <span
+                            style={{ height: `${heightPct}%` }}
+                            className={cn(
+                              'w-full max-w-[18px] rounded-full transition-[background-color,transform] duration-150',
+                              pt.total > 0
+                                ? isHovered
+                                  ? 'bg-[var(--accent)] scale-y-105'
+                                  : 'bg-[var(--accent)]/80 group-hover:bg-[var(--accent)]'
+                                : 'bg-[var(--bg-subtle)]'
+                            )}
+                          />
+                        </div>
+                        <span
+                          className={cn(
+                            'text-[10.5px] font-medium tabular-nums transition-colors',
+                            isHovered
+                              ? 'text-[var(--text-primary)]'
+                              : 'text-[var(--text-tertiary)]'
+                          )}
+                        >
+                          {monthShortLabels[pt.monthIndex]?.narrow}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {annualStats.undatedCompletedAnimeCount > 0 &&
+              (onConnectMalOAuth || onSyncMalOAuth) && (
+                <div
+                  data-testid="annual-goals-undated-banner"
+                  className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl bg-[var(--bg-subtle)]/65 px-4 py-3"
+                >
+                  <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                    {format(t.annualGoals.undatedNotice, {
+                      count: annualStats.undatedCompletedAnimeCount,
+                    })}
+                  </p>
+                  {malOAuthStatus?.connected && onSyncMalOAuth ? (
+                    <button
+                      type="button"
+                      disabled={malOAuthBusy}
+                      data-testid="annual-goals-sync-mal-button"
+                      onClick={onSyncMalOAuth}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full bg-[var(--accent)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {malOAuthBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                      )}
+                      <span>{t.annualGoals.syncMalDatesNow}</span>
+                    </button>
+                  ) : onConnectMalOAuth ? (
+                    <button
+                      type="button"
+                      disabled={malOAuthBusy}
+                      data-testid="annual-goals-connect-mal-button"
+                      onClick={onConnectMalOAuth}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full px-3 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {malOAuthBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{t.annualGoals.connectMalForDates}</span>
+                    </button>
+                  ) : null}
+                </div>
+              )}
+          </section>
         </div>
       </motion.section>
 
@@ -867,6 +1667,7 @@ export function ProfileView({
         favoriteCharacters={favoriteCharacters}
         onToggleFavoriteCharacter={onToggleFavoriteCharacter}
         onSelectIndex={setSelectedCharIndex}
+        loadingDetails={isSelectedCharLoading}
       />
     </>
   );

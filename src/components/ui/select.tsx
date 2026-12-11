@@ -117,17 +117,19 @@ export const SelectContent = React.forwardRef<
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'apple-popover replay-glass-popover z-50 max-h-72 min-w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto rounded-xl p-1 text-[var(--text-primary)]',
+          'apple-popover replay-glass-popover z-50 min-w-[var(--radix-dropdown-menu-trigger-width)] overflow-hidden rounded-[14px] p-1 text-[var(--text-primary)]',
           className
         )}
         {...props}
       >
-        <DropdownMenuPrimitive.RadioGroup
-          value={value}
-          onValueChange={onValueChange}
-        >
-          {children}
-        </DropdownMenuPrimitive.RadioGroup>
+        <div className="replay-popover-scroll max-h-[304px] overflow-y-auto overscroll-contain">
+          <DropdownMenuPrimitive.RadioGroup
+            value={value}
+            onValueChange={onValueChange}
+          >
+            {children}
+          </DropdownMenuPrimitive.RadioGroup>
+        </div>
       </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   );
@@ -141,14 +143,14 @@ export const SelectItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem
     ref={ref}
     className={cn(
-      'relative flex w-full cursor-pointer select-none items-center rounded-lg py-1.5 pl-7 pr-3 text-[13px] text-[var(--text-primary)] outline-none transition-colors focus:bg-[var(--accent)] focus:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex w-full cursor-pointer select-none items-center rounded-[9px] py-[6px] pl-7 pr-3 text-[13px] font-normal text-[var(--text-primary)] outline-none transition-colors focus:bg-[var(--accent)] focus:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
     )}
     {...props}
   >
     <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
       <DropdownMenuPrimitive.ItemIndicator>
-        <Check className="h-3.5 w-3.5" />
+        <Check className="h-3.5 w-3.5" strokeWidth={2.3} />
       </DropdownMenuPrimitive.ItemIndicator>
     </span>
     <span className="truncate">{children}</span>

@@ -77,9 +77,18 @@ export function loadCachedCloudLibrary(
     if (!Array.isArray(parsed.games) || typeof parsed.syncedAt !== 'number') {
       return null;
     }
+    const cleanGames = parsed.games.filter(
+      (entry): entry is GameItem =>
+        Boolean(
+          entry &&
+            typeof entry === 'object' &&
+            typeof (entry as Partial<GameItem>).title === 'string' &&
+            (entry as Partial<GameItem>).title!.trim().length > 0
+        )
+    );
     return {
       uid: uid.trim(),
-      games: parsed.games as GameItem[],
+      games: cleanGames,
       syncedAt: parsed.syncedAt,
     };
   } catch {
@@ -93,9 +102,20 @@ export function saveCachedCloudLibrary(
   storage?: StorageLike | null,
   now = Date.now()
 ): CachedCloudLibrary {
+  const cleanGames = Array.isArray(games)
+    ? games.filter(
+        (entry): entry is GameItem =>
+          Boolean(
+            entry &&
+              typeof entry === 'object' &&
+              typeof (entry as Partial<GameItem>).title === 'string' &&
+              (entry as Partial<GameItem>).title!.trim().length > 0
+          )
+      )
+    : [];
   const entry: CachedCloudLibrary = {
     uid: uid.trim(),
-    games,
+    games: cleanGames,
     syncedAt: now,
   };
   const store = getStorage(storage);

@@ -4,8 +4,8 @@ export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 /** Standard Japanese TV anime opening sequence duration (~85 seconds). */
 export const SKIP_INTRO_SECONDS = 85;
 
-/** Window (in seconds) from start of episode where Skip Intro stays relevant. */
-export const SKIP_INTRO_WINDOW_END = 360;
+/** Window (in seconds) from start of episode where Skip Intro stays relevant (~3 min). */
+export const SKIP_INTRO_WINDOW_END = 185;
 
 /** Remaining seconds threshold to present the Up Next episode overlay. */
 export const UP_NEXT_REMAINING_SECONDS = 90;
@@ -65,10 +65,16 @@ export function computeTimelinePercent(
   return Math.max(0, Math.min(100, (currentTime / duration) * 100));
 }
 
+export interface SkipIntroVisibilityOptions {
+  dismissed?: boolean;
+}
+
 export function shouldShowSkipIntro(
   currentTime: number,
-  duration: number
+  duration: number,
+  options?: SkipIntroVisibilityOptions
 ): boolean {
+  if (options?.dismissed) return false;
   if (!Number.isFinite(duration) || duration < SKIP_INTRO_SECONDS + 30) {
     return false;
   }
@@ -76,6 +82,101 @@ export function shouldShowSkipIntro(
     return false;
   }
   return currentTime <= SKIP_INTRO_WINDOW_END;
+}
+
+export interface DriveCodecProbeInput {
+  videoCodec?: string | null;
+  videoPixFmt?: string | null;
+  audioCodecs?: Array<string | null | undefined>;
+}
+
+const UNSUPPORTED_BROWSER_VIDEO_CODECS = new Set([
+  'hevc',
+  'h265',
+  'mpeg2video',
+  'mpeg4',
+  'msmpeg4v3',
+  'vc1',
+  'wmv3',
+  'wmv2',
+  'rv40',
+  'flv1',
+  'vp6',
+  'vp6f',
+  'theora',
+]);
+
+const UNSUPPORTED_BROWSER_AUDIO_CODECS = new Set([
+  'ac3',
+  'eac3',
+  'dts',
+  'dca',
+  'truehd',
+  'mlp',
+  'flac',
+  'alac',
+  'wmav2',
+  'wmapro',
+]);
+
+const UNSUPPORTED_DIRECT_CONTAINERS = /\.(avi|flv|ts|m2ts|mts|wmv|rmvb|divx|vob|ogm)$/i;
+
+/**
+ * Determines whether a Google Drive video stream should proactively use live
+ * H.264/AAC transcoding instead of direct browser playback to prevent black
+ * screens (HEVC / Hi10P 10-bit H.264), silent audio (DTS / EAC3 / AC3 / FLAC),
+ * or container demux failures.
+ */
+export function shouldPreferLiveTranscode(
+  probe: DriveCodecProbeInput | null | undefined,
+  fileName?: string | null,
+  mimeType?: string | null
+): boolean {
+  const name = (fileName || '').trim();
+  const mime = (mimeType || '').toLowerCase();
+
+  if (UNSUPPORTED_DIRECT_CONTAINERS.test(name)) {
+    return true;
+  }
+  if (
+    mime.includes('x-msvideo') ||
+    mime.includes('mp2t') ||
+    mime.includes('x-flv') ||
+    mime.includes('x-ms-wmv')
+  ) {
+    return true;
+  }
+
+  if (!probe) return false;
+
+  const vCodec = (probe.videoCodec || '').trim().toLowerCase();
+  if (vCodec && UNSUPPORTED_BROWSER_VIDEO_CODECS.has(vCodec)) {
+    return true;
+  }
+
+  // Hi10P (10-bit H.264) and 10/12-bit 4:2:2 / 4:4:4 anime fansubs fail in standard HTML5 decoders
+  const pixFmt = (probe.videoPixFmt || '').trim().toLowerCase();
+  if (
+    pixFmt &&
+    /(10le|10be|12le|12be|p010|yuv422|yuv444|gbrp)/i.test(pixFmt)
+  ) {
+    return true;
+  }
+
+  const audioList = (probe.audioCodecs ?? [])
+    .map((c) => (c || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (audioList.length > 0) {
+    const primaryAudio = audioList[0];
+    if (
+      UNSUPPORTED_BROWSER_AUDIO_CODECS.has(primaryAudio) ||
+      primaryAudio.startsWith('pcm_')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function shouldShowUpNext(
@@ -146,7 +247,8 @@ export function sanitizeSeekStartSeconds(raw: unknown): number {
 export function buildTranscodeStreamUrl(
   baseUrl: string,
   startSeconds: number,
-  audioStreamIndex?: number | null
+  audioStreamIndex?: number | null,
+  compatMode?: boolean
 ): string {
   const safeStart = sanitizeSeekStartSeconds(startSeconds);
   const sep = baseUrl.includes('?') ? '&' : '?';
@@ -157,7 +259,8 @@ export function buildTranscodeStreamUrl(
     audioStreamIndex <= 64
       ? `&audio=${audioStreamIndex}`
       : '';
-  return `${baseUrl}${sep}start=${safeStart}${audioParam}`;
+  const compatParam = compatMode ? '&compat=1' : '';
+  return `${baseUrl}${sep}start=${safeStart}${audioParam}${compatParam}`;
 }
 
 export function buildDriveThumbUrl(

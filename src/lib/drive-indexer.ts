@@ -7,7 +7,11 @@ export interface IndexedDriveFolder {
   normalizedName: string;
   tokens: string[];
   seasonNumber?: number | null;
+  partNumber?: number | null;
+  formatKind?: AnimeFormatKind;
 }
+
+export type AnimeFormatKind = 'series' | 'movie' | 'ova' | 'special';
 
 export interface DriveIndexSnapshot {
   rootFolderId: string;
@@ -23,8 +27,24 @@ export interface DriveAnimeMatchResult {
   matchedTitle: string;
 }
 
+export interface ResolvedLibraryDriveMatch {
+  animeDriveKey: string;
+  folderId: string;
+  folderName: string;
+  score: number;
+  matchKind: DriveAnimeMatchResult['matchKind'];
+  isExplicitlyLinked: boolean;
+}
+
 const INDEX_STORAGE_PREFIX = 'replay:drive-index:v1:';
 const DRIVE_LINK_PREFIX = 'replay:anime-drive:';
+
+/**
+ * High-precision cutoff for automatic Google Drive folder matching.
+ * Prefers clean non-matches (user can manually link in 1 click) over false positives
+ * on large 500+ anime MAL libraries.
+ */
+export const MIN_AUTO_MATCH_SCORE = 0.8;
 
 const MATCH_STOPWORDS = new Set([
   'no',
@@ -34,17 +54,150 @@ const MATCH_STOPWORDS = new Set([
   'ni',
   'de',
   'to',
+  'ka',
+  'na',
   'the',
   'of',
   'in',
   'and',
   'or',
+  'a',
+  'an',
   'season',
   'part',
   'cour',
   'ova',
   'ona',
+  'oad',
   'tv',
+  'movie',
+  'film',
+  'gekijouban',
+  'special',
+  'specials',
+]);
+
+/**
+ * Generic single tokens that appear across dozens of unrelated anime titles and
+ * must never trigger a fuzzy/containment match on their own.
+ */
+const GENERIC_SINGLE_TOKENS = new Set([
+  'anime',
+  'animes',
+  'isekai',
+  'tensei',
+  'sekai',
+  'monogatari',
+  'gakuen',
+  'mahou',
+  'shoujo',
+  'shounen',
+  'maou',
+  'yuusha',
+  'kishi',
+  'saikyou',
+  'kawaii',
+  'kanojo',
+  'senpai',
+  'sensei',
+  'dragon',
+  'sword',
+  'magic',
+  'hero',
+  'world',
+  'story',
+  'love',
+  'life',
+  'zero',
+  'dark',
+  'blue',
+  'star',
+  'king',
+  'girl',
+  'girls',
+  'days',
+  'gate',
+  'over',
+  'solo',
+  'fate',
+  'amnesia',
+  'darling',
+  'family',
+  'slime',
+  'memory',
+  'chronicle',
+  'dungeon',
+  'guild',
+  'knight',
+  'princess',
+  'school',
+  'summer',
+  'winter',
+  'angel',
+  'demon',
+  'blood',
+  'black',
+  'white',
+  'golden',
+  'silver',
+  'crimson',
+  'phantom',
+  'reincarnation',
+]);
+
+/**
+ * Non-anime utility folders commonly placed alongside anime folders inside a Drive root.
+ */
+const IGNORED_UTILITY_FOLDER_NAMES = new Set([
+  'new folder',
+  'nova pasta',
+  'untitled folder',
+  'pasta sem titulo',
+  'downloads',
+  'download',
+  'temp',
+  'tmp',
+  'legendas',
+  'legenda',
+  'subtitles',
+  'subtitle',
+  'subs',
+  'sub',
+  'extras',
+  'extra',
+  'bonus',
+  'openings',
+  'endings',
+  'op ed',
+  'ost',
+  'osts',
+  'soundtrack',
+  'soundtracks',
+  'music',
+  'musicas',
+  'wallpapers',
+  'wallpaper',
+  'backup',
+  'backups',
+  'filmes',
+  'movies',
+  'ovas',
+  'specials',
+  'especiais',
+  'animes',
+  'anime',
+  'series',
+  'assistidos',
+  'watched',
+  'completed',
+  'completos',
+  'em andamento',
+  'watching',
+  'misc',
+  'outros',
+  'others',
+  'lixo',
+  'trash',
 ]);
 
 /**
@@ -60,14 +213,14 @@ const COMMON_ANIME_ALIAS_GROUPS: readonly (readonly string[])[] = [
   ['boku no hero academia', 'my hero academia', 'mha'],
   ['kaguya sama wa kokurasetai', 'kaguya sama love is war', 'love is war'],
   ['tensei shitara slime datta ken', 'that time i got reincarnated as a slime', 'tensura'],
-  ['mushoku tensei', 'jobless reincarnation'],
-  ['oshi no ko', 'my star'],
+  ['mushoku tensei', 'mushoku tensei isekai ittara honki dasu', 'jobless reincarnation'],
+  ['oshi no ko'],
   ['jujutsu kaisen', 'jjk'],
   ['kusuriya no hitorigoto', 'the apothecary diaries', 'apothecary diaries'],
   ['tasogare otome x amnesia', 'dusk maiden of amnesia'],
   ['yuukoku no moriarty', 'moriarty the patriot'],
   ['saenai heroine no sodatekata', 'saekano', 'how to raise a boring girlfriend'],
-  ['seishun buta yarou', 'rascal does not dream of bunny girl senpai', 'bunny girl senpai'],
+  ['seishun buta yarou wa bunny girl senpai no yume wo minai', 'rascal does not dream of bunny girl senpai', 'bunny girl senpai'],
   ['yahari ore no seishun love comedy wa machigatteiru', 'oregairu', 'my teen romantic comedy snafu'],
   ['fullmetal alchemist brotherhood', 'hagane no renkinjutsushi', 'fmab'],
   ['steins gate', 'steinsgate'],
@@ -77,7 +230,13 @@ const COMMON_ANIME_ALIAS_GROUPS: readonly (readonly string[])[] = [
   ['spy x family', 'spy family'],
   ['re zero kara hajimeru isekai seikatsu', 're zero', 'rezero'],
   ['kono subarashii sekai ni shukufuku wo', 'konosuba'],
-  ['tsuihou sareta tensei juukishi', 'the exiled heavy knight knows how to game the system', 'juukishi'],
+  ['tsuihou sareta tensei juukishi wa game chishiki de musou suru', 'tsuihou sareta tensei juukishi', 'the exiled heavy knight knows how to game the system', 'juukishi'],
+  ['sangatsu no lion', '3 gatsu no lion', 'march comes in like a lion'],
+  ['ore dake level up na ken', 'solo leveling'],
+  ['vinland saga'],
+  ['dungeon meshi', 'delicious in dungeon'],
+  ['tengoku daimakyou', 'heavenly delusion'],
+  ['shingeki no kyojin the final season', 'attack on titan the final season'],
 ];
 
 function getStorage(storage?: StorageLike | null): StorageLike | null {
@@ -90,9 +249,47 @@ function getStorage(storage?: StorageLike | null): StorageLike | null {
   }
 }
 
+export function isUtilityDriveFolder(folderName: string): boolean {
+  const normalized = folderName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!normalized || normalized.length <= 1) return true;
+  if (/^\d{4}$/.test(normalized)) return true; // Year grouping folders like "2024"
+  return IGNORED_UTILITY_FOLDER_NAMES.has(normalized);
+}
+
+/**
+ * Distinguishes main TV series from Movies, OVAs, and Specials/Mini-anime/Recaps
+ * so a TV folder never falsely matches spin-off movies, OVAs, or chibi shorts.
+ */
+export function extractAnimeFormatKind(raw: string): AnimeFormatKind {
+  const cleaned = raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (/\b(gekijouban|the movie|movie|film)\b/.test(cleaned)) {
+    return 'movie';
+  }
+  if (/\b(ova|oad)\b/.test(cleaned)) {
+    return 'ova';
+  }
+  if (
+    /\b(special|specials|recap|picture drama|prologue|mini anime|chibi|petit|break time|short|shorts|episode 0|ep\.?\s*0|ncop|nced)\b/.test(
+      cleaned
+    )
+  ) {
+    return 'special';
+  }
+  return 'series';
+}
+
 /**
  * Extracts explicit season number from an anime title or Drive folder name
- * (e.g., "Season 2", "2nd Season", "S02", "S2", "Part 2", trailing Roman "II"/"III").
+ * (e.g., "Season 2", "2nd Season", "S02", "S2", "Final Season", trailing Roman "II"/"III").
  */
 export function extractSeasonNumber(raw: string): number | null {
   const cleaned = raw
@@ -101,10 +298,13 @@ export function extractSeasonNumber(raw: string): number | null {
     .replace(/\[[^\]]*]/g, ' ')
     .replace(/\([^)]*\)/g, ' ');
 
+  if (/\bfinal\s+season\b/i.test(cleaned)) {
+    return 99;
+  }
+
   const explicit =
     cleaned.match(/\b(?:season|temporada|temp\.?|s)\s*0*(\d{1,2})\b/i) ??
-    cleaned.match(/\b(\d{1,2})(?:nd|rd|th)\s+season\b/i) ??
-    cleaned.match(/\b(?:part|cour)\s*0*(\d{1,2})\b/i);
+    cleaned.match(/\b(\d{1,2})(?:nd|rd|th)\s+season\b/i);
   if (explicit) {
     const n = Number(explicit[1]);
     if (Number.isInteger(n) && n >= 1 && n <= 20) return n;
@@ -117,6 +317,33 @@ export function extractSeasonNumber(raw: string): number | null {
     return map[romanMatch[1].toLowerCase()] ?? null;
   }
 
+  // Trailing Arabic sequel numeral like "Gintama 2" or "Log Horizon 2" (ignore years & 100/86/0)
+  const trailingNum = cleaned.trim().match(/\s+([2-9])$/);
+  if (trailingNum && !/\b(?:part|cour|vol|volume|ep|episode)\s*[2-9]$/i.test(cleaned.trim())) {
+    const n = Number(trailingNum[1]);
+    if (Number.isInteger(n) && n >= 2 && n <= 9) return n;
+  }
+
+  return null;
+}
+
+/**
+ * Extracts explicit Part / Cour number (e.g., "Part 2", "2nd Cour") separately from Season.
+ */
+export function extractPartNumber(raw: string): number | null {
+  const cleaned = raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\[[^\]]*]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ');
+
+  const match =
+    cleaned.match(/\b(?:part|cour)\s*0*(\d{1,2})\b/i) ??
+    cleaned.match(/\b(\d{1,2})(?:nd|rd|th)\s+cour\b/i);
+  if (match) {
+    const n = Number(match[1]);
+    if (Number.isInteger(n) && n >= 1 && n <= 10) return n;
+  }
   return null;
 }
 
@@ -128,11 +355,14 @@ export function normalizeAnimeMatchKey(raw: string): string {
     .replace(/\[[^\]]*]/g, ' ')
     .replace(/\([^)]*\)/g, ' ')
     .replace(
-      /\b(1080p|720p|480p|2160p|4k|uhd|bd|bdrip|bluray|webrip|web-?dl|dual\s*audio|legendado|dublado|completo|complete|remux|10bit|x264|x265|hevc|flac|aac)\b/gi,
+      /\b(1080p|720p|480p|2160p|4k|uhd|bd|bdrip|bluray|webrip|web-?dl|dual\s*audio|multi\s*audio|legendado|dublado|completo|complete|remux|10bit|x264|x265|hevc|av1|flac|aac)\b/gi,
       ' '
     )
+    .replace(/\bfinal\s+season\b/gi, ' ')
     .replace(/\b(?:season|temporada|temp\.?)\s*0*\d{1,2}\b/gi, ' ')
     .replace(/\b\d{1,2}(?:nd|rd|th)\s+season\b/gi, ' ')
+    .replace(/\b(?:part|cour)\s*0*\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}(?:nd|rd|th)\s+cour\b/gi, ' ')
     .replace(/\bs0*\d{1,2}\b/gi, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
@@ -174,17 +404,15 @@ export function computeDiceSimilarity(a: string, b: string): number {
   return (2 * intersection) / (left.length - 1 + (right.length - 1));
 }
 
+/**
+ * Safe alias expansion: matches ONLY exact alias equality (never loose substring
+ * `alias.includes(candidate)` which caused short titles like "Amnesia" or "Slime"
+ * to expand into unrelated long aliases).
+ */
 function expandBuiltInAliases(normalizedCandidate: string): string[] {
   const expanded: string[] = [];
   for (const group of COMMON_ANIME_ALIAS_GROUPS) {
-    if (
-      group.some(
-        (alias) =>
-          normalizedCandidate === alias ||
-          (alias.length >= 6 &&
-            (normalizedCandidate.includes(alias) || alias.includes(normalizedCandidate)))
-      )
-    ) {
+    if (group.some((alias) => normalizedCandidate === alias)) {
       for (const alias of group) {
         if (alias !== normalizedCandidate) expanded.push(alias);
       }
@@ -199,7 +427,7 @@ export function buildDriveIndexSnapshot(
   items: readonly GoogleDriveItem[]
 ): DriveIndexSnapshot {
   const folders: IndexedDriveFolder[] = items
-    .filter((item) => item.isFolder)
+    .filter((item) => item.isFolder && !isUtilityDriveFolder(item.name))
     .map((folder) => {
       const normalizedName = normalizeAnimeMatchKey(folder.name);
       return {
@@ -208,8 +436,11 @@ export function buildDriveIndexSnapshot(
         normalizedName,
         tokens: tokenizeMatchKey(normalizedName),
         seasonNumber: extractSeasonNumber(folder.name),
+        partNumber: extractPartNumber(folder.name),
+        formatKind: extractAnimeFormatKind(folder.name),
       };
-    });
+    })
+    .filter((folder) => folder.normalizedName.length >= 2);
 
   return {
     rootFolderId,
@@ -236,16 +467,21 @@ export function loadDriveIndexSnapshot(
     ) {
       return null;
     }
-    // Hydrate normalizedName/tokens/seasonNumber for snapshots created by older versions
-    const folders: IndexedDriveFolder[] = parsed.folders.map((folder) => {
-      const normalizedName = normalizeAnimeMatchKey(folder.name);
-      return {
-        ...folder,
-        normalizedName,
-        tokens: tokenizeMatchKey(normalizedName),
-        seasonNumber: extractSeasonNumber(folder.name),
-      };
-    });
+    // Hydrate normalizedName/tokens/seasonNumber/partNumber/formatKind & filter utility folders
+    const folders: IndexedDriveFolder[] = parsed.folders
+      .filter((folder) => folder && typeof folder.name === 'string' && !isUtilityDriveFolder(folder.name))
+      .map((folder) => {
+        const normalizedName = normalizeAnimeMatchKey(folder.name);
+        return {
+          ...folder,
+          normalizedName,
+          tokens: tokenizeMatchKey(normalizedName),
+          seasonNumber: extractSeasonNumber(folder.name),
+          partNumber: extractPartNumber(folder.name),
+          formatKind: extractAnimeFormatKind(folder.name),
+        };
+      })
+      .filter((folder) => folder.normalizedName.length >= 2);
     return { ...parsed, folders };
   } catch {
     return null;
@@ -276,41 +512,71 @@ export interface ScoreMatchResult {
   kind: 'exact' | 'alias' | 'fuzzy';
 }
 
+function isWholeWordPhraseContained(shorter: string, longer: string): boolean {
+  if (!shorter || !longer || shorter.length > longer.length) return false;
+  const paddedLonger = ` ${longer} `;
+  return paddedLonger.includes(` ${shorter} `);
+}
+
 /**
- * Computes lexical + semantic similarity (0..1) between an anime title (plus optional
- * alternative titles / English aliases) and a Google Drive folder entry.
+ * Computes high-precision lexical + alias similarity (0..1) between an anime title
+ * (plus optional alternative titles / English aliases) and a Google Drive folder entry.
  */
 export function scoreAnimeFolderMatch(
   animeTitle: string,
   folder: IndexedDriveFolder,
   alternateTitles: readonly string[] = []
 ): ScoreMatchResult {
+  if (isUtilityDriveFolder(folder.name)) return { score: 0, kind: 'fuzzy' };
+
   const folderNorm = folder.normalizedName || normalizeAnimeMatchKey(folder.name);
-  if (!folderNorm) return { score: 0, kind: 'fuzzy' };
+  if (!folderNorm || folderNorm.length < 2) return { score: 0, kind: 'fuzzy' };
+
   const folderTokens =
     folder.tokens.length > 0 ? folder.tokens : tokenizeMatchKey(folderNorm);
   const folderSeason =
     folder.seasonNumber !== undefined
       ? folder.seasonNumber
       : extractSeasonNumber(folder.name);
+  const folderPart =
+    folder.partNumber !== undefined
+      ? folder.partNumber
+      : extractPartNumber(folder.name);
+  const folderFormat =
+    folder.formatKind ?? extractAnimeFormatKind(folder.name);
 
-  const primaryNorm = normalizeAnimeMatchKey(animeTitle);
   const primarySeason = extractSeasonNumber(animeTitle);
+  const primaryPart = extractPartNumber(animeTitle);
+  const primaryFormat = extractAnimeFormatKind(animeTitle);
 
-  // Season mismatch guard: if one explicitly specifies Season 2+ and the other is Season 1 or different season, penalize strongly
+  // Format mismatch guard: TV series must never auto-match a Movie/OVA/Special (or vice versa)
+  if (primaryFormat !== folderFormat) {
+    return { score: 0, kind: 'fuzzy' };
+  }
+
+  // Season & Part mismatch guard: prevent Season 1 / Season 2 / Part 2 / Final Season cross-pollution
   let seasonMultiplier = 1;
   if (folderSeason !== null && primarySeason !== null) {
     if (folderSeason !== primarySeason) {
-      seasonMultiplier = 0.45;
-    } else {
-      seasonMultiplier = 1.06;
+      return { score: 0, kind: 'fuzzy' };
     }
+    seasonMultiplier = 1.02;
   } else if (
     (folderSeason !== null && folderSeason >= 2 && primarySeason === null) ||
     (primarySeason !== null && primarySeason >= 2 && folderSeason === null)
   ) {
-    // Avoid auto-linking Season 1 anime to a "Season 2" folder (or vice versa)
-    seasonMultiplier = 0.52;
+    return { score: 0, kind: 'fuzzy' };
+  }
+
+  if (folderPart !== null && primaryPart !== null) {
+    if (folderPart !== primaryPart) {
+      return { score: 0, kind: 'fuzzy' };
+    }
+  } else if (
+    (folderPart !== null && folderPart >= 2 && primaryPart === null) ||
+    (primaryPart !== null && primaryPart >= 2 && folderPart === null)
+  ) {
+    return { score: 0, kind: 'fuzzy' };
   }
 
   const candidatePairs: Array<{ norm: string; isAlias: boolean }> = [];
@@ -332,12 +598,16 @@ export function scoreAnimeFolderMatch(
     }
   }
 
+  // Also expand aliases of the folder name when folder is a known exact alias (e.g. "Frieren" -> "Sousou no Frieren")
+  const folderAliasSet = new Set<string>([folderNorm, ...expandBuiltInAliases(folderNorm)]);
+
   let bestScore = 0;
   let bestKind: 'exact' | 'alias' | 'fuzzy' = 'fuzzy';
 
   for (const { norm, isAlias } of candidatePairs) {
+    // 1. Exact normalized match (direct or via curated alias group)
     if (norm === folderNorm) {
-      const exactScore = Math.min(1, 0.98 * seasonMultiplier);
+      const exactScore = Math.min(1, (isAlias ? 0.96 : 0.99) * seasonMultiplier);
       if (exactScore > bestScore) {
         bestScore = exactScore;
         bestKind = isAlias ? 'alias' : 'exact';
@@ -345,62 +615,96 @@ export function scoreAnimeFolderMatch(
       continue;
     }
 
-    const titleTokens = tokenizeMatchKey(norm);
-    const titleTokenSet = new Set(titleTokens);
-    const folderTokenSet = new Set(folderTokens);
-
-    // 1. Substring containment (e.g. folder "Frieren" inside "Sousou no Frieren")
-    let containmentScore = 0;
-    if (
-      folderNorm.length >= 4 &&
-      norm.length >= 4 &&
-      (norm.includes(folderNorm) || folderNorm.includes(norm))
-    ) {
-      const lenRatio =
-        Math.min(norm.length, folderNorm.length) /
-        Math.max(norm.length, folderNorm.length);
-      containmentScore = 0.64 + lenRatio * 0.3;
+    if (folderAliasSet.has(norm)) {
+      const aliasScore = Math.min(1, 0.95 * seasonMultiplier);
+      if (aliasScore > bestScore) {
+        bestScore = aliasScore;
+        bestKind = 'alias';
+      }
+      continue;
     }
 
-    // 2. Fuzzy token coverage + Jaccard (handles partial romanization diffs inside multi-word titles)
+    const titleTokens = tokenizeMatchKey(norm);
+    if (titleTokens.length === 0 || folderTokens.length === 0) continue;
+
+    const titleTokenSet = new Set(titleTokens);
+    const folderTokenSet = new Set(folderTokens);
+    const lenRatio =
+      Math.min(norm.length, folderNorm.length) /
+      Math.max(norm.length, folderNorm.length);
+
+    // 2. Strict whole-word phrase containment (requires high length ratio + multi-token or distinctive long token)
+    let containmentScore = 0;
+    const shorter = norm.length <= folderNorm.length ? norm : folderNorm;
+    const longer = norm.length <= folderNorm.length ? folderNorm : norm;
+    const shorterTokens = norm.length <= folderNorm.length ? titleTokens : folderTokens;
+    const isSingleGeneric =
+      shorterTokens.length === 1 &&
+      (shorterTokens[0].length < 7 || GENERIC_SINGLE_TOKENS.has(shorterTokens[0]));
+
+    if (
+      !isSingleGeneric &&
+      lenRatio >= 0.68 &&
+      isWholeWordPhraseContained(shorter, longer)
+    ) {
+      containmentScore = 0.72 + lenRatio * 0.22;
+    }
+
+    // 3. Strict dual-sided token overlap (prevents 2 common Japanese tokens from matching unrelated light novels)
     let tokenScore = 0;
-    if (titleTokens.length > 0 && folderTokens.length > 0) {
+    {
       let matchedSum = 0;
+      let nonGenericMatched = 0;
+      const usedTitleTokens = new Set<string>();
+
       for (const ft of folderTokens) {
-        if (titleTokenSet.has(ft)) {
+        if (titleTokenSet.has(ft) && !usedTitleTokens.has(ft)) {
+          usedTitleTokens.add(ft);
           matchedSum += 1;
-        } else if (ft.length >= 4) {
+          if (!GENERIC_SINGLE_TOKENS.has(ft)) nonGenericMatched += 1;
+        } else if (ft.length >= 5) {
           let bestTokDice = 0;
+          let bestTok = '';
           for (const tt of titleTokens) {
-            if (tt.length < 4) continue;
+            if (tt.length < 5 || usedTitleTokens.has(tt)) continue;
             const d = computeDiceSimilarity(ft, tt);
-            if (d > bestTokDice) bestTokDice = d;
+            if (d > bestTokDice) {
+              bestTokDice = d;
+              bestTok = tt;
+            }
           }
-          if (bestTokDice >= 0.72) {
+          if (bestTok && bestTokDice >= 0.8) {
+            usedTitleTokens.add(bestTok);
             matchedSum += bestTokDice;
+            if (!GENERIC_SINGLE_TOKENS.has(ft) && !GENERIC_SINGLE_TOKENS.has(bestTok)) {
+              nonGenericMatched += 1;
+            }
           }
         }
       }
 
-      const minCount = Math.min(titleTokens.length, folderTokens.length);
+      const unionSize = titleTokenSet.size + folderTokenSet.size - matchedSum;
+      const jaccard = unionSize > 0 ? matchedSum / unionSize : 0;
       const maxCount = Math.max(titleTokens.length, folderTokens.length);
-      const coverage = minCount > 0 ? matchedSum / minCount : 0;
-      const jaccard =
-        titleTokenSet.size + folderTokenSet.size - matchedSum > 0
-          ? matchedSum / (titleTokenSet.size + folderTokenSet.size - matchedSum)
-          : 0;
+      const fullCoverage = maxCount > 0 ? matchedSum / maxCount : 0;
 
+      // Require strong bilateral Jaccard + at least 1 distinctive (non-generic) token matched
       if (
-        matchedSum >= 1.7 ||
-        (matchedSum >= 0.9 && minCount === 1 && maxCount <= 2)
+        nonGenericMatched >= 1 &&
+        jaccard >= 0.72 &&
+        fullCoverage >= 0.72 &&
+        lenRatio >= 0.65
       ) {
-        tokenScore = Math.min(0.95, jaccard * 0.55 + coverage * 0.4);
+        tokenScore = Math.min(0.93, jaccard * 0.62 + fullCoverage * 0.34);
       }
     }
 
-    // 3. Whole-string character bigram Dice similarity (catches typos / romanization variations)
+    // 4. Whole-string character bigram Dice similarity (catches romanization diffs like "kyojin" vs "kyoujin")
     const rawDice = computeDiceSimilarity(norm, folderNorm);
-    const diceScore = rawDice >= 0.68 ? rawDice * 0.92 : 0;
+    const diceScore =
+      rawDice >= 0.82 && lenRatio >= 0.74 && norm.length >= 6 && folderNorm.length >= 6
+        ? rawDice * 0.94
+        : 0;
 
     const rawBest = Math.max(containmentScore, tokenScore, diceScore);
     const adjusted = Math.min(1, rawBest * seasonMultiplier);
@@ -415,8 +719,8 @@ export function scoreAnimeFolderMatch(
 }
 
 /**
- * Matches a library anime title (plus optional cached English/Romaji alternative titles)
- * against indexed Drive root subfolders using season-aware lexical & Dice similarity.
+ * Matches a single library anime title (plus optional cached English/Romaji alternative titles)
+ * against indexed Drive root subfolders using strict season/format-aware lexical & alias similarity.
  */
 export function matchAnimeToIndexedDriveFolderDetailed(
   animeTitle: string,
@@ -439,7 +743,7 @@ export function matchAnimeToIndexedDriveFolderDetailed(
     }
   }
 
-  if (bestFolder && bestScore >= 0.56) {
+  if (bestFolder && bestScore >= MIN_AUTO_MATCH_SCORE) {
     return {
       source: {
         id: bestFolder.id,
@@ -466,6 +770,122 @@ export function matchAnimeToIndexedDriveFolder(
     matchAnimeToIndexedDriveFolderDetailed(animeTitle, snapshot, alternateTitles)
       ?.source ?? null
   );
+}
+
+const MATCH_KIND_RANK: Record<'exact' | 'alias' | 'fuzzy', number> = {
+  exact: 3,
+  alias: 2,
+  fuzzy: 1,
+};
+
+function extractMalIdLocal(externalId?: string | null): string | null {
+  if (!externalId) return null;
+  const match = externalId.match(/^mal:(\d+)$/i);
+  return match ? match[1] : null;
+}
+
+/**
+ * Global 1-to-1 Google Drive folder assignment across the entire anime library.
+ * - Explicit manual links always take priority.
+ * - Each indexed Drive folder can auto-match AT MOST ONE anime (the highest-confidence match),
+ *   preventing a single Drive folder from fanning out to 5–15 sequels/movies/spin-offs.
+ */
+export function resolveDriveMatchesForLibrary<
+  T extends { id: number; title: string; externalId?: string | null }
+>(
+  animeItems: readonly T[],
+  snapshot: DriveIndexSnapshot | null,
+  explicitLinks: ReadonlyMap<string, LinkedDriveSource> = new Map(),
+  alternateTitlesByMalId: Readonly<Record<string, readonly string[]>> = {}
+): Map<number, ResolvedLibraryDriveMatch> {
+  const matches = new Map<number, ResolvedLibraryDriveMatch>();
+  const claimedFolderIds = new Set<string>();
+  const assignedItemIds = new Set<number>();
+
+  // Pass 1: Explicit user links always win and claim their folder
+  for (const item of animeItems) {
+    const malId = extractMalIdLocal(item.externalId);
+    const animeDriveKey = malId ? `mal-${malId}` : `item-${item.id}`;
+    const explicit = explicitLinks.get(animeDriveKey);
+    if (explicit) {
+      matches.set(item.id, {
+        animeDriveKey,
+        folderId: explicit.id,
+        folderName: explicit.name,
+        score: 1,
+        matchKind: 'linked',
+        isExplicitlyLinked: true,
+      });
+      claimedFolderIds.add(explicit.id);
+      assignedItemIds.add(item.id);
+    }
+  }
+
+  if (!snapshot || snapshot.folders.length === 0) {
+    return matches;
+  }
+
+  // Pass 2: Collect all high-confidence candidate pairs and assign 1-to-1 globally
+  interface CandidateEdge {
+    itemId: number;
+    animeDriveKey: string;
+    folderId: string;
+    folderName: string;
+    score: number;
+    kind: 'exact' | 'alias' | 'fuzzy';
+    lengthDiff: number;
+  }
+
+  const edges: CandidateEdge[] = [];
+
+  for (const item of animeItems) {
+    if (assignedItemIds.has(item.id)) continue;
+    const malId = extractMalIdLocal(item.externalId);
+    const animeDriveKey = malId ? `mal-${malId}` : `item-${item.id}`;
+    const altTitles = malId ? alternateTitlesByMalId[malId] ?? [] : [];
+    const normTitleLen = normalizeAnimeMatchKey(item.title).length;
+
+    for (const folder of snapshot.folders) {
+      if (claimedFolderIds.has(folder.id)) continue;
+      const scored = scoreAnimeFolderMatch(item.title, folder, altTitles);
+      if (scored.score >= MIN_AUTO_MATCH_SCORE) {
+        edges.push({
+          itemId: item.id,
+          animeDriveKey,
+          folderId: folder.id,
+          folderName: folder.name,
+          score: scored.score,
+          kind: scored.kind,
+          lengthDiff: Math.abs(normTitleLen - folder.normalizedName.length),
+        });
+      }
+    }
+  }
+
+  edges.sort((a, b) => {
+    if (Math.abs(b.score - a.score) > 0.005) return b.score - a.score;
+    const kindDiff = MATCH_KIND_RANK[b.kind] - MATCH_KIND_RANK[a.kind];
+    if (kindDiff !== 0) return kindDiff;
+    return a.lengthDiff - b.lengthDiff;
+  });
+
+  for (const edge of edges) {
+    if (assignedItemIds.has(edge.itemId) || claimedFolderIds.has(edge.folderId)) {
+      continue;
+    }
+    assignedItemIds.add(edge.itemId);
+    claimedFolderIds.add(edge.folderId);
+    matches.set(edge.itemId, {
+      animeDriveKey: edge.animeDriveKey,
+      folderId: edge.folderId,
+      folderName: edge.folderName,
+      score: Math.round(edge.score * 100) / 100,
+      matchKind: edge.kind,
+      isExplicitlyLinked: false,
+    });
+  }
+
+  return matches;
 }
 
 /**

@@ -308,7 +308,7 @@ export function ProfileEditorSheet({
             }
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.42, ease: EASE_OUT }}
+            transition={{ duration: 0.28, ease: EASE_OUT }}
             className="absolute inset-0 bg-cover bg-center will-change-[opacity,transform]"
             style={{
               backgroundImage: wallpaperUrl
@@ -422,7 +422,7 @@ export function ProfileEditorSheet({
                 className="space-y-3"
               >
                 {/* Row 1: Profile Name */}
-                <label className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 transition-colors focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-subtle)]">
+                <label className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 transition-[border-color,background-color,box-shadow] focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-subtle)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35">
                   <span className="shrink-0 text-[14px] font-medium text-[var(--text-primary)]">
                     {isPt ? 'Nome do perfil' : 'Profile name'}
                   </span>
@@ -709,7 +709,7 @@ export function ProfileEditorSheet({
                         value={avatarUrlInput}
                         onChange={(e) => setAvatarUrlInput(e.target.value)}
                         placeholder="https://..."
-                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
                       />
                       <Button
                         type="button"
@@ -923,7 +923,7 @@ export function ProfileEditorSheet({
                         value={wallpaperUrlInput}
                         onChange={(e) => setWallpaperUrlInput(e.target.value)}
                         placeholder="https://..."
-                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                        className="h-9 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
                       />
                       <Button
                         type="button"

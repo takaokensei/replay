@@ -208,6 +208,7 @@ export interface TranslationDictionary {
     contextClearFilters: string;
     showingCount: string;
     loadMore: string;
+    skipToContent: string;
   };
 
   // Game Card / Row Actions
@@ -538,6 +539,261 @@ export interface TranslationDictionary {
     upToDateMessage: string;
     checkingMessage: string;
   };
+
+  // Add / Edit Game & Anime Dialog
+  gameForm: {
+    titleEditAnime: string;
+    titleEditGame: string;
+    titleAddAnime: string;
+    titleAddGame: string;
+    descEdit: string;
+    descSearchAnime: string;
+    descSearchGame: string;
+    descDetails: string;
+    modeTablistAria: string;
+    tabSearchCover: string;
+    tabSearchAnime: string;
+    tabSearchSteam: string;
+    tabDetailsEdit: string;
+    tabDetailsNew: string;
+    searchAnimePlaceholder: string;
+    searchGamePlaceholder: string;
+    searchAnimeAria: string;
+    searchGameAria: string;
+    clearSearchAria: string;
+    resultsAnimeAria: string;
+    resultsSteamAria: string;
+    officialSteamCover: string;
+    chooseAction: string;
+    emptyAnimeCatalog: string;
+    emptySteamCatalog: string;
+    catalogUnavailable: string;
+    catalogSearchError: string;
+    addManuallyPrompt: string;
+    autoFillTitle: string;
+    autoFillAnimeHint: string;
+    autoFillGameHint: string;
+    filledFromSteam: string;
+    filledFromMal: string;
+    changeSelection: string;
+    newGameFallback: string;
+    newAnimeFallback: string;
+    titleLabelGame: string;
+    titleLabelAnime: string;
+    titlePlaceholderGame: string;
+    titlePlaceholderAnime: string;
+    developerLabelGame: string;
+    developerLabelAnime: string;
+    developerPlaceholderGame: string;
+    developerPlaceholderAnime: string;
+    inYourLibrary: string;
+    statusLabel: string;
+    platformLabelGame: string;
+    platformLabelAnime: string;
+    genreLabel: string;
+    starsAria: string;
+    favoriteLabel: string;
+    moreDetailsTitle: string;
+    moreDetailsFilled: string;
+    moreDetailsOptional: string;
+    releaseYearLabel: string;
+    episodesWatchedLabel: string;
+    totalEpisodesLabel: string;
+    hoursPlayedLabel: string;
+    coverUrlLabel: string;
+    chooseCoverAria: string;
+    summaryLabel: string;
+    summaryPlaceholderGame: string;
+    summaryPlaceholderAnime: string;
+    notesLabel: string;
+    notesPlaceholder: string;
+    cancel: string;
+    backToDetails: string;
+    fillManually: string;
+    saving: string;
+    saveChanges: string;
+    addGameAction: string;
+    addAnimeAction: string;
+    saveErrorFallback: string;
+  };
+
+  // Import & Export Dialog
+  importExport: {
+    dialogTitle: string;
+    dialogDescription: string;
+    transferModeAria: string;
+    tabImport: string;
+    tabExport: string;
+    sourceFile: string;
+    sourceEditor: string;
+    sourceSteam: string;
+    sourceMal: string;
+    sourceAniList: string;
+    unitGameSingular: string;
+    unitGamePlural: string;
+    unitAnimeSingular: string;
+    unitAnimePlural: string;
+    unitTitleSingular: string;
+    unitTitlePlural: string;
+    fileDropTitle: string;
+    fileDropSubtitle: string;
+    orEditInApp: string;
+    fileTooLarge: string;
+    fileReadError: string;
+    editorFormatAria: string;
+    loadLibrary: string;
+    sampleTemplate: string;
+    formatJson: string;
+    copyTextAria: string;
+    clearEditorAria: string;
+    editorTextareaAria: string;
+    editorPlaceholder: string;
+    editorFormatJsonError: string;
+    editorParseError: string;
+    editorInvalidFormat: string;
+    editorAutoReady: string;
+    editorLinesShort: string;
+    newCountLabel: string;
+    existingCountLabel: string;
+    updateDuplicatesInline: string;
+    previewButton: string;
+    saving: string;
+    importAndSave: string;
+    steamLabel: string;
+    steamPlaceholder: string;
+    steamHint: string;
+    steamFetchError: string;
+    steamProfileLabel: string;
+    steamGenericError: string;
+    anilistLabel: string;
+    malLabel: string;
+    anilistPlaceholder: string;
+    malPlaceholder: string;
+    anilistHint: string;
+    malHint: string;
+    animeFetchError: string;
+    animeGenericError: string;
+    animePreviewLabel: string;
+    searchButton: string;
+    previewSummary: string;
+    additionalItems: string;
+    updateDuplicatesPreview: string;
+    metricEpisodes: string;
+    metricHours: string;
+    cancel: string;
+    importingCount: string;
+    importCount: string;
+    importedSingular: string;
+    importedPlural: string;
+    updatedSingular: string;
+    updatedPlural: string;
+    joinAnd: string;
+    importSuccess: string;
+    allAlreadyInLibrary: string;
+    importFailed: string;
+    exportJsonTitle: string;
+    exportJsonDesc: string;
+    downloadJson: string;
+    openInEditor: string;
+    exportCsvTitle: string;
+    exportCsvDesc: string;
+    downloadCsv: string;
+    apiEndpointTitle: string;
+    copied: string;
+    copyUrl: string;
+    apiSignedInHint: string;
+    apiSignedOutHint: string;
+  };
+  batch: {
+    barAria: string;
+    selectButton: string;
+    cancelSelect: string;
+    selectedCount: string;
+    selectAll: string;
+    status: string;
+    favorite: string;
+    addToList: string;
+    delete: string;
+    done: string;
+    newListAction: string;
+    updatedStatus: string;
+    updatedFavorites: string;
+    addedToList: string;
+    deletedItems: string;
+  };
+  customLists: {
+    sectionTitle: string;
+    newListAria: string;
+    placeholder: string;
+    create: string;
+    rename: string;
+    deleteList: string;
+    addToListSub: string;
+    emptyHint: string;
+    listEmptyTitle: string;
+    listEmptyDescription: string;
+    createdToast: string;
+    removedToast: string;
+    addTitlesButton: string;
+    pickerTitle: string;
+    pickerSubtitle: string;
+    pickerSearchPlaceholder: string;
+    pickerAllFilter: string;
+    pickerInListFilter: string;
+    pickerCount: string;
+    pickerDone: string;
+    pickerEmptyLibrary: string;
+  };
+  activeFilters: {
+    clearAll: string;
+    searchLabel: string;
+    listLabel: string;
+    removeFilter: string;
+  };
+  quickSync: {
+    buttonLabel: string;
+    syncing: string;
+    title: string;
+    subtitle: string;
+    providerLabel: string;
+    usernamePlaceholder: string;
+    syncNow: string;
+    upToDate: string;
+    summaryToast: string;
+    errorToast: string;
+    malConnectButton: string;
+    malConnecting: string;
+    malConnectedAs: string;
+    malDisconnect: string;
+    malSyncOAuthButton: string;
+    malOAuthDescription: string;
+    malSetupHint: string;
+    malPopupBlocked: string;
+    malDatesSyncedToast: string;
+  };
+  annualGoals: {
+    title: string;
+    editGoal: string;
+    saveGoal: string;
+    animeGoalLabel: string;
+    gamesGoalLabel: string;
+    completedOf: string;
+    monthlyTimeline: string;
+    noCompletionsYet: string;
+    undatedNotice: string;
+    connectMalForDates: string;
+    syncMalDatesNow: string;
+    yearLabel: string;
+  };
+  pwa: {
+    installApp: string;
+    installHintIosTitle: string;
+    installHintIosStep1: string;
+    installHintIosStep2: string;
+    installGotIt: string;
+    offlineBadge: string;
+    offlineDescription: string;
+  };
 }
 
 export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
@@ -742,6 +998,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       contextClearFilters: 'Clear active filters',
       showingCount: 'Showing {shown} of {total}',
       loadMore: 'Load more',
+      skipToContent: 'Skip to main content',
     },
     gameActions: {
       openDetailsOf: 'Open details for {title}',
@@ -1092,6 +1349,257 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       upToDateMessage: 'You already have the latest version installed.',
       checkingMessage: 'Checking GitHub Releases for a newer signed build…',
     },
+    gameForm: {
+      titleEditAnime: 'Edit Anime',
+      titleEditGame: 'Edit Game',
+      titleAddAnime: 'Add Anime',
+      titleAddGame: 'Add to Library',
+      descEdit: 'Update status, cover artwork, or personal notes for this title.',
+      descSearchAnime: 'Search covers, synopses, and episodes via Tenrai / MyAnimeList.',
+      descSearchGame: 'Find official cover artwork and metadata in the Steam catalog.',
+      descDetails: 'Review the essential details before saving to your collection.',
+      modeTablistAria: 'Entry mode',
+      tabSearchCover: 'Find Cover',
+      tabSearchAnime: 'Search MAL (Tenrai)',
+      tabSearchSteam: 'Search Steam',
+      tabDetailsEdit: 'Details',
+      tabDetailsNew: 'Manual / Details',
+      searchAnimePlaceholder: 'Search anime (e.g. Frieren, Steins;Gate, Vinland Saga)',
+      searchGamePlaceholder: 'Search title (e.g. Elden Ring, Hades, Portal 2)',
+      searchAnimeAria: 'Search cover and metadata on MyAnimeList via Tenrai',
+      searchGameAria: 'Search cover and metadata in the Steam catalog',
+      clearSearchAria: 'Clear catalog search',
+      resultsAnimeAria: 'MyAnimeList catalog results',
+      resultsSteamAria: 'Steam catalog results',
+      officialSteamCover: 'Official Steam cover',
+      chooseAction: 'Select',
+      emptyAnimeCatalog: 'No anime found in the MyAnimeList / Tenrai catalog.',
+      emptySteamCatalog: 'No titles found in the Steam catalog.',
+      catalogUnavailable: 'Unable to reach the catalog right now.',
+      catalogSearchError: 'Search failed',
+      addManuallyPrompt: 'Add “{query}” manually',
+      autoFillTitle: 'Automatic fill',
+      autoFillAnimeHint: 'Type any anime title to import official MyAnimeList artwork, studio, episodes, and synopsis via Tenrai.',
+      autoFillGameHint: 'Type any game title to import high-resolution cover art, studio, genre, and synopsis.',
+      filledFromSteam: 'Cover and details filled from the Steam catalog',
+      filledFromMal: 'Cover and details filled from MyAnimeList',
+      changeSelection: 'Change',
+      newGameFallback: 'New Game',
+      newAnimeFallback: 'New Anime',
+      titleLabelGame: 'Game title',
+      titleLabelAnime: 'Anime title',
+      titlePlaceholderGame: 'e.g. Metaphor: ReFantazio',
+      titlePlaceholderAnime: 'e.g. Frieren: Beyond Journey’s End',
+      developerLabelGame: 'Studio / Developer',
+      developerLabelAnime: 'Animation studio',
+      developerPlaceholderGame: 'e.g. Atlus',
+      developerPlaceholderAnime: 'e.g. Madhouse',
+      inYourLibrary: 'In your library',
+      statusLabel: 'Status',
+      platformLabelGame: 'Platform',
+      platformLabelAnime: 'Service / Platform',
+      genreLabel: 'Genre',
+      starsAria: '{count} stars',
+      favoriteLabel: 'Favorite',
+      moreDetailsTitle: 'More details & notes',
+      moreDetailsFilled: 'Year, playtime, custom cover, summary, and notes',
+      moreDetailsOptional: 'Optional · Year, playtime, cover, and personal notes',
+      releaseYearLabel: 'Release year',
+      episodesWatchedLabel: 'Watched eps',
+      totalEpisodesLabel: 'Total eps',
+      hoursPlayedLabel: 'Hours played',
+      coverUrlLabel: 'Cover URL or editorial sleeve',
+      chooseCoverAria: 'Select {label}',
+      summaryLabel: 'Short summary',
+      summaryPlaceholderGame: 'A sentence about the world or feel of the game',
+      summaryPlaceholderAnime: 'A sentence about the premise or mood of the anime',
+      notesLabel: 'Personal notes',
+      notesPlaceholder: 'Impressions, builds, goals, or current progress…',
+      cancel: 'Cancel',
+      backToDetails: 'Back to Details',
+      fillManually: 'Enter Manually',
+      saving: 'Saving…',
+      saveChanges: 'Save Changes',
+      addGameAction: 'Add Game',
+      addAnimeAction: 'Add Anime',
+      saveErrorFallback: 'Could not save this title.',
+    },
+    importExport: {
+      dialogTitle: 'Import & Export Library',
+      dialogDescription: 'Bring your collection from Playnite, Steam, MyAnimeList, or AniList, or back up to JSON and CSV.',
+      transferModeAria: 'Transfer mode',
+      tabImport: 'Import',
+      tabExport: 'Export',
+      sourceFile: 'File (JSON/CSV)',
+      sourceEditor: 'JSON/CSV Editor',
+      sourceSteam: 'Steam',
+      sourceMal: 'MyAnimeList',
+      sourceAniList: 'AniList',
+      unitGameSingular: 'game',
+      unitGamePlural: 'games',
+      unitAnimeSingular: 'anime',
+      unitAnimePlural: 'anime',
+      unitTitleSingular: 'title',
+      unitTitlePlural: 'titles',
+      fileDropTitle: 'Click to select or drop a .json or .csv file',
+      fileDropSubtitle: 'Compatible with REPLAY, Playnite (JSON/CSV), Epic/Heroic, and spreadsheets',
+      orEditInApp: 'Or paste / edit JSON & CSV directly in-app',
+      fileTooLarge: 'File exceeds the 2 MB limit.',
+      fileReadError: 'Could not read the selected file.',
+      editorFormatAria: 'Editor format',
+      loadLibrary: 'Load library',
+      sampleTemplate: 'Sample',
+      formatJson: 'Format JSON',
+      copyTextAria: 'Copy text',
+      clearEditorAria: 'Clear editor',
+      editorTextareaAria: 'Integrated JSON and CSV editor',
+      editorPlaceholder: 'Paste JSON (REPLAY, Playnite, Heroic) or CSV with header (Title, Platform, Status, HoursPlayed…)…',
+      editorFormatJsonError: 'Formatting is available when the editor contains valid JSON.',
+      editorParseError: 'Could not parse the provided text.',
+      editorInvalidFormat: 'Invalid JSON or CSV format.',
+      editorAutoReady: 'Automatic JSON and CSV detection ready.',
+      editorLinesShort: 'ln',
+      newCountLabel: 'new',
+      existingCountLabel: 'existing',
+      updateDuplicatesInline: 'Update hours/episodes for existing titles',
+      previewButton: 'Preview',
+      saving: 'Saving…',
+      importAndSave: 'Import & Save',
+      steamLabel: 'SteamID64, custom URL name, or profile link',
+      steamPlaceholder: 'e.g. steamcommunity.com/id/your_profile',
+      steamHint: 'Your Steam profile needs “Game details” set to Public in privacy settings.',
+      steamFetchError: 'Could not load games from this Steam profile.',
+      steamProfileLabel: 'Steam Profile ({count} games found)',
+      steamGenericError: 'Error querying Steam.',
+      anilistLabel: 'AniList username',
+      malLabel: 'MyAnimeList username',
+      anilistPlaceholder: 'e.g. your_anilist_username',
+      malPlaceholder: 'e.g. your_mal_username',
+      anilistHint: 'Imports covers, synopses, watched episodes, and scores directly from the public AniList API.',
+      malHint: 'Imports your public MyAnimeList library with high-resolution covers and episode progress.',
+      animeFetchError: 'Could not load anime from this {provider} account.',
+      animeGenericError: 'Error querying anime account.',
+      animePreviewLabel: '{provider} ({count} anime found)',
+      searchButton: 'Fetch',
+      previewSummary: '{fresh} new · {duplicates} already in library',
+      additionalItems: '+ {count} more {unit}',
+      updateDuplicatesPreview: 'Update {metric} for {count} existing {unit}',
+      metricEpisodes: 'watched episodes',
+      metricHours: 'hours played',
+      cancel: 'Cancel',
+      importingCount: 'Importing {count} {unit}…',
+      importCount: 'Import {count} {unit}',
+      importedSingular: '{count} {unit} imported',
+      importedPlural: '{count} {unit} imported',
+      updatedSingular: '{count} {unit} updated',
+      updatedPlural: '{count} {unit} updated',
+      joinAnd: ' and ',
+      importSuccess: '{summary} successfully.',
+      allAlreadyInLibrary: 'All {unit} in this list are already in your library.',
+      importFailed: 'Failed to import {unit}.',
+      exportJsonTitle: 'Full Backup (.json)',
+      exportJsonDesc: 'Includes notes, play diary, goals, ratings, and covers ({count} titles).',
+      downloadJson: 'Download JSON',
+      openInEditor: 'Open in editor',
+      exportCsvTitle: 'Spreadsheet (.csv)',
+      exportCsvDesc: 'Universal format compatible with Apple Numbers, Excel, Notion, and Playnite.',
+      downloadCsv: 'Download CSV',
+      apiEndpointTitle: 'Authenticated export endpoint',
+      copied: 'Copied',
+      copyUrl: 'Copy URL',
+      apiSignedInHint: 'Your account is connected: JSON downloads use this endpoint directly.',
+      apiSignedOutHint: 'Sign in with Google to sync in the cloud and query this endpoint with a Bearer token.',
+    },
+    batch: {
+      barAria: 'Batch selection actions',
+      selectButton: 'Select',
+      cancelSelect: 'Cancel',
+      selectedCount: '{count} selected',
+      selectAll: 'Select all',
+      status: 'Status',
+      favorite: 'Favorite',
+      addToList: 'Add to list',
+      delete: 'Delete',
+      done: 'Done',
+      newListAction: 'New list…',
+      updatedStatus: 'Updated status for {count} titles.',
+      updatedFavorites: 'Added {count} titles to Favorites.',
+      addedToList: 'Added {count} titles to “{name}”.',
+      deletedItems: 'Removed {count} titles.',
+    },
+    customLists: {
+      sectionTitle: 'Lists',
+      newListAria: 'Create new list',
+      placeholder: 'New list name…',
+      create: 'Create',
+      rename: 'Rename list',
+      deleteList: 'Delete list',
+      addToListSub: 'Add to list',
+      emptyHint: 'Create custom lists like “Masterpieces” or “Weekend Watch”.',
+      listEmptyTitle: 'This list is empty',
+      listEmptyDescription: 'Pick existing titles from your library, right-click any card, or use Select mode.',
+      createdToast: 'Created list “{name}”.',
+      removedToast: 'Deleted list “{name}”.',
+      addTitlesButton: 'Add from library',
+      pickerTitle: 'Add to “{name}”',
+      pickerSubtitle: 'Select any title already in your library to include in this list.',
+      pickerSearchPlaceholder: 'Filter your library…',
+      pickerAllFilter: 'All',
+      pickerInListFilter: 'In list ({count})',
+      pickerCount: '{count} in this list',
+      pickerDone: 'Done',
+      pickerEmptyLibrary: 'No matching titles in your library.',
+    },
+    activeFilters: {
+      clearAll: 'Clear all',
+      searchLabel: 'Search',
+      listLabel: 'List',
+      removeFilter: 'Remove filter {label}',
+    },
+    quickSync: {
+      buttonLabel: 'Quick Sync',
+      syncing: 'Syncing…',
+      title: 'Sync (MyAnimeList / AniList)',
+      subtitle: 'Updates episodes, status, scores, and real completion dates without overwriting covers, wallpapers, or personal notes.',
+      providerLabel: 'Service',
+      usernamePlaceholder: 'Enter username…',
+      syncNow: 'Sync now',
+      upToDate: 'Library is already up to date.',
+      summaryToast: 'Synced: {updated} updated, {added} added.',
+      errorToast: 'Could not sync right now. Check username and connection.',
+      malConnectButton: 'Connect MyAnimeList',
+      malConnecting: 'Connecting to MyAnimeList…',
+      malConnectedAs: 'Connected as {username}',
+      malDisconnect: 'Disconnect',
+      malSyncOAuthButton: 'Sync list & real dates',
+      malOAuthDescription: 'Authenticate your MyAnimeList account via OAuth to import real finish dates for your annual goals.',
+      malSetupHint: 'Set MAL_CLIENT_ID in Settings > Secrets and register the callback URL in your MAL API app.',
+      malPopupBlocked: 'Please allow popups for this site to sign in with MyAnimeList.',
+      malDatesSyncedToast: '{dated} dates synced · {updated} updated · {added} added.',
+    },
+    annualGoals: {
+      title: '{year} Goals',
+      editGoal: 'Edit targets',
+      saveGoal: 'Save',
+      animeGoalLabel: 'Anime',
+      gamesGoalLabel: 'Games',
+      completedOf: '{done} of {target}',
+      monthlyTimeline: 'Monthly completions',
+      noCompletionsYet: 'No dated completions recorded in {year}.',
+      undatedNotice: '{count} completed anime do not have a real completion date yet.',
+      connectMalForDates: 'Connect MyAnimeList to import real dates',
+      syncMalDatesNow: 'Sync MyAnimeList dates',
+      yearLabel: 'Year',
+    },
+    pwa: {
+      installApp: 'Install REPLAY App…',
+      installHintIosTitle: 'Install REPLAY on your device',
+      installHintIosStep1: 'Tap the Share button in Safari.',
+      installHintIosStep2: 'Choose “Add to Home Screen”.',
+      installGotIt: 'Done',
+      offlineBadge: 'Offline mode',
+      offlineDescription: 'Browsing local cached library',
+    },
   },
 
   ja: {
@@ -1295,6 +1803,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       contextClearFilters: 'フィルターを解除',
       showingCount: '{total}件中 {shown}件を表示',
       loadMore: 'さらに表示',
+      skipToContent: 'メインコンテンツへスキップ',
     },
     gameActions: {
       openDetailsOf: '{title}の詳細を開く',
@@ -1645,6 +2154,257 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       upToDateMessage: 'すでに最新バージョンがインストールされています。',
       checkingMessage: 'GitHub Releases で署名済みビルドを確認しています…',
     },
+    gameForm: {
+      titleEditAnime: 'アニメを編集',
+      titleEditGame: 'ゲームを編集',
+      titleAddAnime: 'アニメを追加',
+      titleAddGame: 'ライブラリに追加',
+      descEdit: 'ステータス、カバー画像、個人メモを更新します。',
+      descSearchAnime: 'Tenrai / MyAnimeList からカバー、あらすじ、話数を検索します。',
+      descSearchGame: 'Steam カタログから公式カバーとメタデータを検索します。',
+      descDetails: 'コレクションに保存する前に基本情報を確認します。',
+      modeTablistAria: '登録モード',
+      tabSearchCover: 'カバーを検索',
+      tabSearchAnime: 'MAL (Tenrai) で検索',
+      tabSearchSteam: 'Steam で検索',
+      tabDetailsEdit: '詳細',
+      tabDetailsNew: '手動 / 詳細',
+      searchAnimePlaceholder: 'アニメを検索（例: フリーレン, Steins;Gate, ヴィンランド・サガ）',
+      searchGamePlaceholder: 'タイトルを検索（例: Elden Ring, Hades, Portal 2）',
+      searchAnimeAria: 'Tenrai 経由で MyAnimeList のカバーと情報を検索',
+      searchGameAria: 'Steam カタログでカバーと情報を検索',
+      clearSearchAria: 'カタログ検索をクリア',
+      resultsAnimeAria: 'MyAnimeList カタログの検索結果',
+      resultsSteamAria: 'Steam カタログの検索結果',
+      officialSteamCover: 'Steam 公式カバー',
+      chooseAction: '選択',
+      emptyAnimeCatalog: 'MyAnimeList / Tenrai カタログに一致するアニメが見つかりません。',
+      emptySteamCatalog: 'Steam カタログに一致するタイトルが見つかりません。',
+      catalogUnavailable: '現在カタログに接続できません。',
+      catalogSearchError: '検索に失敗しました',
+      addManuallyPrompt: '「{query}」を手動で追加',
+      autoFillTitle: '自動入力',
+      autoFillAnimeHint: 'アニメ名を入力すると MyAnimeList の公式アート、制作会社、話数、あらすじを Tenrai 経由で取り込みます。',
+      autoFillGameHint: 'ゲーム名を入力すると高解像度カバー、開発元、ジャンル、あらすじを取り込みます。',
+      filledFromSteam: 'Steam カタログからカバーと詳細を入力しました',
+      filledFromMal: 'MyAnimeList からカバーと詳細を入力しました',
+      changeSelection: '変更',
+      newGameFallback: '新しいゲーム',
+      newAnimeFallback: '新しいアニメ',
+      titleLabelGame: 'ゲームタイトル',
+      titleLabelAnime: 'アニメタイトル',
+      titlePlaceholderGame: '例: Metaphor: ReFantazio',
+      titlePlaceholderAnime: '例: 葬送のフリーレン',
+      developerLabelGame: 'スタジオ / 開発元',
+      developerLabelAnime: '制作スタジオ',
+      developerPlaceholderGame: '例: Atlus',
+      developerPlaceholderAnime: '例: Madhouse',
+      inYourLibrary: 'ライブラリ内',
+      statusLabel: 'ステータス',
+      platformLabelGame: 'プラットフォーム',
+      platformLabelAnime: 'サービス / プラットフォーム',
+      genreLabel: 'ジャンル',
+      starsAria: '{count}つ星',
+      favoriteLabel: 'お気に入り',
+      moreDetailsTitle: '詳細とメモ',
+      moreDetailsFilled: '発売年、プレイ時間、カスタムカバー、あらすじ、メモ',
+      moreDetailsOptional: '任意 · 発売年、時間、カバー、個人メモ',
+      releaseYearLabel: 'リリース年',
+      episodesWatchedLabel: '視聴話数',
+      totalEpisodesLabel: '全話数',
+      hoursPlayedLabel: 'プレイ時間',
+      coverUrlLabel: 'カバー URL またはエディトリアルスリーブ',
+      chooseCoverAria: '{label} を選択',
+      summaryLabel: '短いあらすじ',
+      summaryPlaceholderGame: 'ゲームの世界観や特徴を一文で',
+      summaryPlaceholderAnime: '作品のあらすじや雰囲気を一文で',
+      notesLabel: '個人メモ',
+      notesPlaceholder: '感想、ビルド、目標、現在の進行状況…',
+      cancel: 'キャンセル',
+      backToDetails: '詳細に戻る',
+      fillManually: '手動で入力',
+      saving: '保存中…',
+      saveChanges: '変更を保存',
+      addGameAction: 'ゲームを追加',
+      addAnimeAction: 'アニメを追加',
+      saveErrorFallback: 'タイトルを保存できませんでした。',
+    },
+    importExport: {
+      dialogTitle: 'ライブラリのインポート / エクスポート',
+      dialogDescription: 'Playnite、Steam、MyAnimeList、AniList から取り込むか、JSON / CSV でバックアップします。',
+      transferModeAria: '転送モード',
+      tabImport: 'インポート',
+      tabExport: 'エクスポート',
+      sourceFile: 'ファイル (JSON/CSV)',
+      sourceEditor: 'JSON/CSV エディター',
+      sourceSteam: 'Steam',
+      sourceMal: 'MyAnimeList',
+      sourceAniList: 'AniList',
+      unitGameSingular: '件のゲーム',
+      unitGamePlural: '件のゲーム',
+      unitAnimeSingular: '件のアニメ',
+      unitAnimePlural: '件のアニメ',
+      unitTitleSingular: '件のタイトル',
+      unitTitlePlural: '件のタイトル',
+      fileDropTitle: 'クリックして選択、または .json / .csv ファイルをドロップ',
+      fileDropSubtitle: 'REPLAY、Playnite (JSON/CSV)、Epic/Heroic、スプレッドシートに対応',
+      orEditInApp: 'またはアプリ内で JSON / CSV を直接貼り付け・編集',
+      fileTooLarge: 'ファイルサイズが上限の 2 MB を超えています。',
+      fileReadError: 'ファイルを読み込めませんでした。',
+      editorFormatAria: 'エディター形式',
+      loadLibrary: 'ライブラリを読み込む',
+      sampleTemplate: 'サンプル',
+      formatJson: 'JSON を整形',
+      copyTextAria: 'テキストをコピー',
+      clearEditorAria: 'エディターをクリア',
+      editorTextareaAria: '統合 JSON / CSV エディター',
+      editorPlaceholder: 'JSON（REPLAY、Playnite、Heroic）またはヘッダー付き CSV（Title, Platform, Status, HoursPlayed…）を貼り付け…',
+      editorFormatJsonError: '有効な JSON が入力されている場合のみ整形できます。',
+      editorParseError: '入力テキストを解析できませんでした。',
+      editorInvalidFormat: 'JSON または CSV の形式が無効です。',
+      editorAutoReady: 'JSON と CSV の自動判定が有効です。',
+      editorLinesShort: '行',
+      newCountLabel: '新規',
+      existingCountLabel: '登録済み',
+      updateDuplicatesInline: '既存タイトルの時間・話数を更新する',
+      previewButton: 'プレビュー',
+      saving: '保存中…',
+      importAndSave: 'インポートして保存',
+      steamLabel: 'SteamID64、カスタム URL 名、またはプロフィールリンク',
+      steamPlaceholder: '例: steamcommunity.com/id/your_profile',
+      steamHint: 'Steam のプライバシー設定で「ゲームの詳細」が公開になっている必要があります。',
+      steamFetchError: 'この Steam プロフィールからゲームを読み込めませんでした。',
+      steamProfileLabel: 'Steam プロフィール（{count}件のゲームを検出）',
+      steamGenericError: 'Steam への問い合わせ中にエラーが発生しました。',
+      anilistLabel: 'AniList ユーザー名',
+      malLabel: 'MyAnimeList ユーザー名',
+      anilistPlaceholder: '例: your_anilist_username',
+      malPlaceholder: '例: your_mal_username',
+      anilistHint: 'AniList の公開 API からカバー、あらすじ、視聴話数、スコアを直接取り込みます。',
+      malHint: 'MyAnimeList の公開リストから高解像度カバーと話数進捗を取り込みます。',
+      animeFetchError: 'この {provider} アカウントからアニメを読み込めませんでした。',
+      animeGenericError: 'アニメアカウントの取得中にエラーが発生しました。',
+      animePreviewLabel: '{provider}（{count}件のアニメを検出）',
+      searchButton: '取得',
+      previewSummary: '新規 {fresh}件 · 登録済み {duplicates}件',
+      additionalItems: '他 {count} {unit}',
+      updateDuplicatesPreview: '既存の {count} {unit} の{metric}を更新する',
+      metricEpisodes: '視聴話数',
+      metricHours: 'プレイ時間',
+      cancel: 'キャンセル',
+      importingCount: '{count} {unit} をインポート中…',
+      importCount: '{count} {unit} をインポート',
+      importedSingular: '{count} {unit} をインポート',
+      importedPlural: '{count} {unit} をインポート',
+      updatedSingular: '{count} {unit} を更新',
+      updatedPlural: '{count} {unit} を更新',
+      joinAnd: '、',
+      importSuccess: '{summary} しました。',
+      allAlreadyInLibrary: 'このリストの {unit} はすべてライブラリに登録済みです。',
+      importFailed: '{unit} のインポートに失敗しました。',
+      exportJsonTitle: '完全バックアップ (.json)',
+      exportJsonDesc: 'メモ、プレイ日記、目標、評価、カバー画像を含みます（{count} タイトル）。',
+      downloadJson: 'JSON をダウンロード',
+      openInEditor: 'エディターで開く',
+      exportCsvTitle: 'スプレッドシート (.csv)',
+      exportCsvDesc: 'Apple Numbers、Excel、Notion、Playnite に対応する汎用形式です。',
+      downloadCsv: 'CSV をダウンロード',
+      apiEndpointTitle: '認証済みエクスポートエンドポイント',
+      copied: 'コピー済み',
+      copyUrl: 'URL をコピー',
+      apiSignedInHint: 'アカウント接続済み：JSON ダウンロードはこのエンドポイントを直接使用します。',
+      apiSignedOutHint: 'Google アカウントでログインするとクラウド同期および Bearer トークン経由でこのエンドポイントを利用できます。',
+    },
+    batch: {
+      barAria: '一括選択アクション',
+      selectButton: '選択',
+      cancelSelect: 'キャンセル',
+      selectedCount: '{count} 件選択中',
+      selectAll: 'すべて選択',
+      status: 'ステータス',
+      favorite: 'お気に入り',
+      addToList: 'リストに追加',
+      delete: '削除',
+      done: '完了',
+      newListAction: '新しいリスト…',
+      updatedStatus: '{count} 件のステータスを更新しました。',
+      updatedFavorites: '{count} 件をお気に入りに追加しました。',
+      addedToList: '{count} 件を「{name}」に追加しました。',
+      deletedItems: '{count} 件を削除しました。',
+    },
+    customLists: {
+      sectionTitle: 'リスト',
+      newListAria: '新しいリストを作成',
+      placeholder: 'リスト名…',
+      create: '作成',
+      rename: '名前を変更',
+      deleteList: 'リストを削除',
+      addToListSub: 'リストに追加',
+      emptyHint: '「名作」「週末に見る」など自由なリストを作成できます。',
+      listEmptyTitle: 'このリストは空です',
+      listEmptyDescription: 'ライブラリから既存の作品を選ぶか、右クリック・選択モードで追加できます。',
+      createdToast: 'リスト「{name}」を作成しました。',
+      removedToast: 'リスト「{name}」を削除しました。',
+      addTitlesButton: 'ライブラリから追加',
+      pickerTitle: '「{name}」に追加',
+      pickerSubtitle: 'ライブラリにある作品を選んでこのリストに追加できます。',
+      pickerSearchPlaceholder: 'ライブラリを検索…',
+      pickerAllFilter: 'すべて',
+      pickerInListFilter: '登録済み ({count})',
+      pickerCount: '{count} 件登録済み',
+      pickerDone: '完了',
+      pickerEmptyLibrary: '一致する作品がライブラリにありません。',
+    },
+    activeFilters: {
+      clearAll: 'すべてクリア',
+      searchLabel: '検索',
+      listLabel: 'リスト',
+      removeFilter: 'フィルター「{label}」を解除',
+    },
+    quickSync: {
+      buttonLabel: 'クイック同期',
+      syncing: '同期中…',
+      title: '同期（MyAnimeList / AniList）',
+      subtitle: 'カバー・壁紙・個人メモを上書きせず、話数・ステータス・評価・実際の完了日を更新します。',
+      providerLabel: 'サービス',
+      usernamePlaceholder: 'ユーザー名を入力…',
+      syncNow: '今すぐ同期',
+      upToDate: 'ライブラリはすでに最新です。',
+      summaryToast: '同期完了：{updated} 件更新、{added} 件追加。',
+      errorToast: '同期できませんでした。ユーザー名と接続を確認してください。',
+      malConnectButton: 'MyAnimeList に接続',
+      malConnecting: 'MyAnimeList に接続中…',
+      malConnectedAs: '{username} として接続中',
+      malDisconnect: '接続解除',
+      malSyncOAuthButton: 'リストと実際の完了日を同期',
+      malOAuthDescription: 'MyAnimeList の OAuth 認証で実際の完了日を取り込み、年間目標を正確に記録します。',
+      malSetupHint: 'Settings > Secrets に MAL_CLIENT_ID を設定し、MAL API アプリにコールバック URL を登録してください。',
+      malPopupBlocked: 'MyAnimeList でログインするにはポップアップを許可してください。',
+      malDatesSyncedToast: '{dated} 件の完了日を同期 · {updated} 件更新 · {added} 件追加。',
+    },
+    annualGoals: {
+      title: '{year}年の目標',
+      editGoal: '目標を編集',
+      saveGoal: '保存',
+      animeGoalLabel: 'アニメ',
+      gamesGoalLabel: 'ゲーム',
+      completedOf: '{done} / {target}',
+      monthlyTimeline: '月別の完了数',
+      noCompletionsYet: '{year}年の日付付き完了記録はまだありません。',
+      undatedNotice: '完了済みアニメ {count} 件に実際の完了日が未設定です。',
+      connectMalForDates: 'MyAnimeList を接続して完了日を取得',
+      syncMalDatesNow: 'MyAnimeList の完了日を同期',
+      yearLabel: '年',
+    },
+    pwa: {
+      installApp: 'REPLAY アプリをインストール…',
+      installHintIosTitle: 'デバイスに REPLAY をインストール',
+      installHintIosStep1: 'Safari の共有ボタンをタップします。',
+      installHintIosStep2: '「ホーム画面に追加」を選択します。',
+      installGotIt: '閉じる',
+      offlineBadge: 'オフライン',
+      offlineDescription: 'キャッシュ済みライブラリを表示中',
+    },
   },
 
   'pt-BR': {
@@ -1848,6 +2608,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       contextClearFilters: 'Limpar filtros ativos',
       showingCount: 'Mostrando {shown} de {total}',
       loadMore: 'Carregar mais',
+      skipToContent: 'Ir para o conteúdo principal',
     },
     gameActions: {
       openDetailsOf: 'Abrir detalhes de {title}',
@@ -2197,6 +2958,257 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       tryAgain: 'Tentar novamente',
       upToDateMessage: 'Você já está usando a versão mais recente instalada.',
       checkingMessage: 'Verificando lançamentos assinados no GitHub Releases…',
+    },
+    gameForm: {
+      titleEditAnime: 'Editar anime',
+      titleEditGame: 'Editar jogo',
+      titleAddAnime: 'Adicionar anime',
+      titleAddGame: 'Adicionar à biblioteca',
+      descEdit: 'Atualize status, capa ou informações pessoais deste título.',
+      descSearchAnime: 'Busque capas, sinopses e episódios via Tenrai / MyAnimeList.',
+      descSearchGame: 'Encontre a capa oficial e os dados no catálogo Steam.',
+      descDetails: 'Revise os detalhes essenciais antes de salvar na sua coleção.',
+      modeTablistAria: 'Modo de cadastro',
+      tabSearchCover: 'Buscar capa',
+      tabSearchAnime: 'Buscar no MAL (Tenrai)',
+      tabSearchSteam: 'Buscar na Steam',
+      tabDetailsEdit: 'Detalhes',
+      tabDetailsNew: 'Manual / Detalhes',
+      searchAnimePlaceholder: 'Buscar anime (ex: Frieren, Steins;Gate, Vinland Saga)',
+      searchGamePlaceholder: 'Buscar título (ex: Elden Ring, Hades, Portal 2)',
+      searchAnimeAria: 'Buscar capa e dados no catálogo MyAnimeList via Tenrai',
+      searchGameAria: 'Buscar capa e dados no catálogo Steam',
+      clearSearchAria: 'Limpar busca do catálogo',
+      resultsAnimeAria: 'Resultados do catálogo MyAnimeList',
+      resultsSteamAria: 'Resultados do catálogo Steam',
+      officialSteamCover: 'Capa oficial Steam',
+      chooseAction: 'Escolher',
+      emptyAnimeCatalog: 'Nenhum anime encontrado no catálogo MyAnimeList / Tenrai.',
+      emptySteamCatalog: 'Nenhum título encontrado no catálogo Steam.',
+      catalogUnavailable: 'Não foi possível consultar o catálogo agora.',
+      catalogSearchError: 'Falha na busca',
+      addManuallyPrompt: 'Cadastrar “{query}” manualmente',
+      autoFillTitle: 'Preenchimento automático',
+      autoFillAnimeHint: 'Digite o nome de qualquer anime para importar capa oficial do MyAnimeList, estúdio, episódios e sinopse via Tenrai.',
+      autoFillGameHint: 'Digite o nome de qualquer jogo para importar capa em alta resolução, estúdio, gênero e sinopse.',
+      filledFromSteam: 'Capa e dados preenchidos pelo catálogo Steam',
+      filledFromMal: 'Capa e dados preenchidos pelo MyAnimeList',
+      changeSelection: 'Trocar',
+      newGameFallback: 'Novo jogo',
+      newAnimeFallback: 'Novo anime',
+      titleLabelGame: 'Título do jogo',
+      titleLabelAnime: 'Título do anime',
+      titlePlaceholderGame: 'Ex: Metaphor: ReFantazio',
+      titlePlaceholderAnime: 'Ex: Sousou no Frieren',
+      developerLabelGame: 'Estúdio / Desenvolvedora',
+      developerLabelAnime: 'Estúdio de animação',
+      developerPlaceholderGame: 'Ex: Atlus',
+      developerPlaceholderAnime: 'Ex: Madhouse',
+      inYourLibrary: 'Na sua biblioteca',
+      statusLabel: 'Status',
+      platformLabelGame: 'Plataforma',
+      platformLabelAnime: 'Serviço / Plataforma',
+      genreLabel: 'Gênero',
+      starsAria: '{count} estrelas',
+      favoriteLabel: 'Favorito',
+      moreDetailsTitle: 'Mais detalhes e notas',
+      moreDetailsFilled: 'Ano, horas, capa personalizada, resumo e notas',
+      moreDetailsOptional: 'Opcional · Ano, horas, capa e notas pessoais',
+      releaseYearLabel: 'Ano de lançamento',
+      episodesWatchedLabel: 'Eps. vistos',
+      totalEpisodesLabel: 'Total eps.',
+      hoursPlayedLabel: 'Horas jogadas',
+      coverUrlLabel: 'URL da capa ou capa editorial',
+      chooseCoverAria: 'Escolher {label}',
+      summaryLabel: 'Resumo breve',
+      summaryPlaceholderGame: 'Uma frase sobre o universo ou estilo do jogo',
+      summaryPlaceholderAnime: 'Uma frase sobre a premissa ou clima do anime',
+      notesLabel: 'Notas pessoais',
+      notesPlaceholder: 'Impressões, builds, objetivos ou progresso atual…',
+      cancel: 'Cancelar',
+      backToDetails: 'Voltar aos detalhes',
+      fillManually: 'Preencher manualmente',
+      saving: 'Salvando…',
+      saveChanges: 'Salvar alterações',
+      addGameAction: 'Adicionar jogo',
+      addAnimeAction: 'Adicionar anime',
+      saveErrorFallback: 'Não foi possível salvar este título.',
+    },
+    importExport: {
+      dialogTitle: 'Importar e exportar biblioteca',
+      dialogDescription: 'Traga sua coleção do Playnite, Steam, MyAnimeList, AniList ou faça backup em JSON e CSV.',
+      transferModeAria: 'Modo de transferência',
+      tabImport: 'Importar',
+      tabExport: 'Exportar',
+      sourceFile: 'Arquivo (JSON/CSV)',
+      sourceEditor: 'Editor JSON/CSV',
+      sourceSteam: 'Steam',
+      sourceMal: 'MyAnimeList',
+      sourceAniList: 'AniList',
+      unitGameSingular: 'jogo',
+      unitGamePlural: 'jogos',
+      unitAnimeSingular: 'anime',
+      unitAnimePlural: 'animes',
+      unitTitleSingular: 'título',
+      unitTitlePlural: 'títulos',
+      fileDropTitle: 'Clique para selecionar ou arraste um arquivo .json ou .csv',
+      fileDropSubtitle: 'Compatível com REPLAY, Playnite (JSON/CSV), Epic/Heroic e planilhas',
+      orEditInApp: 'Ou colar / editar JSON e CSV direto no app',
+      fileTooLarge: 'O arquivo excede o limite de 2 MB.',
+      fileReadError: 'Não foi possível ler o arquivo.',
+      editorFormatAria: 'Formato do editor',
+      loadLibrary: 'Carregar biblioteca',
+      sampleTemplate: 'Exemplo',
+      formatJson: 'Formatar JSON',
+      copyTextAria: 'Copiar texto',
+      clearEditorAria: 'Limpar editor',
+      editorTextareaAria: 'Editor integrado de JSON e CSV',
+      editorPlaceholder: 'Cole aqui seu JSON (REPLAY, Playnite, Heroic) ou CSV com cabeçalho (Title, Platform, Status, HoursPlayed…)…',
+      editorFormatJsonError: 'Só é possível formatar quando o texto for um JSON válido.',
+      editorParseError: 'Não foi possível ler o texto informado.',
+      editorInvalidFormat: 'Formato JSON ou CSV inválido.',
+      editorAutoReady: 'Detecção automática de JSON e CSV pronta.',
+      editorLinesShort: 'ln',
+      newCountLabel: 'novos',
+      existingCountLabel: 'já na biblioteca',
+      updateDuplicatesInline: 'Atualizar horas/episódios de títulos duplicados',
+      previewButton: 'Pré-visualizar',
+      saving: 'Salvando…',
+      importAndSave: 'Importar e salvar',
+      steamLabel: 'SteamID64, nome personalizado ou link do perfil',
+      steamPlaceholder: 'Ex: steamcommunity.com/id/seu_perfil',
+      steamHint: 'O perfil Steam precisa estar com “Detalhes dos jogos” definido como Público nas configurações de privacidade.',
+      steamFetchError: 'Não foi possível carregar jogos deste perfil Steam.',
+      steamProfileLabel: 'Perfil Steam ({count} jogos encontrados)',
+      steamGenericError: 'Erro ao consultar a Steam.',
+      anilistLabel: 'Nome de usuário do AniList',
+      malLabel: 'Nome de usuário do MyAnimeList',
+      anilistPlaceholder: 'Ex: seu_usuario_anilist',
+      malPlaceholder: 'Ex: seu_usuario_mal',
+      anilistHint: 'Importa capas, sinopses, episódios assistidos e notas diretamente da API pública do AniList.',
+      malHint: 'Importa sua lista pública do MyAnimeList com capas em alta resolução e progresso de episódios.',
+      animeFetchError: 'Não foi possível carregar animes desta conta {provider}.',
+      animeGenericError: 'Erro ao consultar conta de anime.',
+      animePreviewLabel: '{provider} ({count} animes encontrados)',
+      searchButton: 'Buscar',
+      previewSummary: '{fresh} novos · {duplicates} já na biblioteca',
+      additionalItems: '+ {count} {unit} adicionais',
+      updateDuplicatesPreview: 'Atualizar {metric} dos {count} {unit} já existentes',
+      metricEpisodes: 'episódios assistidos',
+      metricHours: 'horas jogadas',
+      cancel: 'Cancelar',
+      importingCount: 'Importando {count} {unit}…',
+      importCount: 'Importar {count} {unit}',
+      importedSingular: '{count} {unit} importado',
+      importedPlural: '{count} {unit} importados',
+      updatedSingular: '{count} {unit} atualizado',
+      updatedPlural: '{count} {unit} atualizados',
+      joinAnd: ' e ',
+      importSuccess: '{summary} com sucesso.',
+      allAlreadyInLibrary: 'Todos os {unit} desta lista já estavam na biblioteca.',
+      importFailed: 'Falha ao importar {unit}.',
+      exportJsonTitle: 'Backup completo (.json)',
+      exportJsonDesc: 'Inclui notas, diário de sessões, objetivos, avaliações e capas ({count} títulos).',
+      downloadJson: 'Baixar JSON',
+      openInEditor: 'Abrir no editor',
+      exportCsvTitle: 'Planilha (.csv)',
+      exportCsvDesc: 'Formato universal compatível com Apple Numbers, Excel, Notion e Playnite.',
+      downloadCsv: 'Baixar CSV',
+      apiEndpointTitle: 'Endpoint autenticado de exportação',
+      copied: 'Copiado',
+      copyUrl: 'Copiar URL',
+      apiSignedInHint: 'Sua conta está conectada: o download JSON usa diretamente este endpoint.',
+      apiSignedOutHint: 'Conecte sua conta Google para sincronizar na nuvem e consultar este endpoint com token Bearer.',
+    },
+    batch: {
+      barAria: 'Ações da seleção em lote',
+      selectButton: 'Selecionar',
+      cancelSelect: 'Cancelar',
+      selectedCount: '{count} selecionados',
+      selectAll: 'Selecionar todos',
+      status: 'Status',
+      favorite: 'Favoritar',
+      addToList: 'Adicionar à lista',
+      delete: 'Excluir',
+      done: 'Concluir',
+      newListAction: 'Nova lista…',
+      updatedStatus: 'Status atualizado para {count} títulos.',
+      updatedFavorites: '{count} títulos adicionados aos Favoritos.',
+      addedToList: '{count} títulos adicionados em “{name}”.',
+      deletedItems: '{count} títulos removidos.',
+    },
+    customLists: {
+      sectionTitle: 'Listas',
+      newListAria: 'Criar nova lista',
+      placeholder: 'Nome da lista…',
+      create: 'Criar',
+      rename: 'Renomear lista',
+      deleteList: 'Excluir lista',
+      addToListSub: 'Adicionar à lista',
+      emptyHint: 'Crie listas livres como “Obras-primas” ou “Ver no fim de semana”.',
+      listEmptyTitle: 'Esta lista está vazia',
+      listEmptyDescription: 'Escolha títulos que já estão na sua biblioteca, clique com o botão direito ou use o modo Selecionar.',
+      createdToast: 'Lista “{name}” criada.',
+      removedToast: 'Lista “{name}” excluída.',
+      addTitlesButton: 'Adicionar da biblioteca',
+      pickerTitle: 'Adicionar a “{name}”',
+      pickerSubtitle: 'Selecione títulos que já estão na sua biblioteca para incluir nesta lista.',
+      pickerSearchPlaceholder: 'Filtrar sua biblioteca…',
+      pickerAllFilter: 'Todos',
+      pickerInListFilter: 'Na lista ({count})',
+      pickerCount: '{count} nesta lista',
+      pickerDone: 'Concluir',
+      pickerEmptyLibrary: 'Nenhum título encontrado na sua biblioteca.',
+    },
+    activeFilters: {
+      clearAll: 'Limpar tudo',
+      searchLabel: 'Busca',
+      listLabel: 'Lista',
+      removeFilter: 'Remover filtro {label}',
+    },
+    quickSync: {
+      buttonLabel: 'Sincronizar',
+      syncing: 'Sincronizando…',
+      title: 'Sincronizar (MyAnimeList / AniList)',
+      subtitle: 'Atualiza episódios, status, notas e datas reais de conclusão sem sobrescrever capas, wallpapers nem notas pessoais.',
+      providerLabel: 'Serviço',
+      usernamePlaceholder: 'Digite seu usuário…',
+      syncNow: 'Sincronizar agora',
+      upToDate: 'Sua biblioteca já está atualizada.',
+      summaryToast: 'Sincronizado: {updated} atualizados, {added} adicionados.',
+      errorToast: 'Não foi possível sincronizar agora. Verifique o usuário e a conexão.',
+      malConnectButton: 'Conectar MyAnimeList',
+      malConnecting: 'Conectando ao MyAnimeList…',
+      malConnectedAs: 'Conectado como {username}',
+      malDisconnect: 'Desconectar',
+      malSyncOAuthButton: 'Sincronizar lista e datas reais',
+      malOAuthDescription: 'Autentique sua conta MyAnimeList via OAuth para importar as datas reais de conclusão e preencher suas metas anuais.',
+      malSetupHint: 'Configure MAL_CLIENT_ID em Settings > Secrets e adicione a URL de callback no seu app da API do MAL.',
+      malPopupBlocked: 'Permita popups neste site para entrar com o MyAnimeList.',
+      malDatesSyncedToast: '{dated} datas sincronizadas · {updated} atualizados · {added} adicionados.',
+    },
+    annualGoals: {
+      title: 'Metas de {year}',
+      editGoal: 'Editar metas',
+      saveGoal: 'Salvar',
+      animeGoalLabel: 'Animes',
+      gamesGoalLabel: 'Jogos',
+      completedOf: '{done} de {target}',
+      monthlyTimeline: 'Concluídos por mês',
+      noCompletionsYet: 'Nenhuma conclusão datada registrada em {year}.',
+      undatedNotice: '{count} animes concluídos ainda estão sem data real de conclusão.',
+      connectMalForDates: 'Conectar MyAnimeList para importar as datas reais',
+      syncMalDatesNow: 'Sincronizar datas do MyAnimeList',
+      yearLabel: 'Ano',
+    },
+    pwa: {
+      installApp: 'Instalar app REPLAY…',
+      installHintIosTitle: 'Instalar REPLAY no dispositivo',
+      installHintIosStep1: 'Toque no botão Compartilhar no Safari.',
+      installHintIosStep2: 'Selecione “Adicionar à Tela de Início”.',
+      installGotIt: 'Entendi',
+      offlineBadge: 'Modo offline',
+      offlineDescription: 'Navegando na biblioteca em cache',
     },
   },
 };

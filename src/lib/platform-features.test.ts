@@ -148,6 +148,43 @@ test('MAL favorites enforce 10-anime cap, 10-character cap, and compute exact pa
   assert.equal(isCharacterFavorited(chars, { name: 'Character 3' }), true);
 });
 
+test('favorite character matcher normalizes MAL "Last, First" against AniList "First Last" names', () => {
+  const malFavorites: FavoriteCharacterItem[] = [
+    { id: 'mal-char-23602', malId: 23602, name: 'Oshino, Shinobu', imageUrl: null },
+    { id: 'mal-char-22037', malId: 22037, name: 'Senjougahara, Hitagi', imageUrl: null },
+    { id: 'mal-char-40', malId: 40, name: 'Monkey D., Luffy', imageUrl: null },
+    ...Array.from({ length: 7 }, (_, i) => ({
+      id: `mal-char-${100 + i}`,
+      malId: 100 + i,
+      name: `Extra, Char${i}`,
+      imageUrl: null,
+    })),
+  ];
+
+  // Even with a different AniList ID and reversed Western name order, it must stay favorited
+  assert.equal(
+    isCharacterFavorited(malFavorites, { id: '23602', name: 'Shinobu Oshino' }),
+    true
+  );
+  assert.equal(
+    isCharacterFavorited(malFavorites, { id: '999999', name: 'Hitagi Senjougahara' }),
+    true
+  );
+  assert.equal(
+    isCharacterFavorited(malFavorites, { id: '40', name: 'Monkey D. Luffy' }),
+    true
+  );
+  // Toggling an existing favorite at 10/10 removes it cleanly instead of hitting the cap
+  const removed = toggleFavoriteCharacter(malFavorites, {
+    id: '999999',
+    name: 'Shinobu Oshino',
+    imageUrl: null,
+  });
+  assert.equal(removed.limitReached, false);
+  assert.equal(removed.added, false);
+  assert.equal(removed.next.length, 9);
+});
+
 test('MAL favorites matcher handles punctuation, diacritics, and missing externalId', () => {
   assert.equal(normalizeMalTitleKey('Steins;Gate 0!'), 'steins gate 0');
   assert.equal(normalizeMalTitleKey('Kaguya-sama: Love is War'), 'kaguya sama love is war');

@@ -1,22 +1,27 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Clock,
   Copy,
   Eye,
   Filter,
   Folder,
   FolderCog,
+  FolderPlus,
   Heart,
   MoreHorizontal,
   Pencil,
   Play,
+  Plus,
   Sparkles,
   Star,
   Tag,
   Trash2,
   Unlink,
 } from 'lucide-react';
+import type { CustomCollection } from '@/src/lib/custom-collections';
 import { GameCover } from '@/src/components/GameCover';
+import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
 import {
   extractMalIdFromExternalId,
   prefetchAnimeDetails,
@@ -67,11 +72,18 @@ interface GameCardProps {
   onToggleFavorite: (game: GameItem) => void;
   onEdit?: (game: GameItem) => void;
   onUpdate?: (gameId: number, patch: Partial<GameFormInput>) => Promise<GameItem | null> | void;
+  onQuickProgress?: (game: GameItem) => void;
+  onSetEpisodeProgress?: (game: GameItem, targetEpisodes: number) => void;
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
   onManageDriveFolder?: (game: GameItem, mode: 'watch' | 'browse') => void;
   onUnlinkDriveFolder?: (game: GameItem) => void;
+  selectionMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: (game: GameItem, shiftKey: boolean) => void;
+  customCollections?: CustomCollection[];
+  onToggleCustomCollection?: (collectionId: string, gameId: number) => void;
 }
 
 export const GameCard = memo(function GameCard({
@@ -84,11 +96,18 @@ export const GameCard = memo(function GameCard({
   onToggleFavorite,
   onEdit,
   onUpdate,
+  onQuickProgress,
+  onSetEpisodeProgress,
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
   onManageDriveFolder,
   onUnlinkDriveFolder,
+  selectionMode = false,
+  isSelected = false,
+  onToggleSelect,
+  customCollections = [],
+  onToggleCustomCollection,
 }: GameCardProps) {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
@@ -129,6 +148,16 @@ export const GameCard = memo(function GameCard({
     ? t.animeStatuses[game.status]
     : t.statuses[game.status];
   const localizedGenre = translateGenre(game.genre);
+  const primarySubtitle =
+    isAnime &&
+    game.platform.trim().toLowerCase() === 'myanimelist' &&
+    game.developer.trim().length > 0
+      ? game.developer
+      : game.platform;
+  const canQuickManageEpisodes =
+    isAnime &&
+    game.status === 'playing' &&
+    Boolean(onSetEpisodeProgress || onQuickProgress);
 
   const handleCopyTitle = () => {
     try {
@@ -149,14 +178,28 @@ export const GameCard = memo(function GameCard({
           onPointerEnter={scheduleAnimePrefetch}
           onPointerLeave={cancelAnimePrefetch}
           onFocus={scheduleAnimePrefetch}
-          className="group relative flex flex-col"
+          className="replay-grid-card-cv group relative flex flex-col"
         >
-          <div className="relative">
+          <div className="relative isolate">
             <button
               type="button"
-              onClick={() => onSelect(game)}
+              data-tv-focusable="true"
+              data-testid={`game-card-${game.id}`}
+              onClick={(e) => {
+                if (onToggleSelect && (selectionMode || e.shiftKey)) {
+                  e.preventDefault();
+                  onToggleSelect(game, e.shiftKey);
+                  return;
+                }
+                onSelect(game);
+              }}
               aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
-              className="replay-hover-lift block w-full text-left rounded-[16px] cursor-pointer transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+              aria-pressed={selectionMode ? isSelected : undefined}
+              className={cn(
+                'replay-hover-lift replay-tv-card block w-full text-left rounded-[16px] cursor-pointer active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]',
+                isSelected &&
+                  'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]'
+              )}
             >
               <GameCover
                 title={game.title}
@@ -164,35 +207,102 @@ export const GameCard = memo(function GameCard({
                 releaseYear={game.releaseYear}
                 coverUrl={game.coverUrl}
                 accentTone={game.accentTone}
-                className="rounded-[16px] transition-shadow duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.16)] dark:group-hover:shadow-[0_18px_38px_rgba(0,0,0,0.48)]"
+                className="rounded-[16px]"
               />
             </button>
 
-            {/* Quiet favorite button with tactile Apple press feedback */}
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(game)}
-              aria-label={
-                game.isFavorite
-                  ? format(t.gameActions.unfavoriteGame, { title: game.title })
-                  : format(t.gameActions.favoriteGame, { title: game.title })
-              }
-              aria-pressed={game.isFavorite}
-              className={cn(
-                'absolute right-2 top-2 sm:right-2.5 sm:top-2.5 inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full backdrop-blur-md transition-[opacity,transform,background-color] duration-150 active:scale-[0.84] cursor-pointer',
-                game.isFavorite
-                  ? 'bg-black/55 text-white opacity-100'
-                  : 'bg-black/40 text-white/85 opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/65'
-              )}
-            >
-              <Heart
-                className={cn(
-                  'h-4 w-4 transition-colors duration-150',
-                  game.isFavorite && 'fill-[var(--accent)] text-[var(--accent)]'
+            {/* Finder / Apple Photos batch selection checkbox */}
+            {(selectionMode || isSelected) && onToggleSelect && (
+              <button
+                type="button"
+                data-testid={`game-card-select-${game.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelect(game, e.shiftKey);
+                }}
+                aria-label={
+                  isSelected
+                    ? format(t.batch.selectedCount, { count: 1 })
+                    : t.batch.selectButton
+                }
+                aria-pressed={isSelected}
+                className="absolute left-2 top-2 z-20 inline-flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition-[background-color,transform] duration-150 active:scale-90 cursor-pointer"
+                style={{
+                  backgroundColor: isSelected
+                    ? 'var(--accent)'
+                    : 'rgba(20, 20, 24, 0.56)',
+                  boxShadow: isSelected
+                    ? '0 4px 14px rgba(0, 122, 255, 0.45)'
+                    : 'inset 0 0 0 1.5px rgba(255,255,255,0.65), 0 4px 12px rgba(0,0,0,0.28)',
+                }}
+              >
+                {isSelected && (
+                  <Check className="h-4 w-4 text-white" strokeWidth={2.75} />
                 )}
-                strokeWidth={1.9}
+              </button>
+            )}
+
+            {/* Quiet favorite button with 44x44 mobile touch target and Liquid Glass specular rim */}
+            {!selectionMode && (
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(game)}
+                aria-label={
+                  game.isFavorite
+                    ? format(t.gameActions.unfavoriteGame, { title: game.title })
+                    : format(t.gameActions.favoriteGame, { title: game.title })
+                }
+                aria-pressed={game.isFavorite}
+                className={cn(
+                  'replay-tv-secondary-action absolute right-0.5 top-0.5 sm:right-2 sm:top-2 inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full transition-[opacity,transform] duration-150 active:scale-[0.84] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                  game.isFavorite
+                    ? 'opacity-100'
+                    : 'opacity-85 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100'
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md ring-1 ring-inset ring-white/22 shadow-[0_4px_14px_rgba(0,0,0,0.28)] transition-colors duration-150',
+                    game.isFavorite
+                      ? 'bg-black/48 text-white'
+                      : 'bg-black/36 text-white/90 hover:bg-black/58'
+                  )}
+                >
+                  <Heart
+                    className={cn(
+                      'h-[15px] w-[15px] transition-colors duration-150',
+                      game.isFavorite && 'fill-[var(--accent)] text-[var(--accent)]'
+                    )}
+                    strokeWidth={1.9}
+                  />
+                </span>
+              </button>
+            )}
+
+            {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}
+            {canQuickManageEpisodes && (
+              <QuickEpisodeControl
+                anime={game}
+                variant="overlay"
+                testIdPrefix="card"
+                align="end"
+                side="top"
+                driveLinked={Boolean(driveMatch)}
+                onSetEpisodeProgress={(item, target) => {
+                  if (onSetEpisodeProgress) {
+                    onSetEpisodeProgress(item, target);
+                  } else if (onQuickProgress) {
+                    onQuickProgress(item);
+                  }
+                }}
+                onWatchDrive={
+                  driveMatch && onManageDriveFolder
+                    ? (item) => onManageDriveFolder(item, 'watch')
+                    : undefined
+                }
+                className="absolute bottom-2.5 right-2.5 z-20"
               />
-            </button>
+            )}
           </div>
 
           {/* Unboxed editorial metadata below artwork */}
@@ -200,6 +310,7 @@ export const GameCard = memo(function GameCard({
             <div className="flex items-center justify-between gap-1.5">
               <button
                 type="button"
+                tabIndex={-1}
                 onClick={() => onSelect(game)}
                 aria-label={format(t.gameActions.viewGame, { title: game.title })}
                 className="block min-w-0 flex-1 text-left cursor-pointer"
@@ -221,7 +332,7 @@ export const GameCard = memo(function GameCard({
                       aria-label={format(t.gameActions.moreActionsFor, {
                         title: game.title,
                       })}
-                      className="inline-flex h-8 w-8 -mr-1.5 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
+                      className="replay-tv-secondary-action inline-flex h-8 w-8 -mr-1.5 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
                     >
                       <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
                     </button>
@@ -252,20 +363,27 @@ export const GameCard = memo(function GameCard({
                           : t.toolbar.addToFavorites}
                       </span>
                     </DropdownMenuItem>
-                    {onUpdate && (
+                    {(onQuickProgress || onUpdate) && (
                       <DropdownMenuItem
-                        onSelect={() =>
-                          isAnime
-                            ? void onUpdate(game.id, {
-                                episodesWatched: Math.min(
-                                  game.totalEpisodes ?? 99999,
-                                  (game.episodesWatched ?? 0) + 1
-                                ),
-                              })
-                            : void onUpdate(game.id, {
-                                hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                              })
-                        }
+                        onSelect={() => {
+                          if (onQuickProgress) {
+                            onQuickProgress(game);
+                            return;
+                          }
+                          if (!onUpdate) return;
+                          if (isAnime) {
+                            void onUpdate(game.id, {
+                              episodesWatched: Math.min(
+                                game.totalEpisodes ?? 99999,
+                                (game.episodesWatched ?? 0) + 1
+                              ),
+                            });
+                          } else {
+                            void onUpdate(game.id, {
+                              hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                            });
+                          }
+                        }}
                       >
                         <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                         <span>
@@ -338,7 +456,7 @@ export const GameCard = memo(function GameCard({
             </div>
 
             <p className="truncate text-[12.5px] text-[var(--text-secondary)]">
-              <span>{game.platform}</span>
+              <span>{primarySubtitle}</span>
               <span aria-hidden="true" className="mx-1.5 text-[var(--text-tertiary)]">
                 ·
               </span>
@@ -362,7 +480,7 @@ export const GameCard = memo(function GameCard({
                   <span className="text-[var(--text-tertiary)]">
                     {game.episodesWatched}/{game.totalEpisodes} {t.media.episodesShort}
                   </span>
-                ) : game.rating !== null ? (
+                ) : game.rating !== null && game.rating > 0 ? (
                   <>
                     <Star
                       className="h-3 w-3 fill-[var(--favorite)] text-[var(--favorite)]"
@@ -465,7 +583,11 @@ export const GameCard = memo(function GameCard({
               </ContextMenuSubTrigger>
               <ContextMenuSubContent>
                 <ContextMenuRadioGroup
-                  value={game.rating !== null ? String(game.rating) : ''}
+                  value={
+                    game.rating !== null && game.rating > 0
+                      ? String(game.rating)
+                      : ''
+                  }
                   onValueChange={(value) =>
                     void onUpdate(game.id, {
                       rating: value ? Number(value) : null,
@@ -483,7 +605,7 @@ export const GameCard = memo(function GameCard({
                     </ContextMenuRadioItem>
                   ))}
                 </ContextMenuRadioGroup>
-                {game.rating !== null && (
+                {game.rating !== null && game.rating > 0 && (
                   <>
                     <ContextMenuSeparator />
                     <ContextMenuItem
@@ -497,18 +619,24 @@ export const GameCard = memo(function GameCard({
             </ContextMenuSub>
 
             <ContextMenuItem
-              onSelect={() =>
-                isAnime
-                  ? void onUpdate(game.id, {
-                      episodesWatched: Math.min(
-                        game.totalEpisodes ?? 99999,
-                        (game.episodesWatched ?? 0) + 1
-                      ),
-                    })
-                  : void onUpdate(game.id, {
-                      hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
-                    })
-              }
+              onSelect={() => {
+                if (onQuickProgress) {
+                  onQuickProgress(game);
+                  return;
+                }
+                if (isAnime) {
+                  void onUpdate(game.id, {
+                    episodesWatched: Math.min(
+                      game.totalEpisodes ?? 99999,
+                      (game.episodesWatched ?? 0) + 1
+                    ),
+                  });
+                } else {
+                  void onUpdate(game.id, {
+                    hoursPlayed: Math.min(99999, game.hoursPlayed + 1),
+                  });
+                }
+              }}
             >
               <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
               <span>
@@ -532,6 +660,31 @@ export const GameCard = memo(function GameCard({
             <Tag className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
             <span className="truncate">{localizedGenre}</span>
           </ContextMenuItem>
+        )}
+
+        {customCollections.length > 0 && onToggleCustomCollection && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+              <span>{t.customLists.addToListSub}</span>
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {customCollections.map((col) => {
+                const inList = col.itemIds.includes(game.id);
+                return (
+                  <ContextMenuItem
+                    key={col.id}
+                    onSelect={() => onToggleCustomCollection(col.id, game.id)}
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      {inList && <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2.4} />}
+                    </span>
+                    <span className="truncate max-w-[160px]">{col.name}</span>
+                  </ContextMenuItem>
+                );
+              })}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
         )}
 
         <ContextMenuItem onSelect={handleCopyTitle}>

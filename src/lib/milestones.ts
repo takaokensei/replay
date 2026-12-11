@@ -3,14 +3,18 @@ import type { AppLocale } from '@/src/lib/i18n';
 
 export type MilestoneIconKey =
   | 'library'
-  | 'clock'
   | 'episodes'
-  | 'sparkles'
-  | 'compass'
-  | 'heart'
-  | 'book'
-  | 'flame'
-  | 'award';
+  | 'clock'
+  | 'completed'
+  | 'enthusiast'
+  | 'mystery'
+  | 'romance'
+  | 'action'
+  | 'fantasy'
+  | 'scifi'
+  | 'drama';
+
+export type MilestoneShape = 'hexagon' | 'octagon' | 'shield' | 'crest';
 
 export interface LibraryMilestone {
   id: string;
@@ -21,6 +25,12 @@ export interface LibraryMilestone {
   title: string;
   description: string;
   metricValue: string;
+  currentValue: number;
+  nextThreshold: number | null;
+  nextThresholdLabel: string | null;
+  progressPercent: number;
+  isMax: boolean;
+  shape: MilestoneShape;
   icon: MilestoneIconKey;
 }
 
@@ -40,6 +50,27 @@ interface TierSpec {
   descEn: string;
 }
 
+function getShapeForIcon(icon: MilestoneIconKey): MilestoneShape {
+  switch (icon) {
+    case 'library':
+    case 'fantasy':
+      return 'hexagon';
+    case 'episodes':
+    case 'clock':
+    case 'scifi':
+      return 'octagon';
+    case 'completed':
+    case 'enthusiast':
+    case 'drama':
+      return 'crest';
+    case 'mystery':
+    case 'romance':
+    case 'action':
+    default:
+      return 'shield';
+  }
+}
+
 function evaluateTieredChain(
   chainId: string,
   categoryPt: string,
@@ -50,10 +81,26 @@ function evaluateTieredChain(
   tiers: TierSpec[],
   isPt: boolean
 ): { current: LibraryMilestone | null; previous: LibraryMilestone[] } {
+  const shape = getShapeForIcon(icon);
   const unlocked: LibraryMilestone[] = [];
   for (let idx = 0; idx < tiers.length; idx += 1) {
     const tier = tiers[idx];
     if (value >= tier.threshold) {
+      const nextTier = tiers[idx + 1] ?? null;
+      const isMax = nextTier === null;
+      const progressPercent = isMax
+        ? 100
+        : Math.max(
+            8,
+            Math.min(
+              99,
+              Math.round(
+                ((value - tier.threshold) /
+                  Math.max(1, nextTier.threshold - tier.threshold)) *
+                  100
+              )
+            )
+          );
       unlocked.push({
         id: `${chainId}-t${idx + 1}`,
         category: isPt ? categoryPt : categoryEn,
@@ -63,6 +110,14 @@ function evaluateTieredChain(
         title: isPt ? tier.titlePt : tier.titleEn,
         description: isPt ? tier.descPt : tier.descEn,
         metricValue: metricFormatter(value, isPt),
+        currentValue: value,
+        nextThreshold: nextTier ? nextTier.threshold : null,
+        nextThresholdLabel: nextTier
+          ? metricFormatter(nextTier.threshold, isPt)
+          : null,
+        progressPercent,
+        isMax,
+        shape,
         icon,
       });
     }
@@ -87,7 +142,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['mistério', 'mystery', 'suspense', 'thriller'],
     categoryPt: 'Mistério',
     categoryEn: 'Mystery',
-    icon: 'compass',
+    icon: 'mystery',
     titleBasePt: 'Olhar Investigativo',
     titleBaseEn: 'Sharp Observer',
     descPt: 'Narrativas cheias de pistas e reviravoltas na sua coleção.',
@@ -97,7 +152,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['romance'],
     categoryPt: 'Romance',
     categoryEn: 'Romance',
-    icon: 'heart',
+    icon: 'romance',
     titleBasePt: 'Histórias de Afeto',
     titleBaseEn: 'Hopeless Romantic',
     descPt: 'Coleção marcada por vínculos, encontros e finais memoráveis.',
@@ -107,7 +162,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['ação', 'action', 'aventura', 'adventure'],
     categoryPt: 'Ação e Aventura',
     categoryEn: 'Action & Adventure',
-    icon: 'flame',
+    icon: 'action',
     titleBasePt: 'Espírito de Jornada',
     titleBaseEn: 'Trailblazer',
     descPt: 'Grandes arcos, confrontos decisivos e mundos em movimento.',
@@ -117,7 +172,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['fantasia', 'fantasy', 'rpg'],
     categoryPt: 'Fantasia e RPG',
     categoryEn: 'Fantasy & RPG',
-    icon: 'book',
+    icon: 'fantasy',
     titleBasePt: 'Cartógrafo de Mundos',
     titleBaseEn: 'Worldbuilder',
     descPt: 'Múltiplos universos, sistemas de magia e sagas longas.',
@@ -127,7 +182,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['ficção científica', 'sci-fi', 'psicológico', 'psychological'],
     categoryPt: 'Ficção e Psicológico',
     categoryEn: 'Sci-Fi & Psychological',
-    icon: 'sparkles',
+    icon: 'scifi',
     titleBasePt: 'Além do Horizonte',
     titleBaseEn: 'Beyond the Horizon',
     descPt: 'Obras que desafiam percepção, tempo e escolhas humanas.',
@@ -137,7 +192,7 @@ const GENRE_MILESTONE_META: Array<{
     match: ['drama', 'slice of life'],
     categoryPt: 'Drama e Cotidiano',
     categoryEn: 'Drama & Slice of Life',
-    icon: 'award',
+    icon: 'drama',
     titleBasePt: 'Beleza do Cotidiano',
     titleBaseEn: 'Everyday Resonance',
     descPt: 'Histórias centradas em personagens e momentos genuínos.',
@@ -336,7 +391,7 @@ export function computeLibraryMilestones(
     'completed',
     'Conclusões',
     'Completions',
-    'award',
+    'completed',
     completedCount,
     (v, pt) => (pt ? `${v} concluídos` : `${v} completed`),
     [
@@ -389,7 +444,13 @@ export function computeLibraryMilestones(
         ? `Média de ${formattedMean} / 5 em ${ratedItems.length} títulos — você sabe escolher o que realmente ama.`
         : `Average of ${formattedMean} / 5 across ${ratedItems.length} titles — you know what you love.`,
       metricValue: `${formattedMean} / 5`,
-      icon: 'sparkles',
+      currentValue: Number(meanRating.toFixed(2)),
+      nextThreshold: null,
+      nextThresholdLabel: null,
+      progressPercent: 100,
+      isMax: true,
+      shape: 'crest',
+      icon: 'enthusiast',
     });
   }
 

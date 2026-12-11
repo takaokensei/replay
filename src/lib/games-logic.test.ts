@@ -9,6 +9,7 @@ import {
   computeCollectionCounts,
   computeHoursByPlatform,
   computeProfileStats,
+  computeQuickProgressStep,
   createInitialSeedGames,
   filterAndSortGames,
   formatDurationCompact,
@@ -20,6 +21,7 @@ import {
   normalizeCharacterNameKey,
   parseAniListDescription,
   parseMalDateYear,
+  pickSmartWatchRecommendation,
   sanitizeAchievements,
   sortAnimeCharactersByMalFavorites,
   validateGameInput,
@@ -438,5 +440,127 @@ test('formatMalScore formats valid 0-10 MAL scores with two decimals and comma s
   assert.equal(formatMalScore(null), null);
   assert.equal(formatMalScore(undefined), null);
 });
+
+test('computeQuickProgressStep increments anime episodes, auto-completes final ep, and builds exact undoPatch', () => {
+  const animeSeed = createInitialSeedGames().find(
+    (g) => getItemMediaType(g) === 'anime'
+  )!;
+
+  // Normal step in-progress
+  const mid = computeQuickProgressStep({
+    ...animeSeed,
+    status: 'playing',
+    episodesWatched: 14,
+    totalEpisodes: 28,
+  });
+  assert.equal(mid.changed, true);
+  assert.equal(mid.nextValue, 15);
+  assert.equal(mid.completedNow, false);
+  assert.deepEqual(mid.patch, { episodesWatched: 15 });
+  assert.deepEqual(mid.undoPatch, { episodesWatched: 14 });
+
+  // Final episode auto-promotes to completed and undo restores previous status
+  const fin = computeQuickProgressStep({
+    ...animeSeed,
+    status: 'playing',
+    episodesWatched: 27,
+    totalEpisodes: 28,
+  });
+  assert.equal(fin.changed, true);
+  assert.equal(fin.nextValue, 28);
+  assert.equal(fin.completedNow, true);
+  assert.deepEqual(fin.patch, { episodesWatched: 28, status: 'completed' });
+  assert.deepEqual(fin.undoPatch, { episodesWatched: 27, status: 'playing' });
+
+  // Already at max episodes is a safe no-op
+  const capped = computeQuickProgressStep({
+    ...animeSeed,
+    status: 'completed',
+    episodesWatched: 28,
+    totalEpisodes: 28,
+  });
+  assert.equal(capped.changed, false);
+
+  // Wishlist anime promotes to playing on first episode
+  const promoted = computeQuickProgressStep({
+    ...animeSeed,
+    status: 'wishlist',
+    episodesWatched: 0,
+    totalEpisodes: 12,
+  });
+  assert.equal(promoted.changed, true);
+  assert.deepEqual(promoted.patch, { episodesWatched: 1, status: 'playing' });
+  assert.deepEqual(promoted.undoPatch, { episodesWatched: 0, status: 'wishlist' });
+});
+
+test('pickSmartWatchRecommendation prioritizes in-progress favorites and rotates cleanly across seeds', () => {
+  const items = createInitialSeedGames();
+  const baseAnime = items.find((g) => getItemMediaType(g) === 'anime')!;
+  const pool = [
+    {
+      ...baseAnime,
+      id: 101,
+      title: 'Finished Anime',
+      status: 'completed' as const,
+      episodesWatched: 12,
+      totalEpisodes: 12,
+    },
+    {
+      ...baseAnime,
+      id: 102,
+      title: 'Active Fav Anime',
+      status: 'playing' as const,
+      isFavorite: true,
+      episodesWatched: 5,
+      totalEpisodes: 24,
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    },
+    {
+      ...baseAnime,
+      id: 103,
+      title: 'Active Regular Anime',
+      status: 'playing' as const,
+      isFavorite: false,
+      episodesWatched: 2,
+      totalEpisodes: 12,
+      updatedAt: '2026-12-09T00:00:00.000Z',
+    },
+  ];
+
+  assert.equal(pickSmartWatchRecommendation(pool, 'anime', 0)?.id, 102);
+  assert.equal(pickSmartWatchRecommendation(pool, 'anime', 1)?.id, 103);
+  assert.equal(pickSmartWatchRecommendation([], 'anime', 0), null);
+});
+
+test('migrateLegacyGameCovers gracefully skips null, undefined, and malformed items without throwing', () => {
+  const validItem = createInitialSeedGames()[0];
+  const corrupted = [
+    null,
+    undefined,
+    'broken-string',
+    42,
+    {},
+    { id: 99, title: '   ' },
+    { id: 100, title: 'Minimal Title Only' },
+    validItem,
+  ] as unknown as Parameters<typeof migrateLegacyGameCovers>[0];
+
+  const result = migrateLegacyGameCovers(corrupted);
+  assert.ok(result.some((g) => g.title === 'Minimal Title Only'));
+  assert.ok(result.some((g) => g.title === validItem.title));
+  const minimal = result.find((g) => g.title === 'Minimal Title Only')!;
+  assert.equal(minimal.mediaType, 'game');
+  assert.equal(minimal.hoursPlayed, 0);
+  assert.deepEqual(minimal.sessions, []);
+  assert.deepEqual(minimal.goals, []);
+  assert.deepEqual(minimal.achievements, []);
+
+  assert.deepEqual(
+    migrateLegacyGameCovers(null as unknown as Parameters<typeof migrateLegacyGameCovers>[0]),
+    []
+  );
+});
+
+
 
 

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildUnifiedSearchResults } from './unified-search.ts';
+import {
+  buildUnifiedSearchResults,
+  filterSpotlightCommands,
+  type SpotlightCommandItem,
+} from './unified-search.ts';
 import {
   computeWorkspaceFingerprint,
   mergeCloudWorkspaceWithLocal,
@@ -214,3 +218,34 @@ test('mergeCloudWorkspaceWithLocal preserves local custom data URLs and stabiliz
   const fp2 = computeWorkspaceFingerprint(merged);
   assert.equal(fp1, fp2);
 });
+
+test('filterSpotlightCommands matches diacritic-insensitive labels and keywords', () => {
+  const commands: SpotlightCommandItem[] = [
+    {
+      id: 'smart',
+      label: 'O que assistir agora?',
+      subtitle: 'Sugestão inteligente',
+      keywords: ['assistir', 'recomendar', 'watch'],
+      category: 'quick',
+    },
+    {
+      id: 'theme',
+      label: 'Alternar para modo claro',
+      keywords: ['tema', 'light', 'aparencia'],
+      category: 'appearance',
+    },
+    {
+      id: 'prefs',
+      label: 'Preferências e Streaming',
+      keywords: ['configuracoes', 'drive'],
+      category: 'navigation',
+    },
+  ];
+
+  assert.equal(filterSpotlightCommands(commands, '').length, 3);
+  assert.equal(filterSpotlightCommands(commands, 'preferencias')[0]?.id, 'prefs');
+  assert.equal(filterSpotlightCommands(commands, 'watch')[0]?.id, 'smart');
+  assert.equal(filterSpotlightCommands(commands, 'claro')[0]?.id, 'theme');
+  assert.equal(filterSpotlightCommands(commands, 'zzzzzz').length, 0);
+});
+

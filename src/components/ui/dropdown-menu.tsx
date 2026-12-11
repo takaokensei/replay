@@ -76,7 +76,7 @@ export const DropdownMenuSubContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        'apple-popover replay-glass-popover z-50 min-w-[196px] max-h-[280px] overflow-y-auto rounded-xl p-1 text-[var(--text-primary)]',
+        'apple-popover replay-glass-popover replay-popover-scroll z-50 min-w-[196px] max-h-[280px] overflow-y-auto overscroll-contain rounded-[14px] p-1 text-[var(--text-primary)]',
         className
       )}
       {...props}

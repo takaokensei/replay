@@ -119,6 +119,7 @@ import {
   translateGenre,
 } from '@/src/lib/i18n';
 import { useI18n } from '@/src/hooks/useI18n';
+import { formatNextAiringCountdown } from '@/src/lib/library-features';
 
 interface GameDetailViewProps {
   game: GameItem;
@@ -808,76 +809,95 @@ export function GameDetailView({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 6 }}
-      transition={{ duration: 0.18, ease: APPLE_EASE }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: APPLE_EASE }}
       className="relative w-full pb-28 lg:pb-20"
     >
-      {/* Concentric macOS Tahoe Atmospheric Hero Backdrop behind floating Liquid Glass pills */}
-      <div className="lg:px-3 lg:pt-3">
-        <div className="relative h-[238px] sm:h-[312px] w-full overflow-hidden bg-[var(--bg-canvas)] lg:rounded-t-[22px]">
+      {/* Full-bleed Atmospheric Hero Backdrop with non-repeating alpha mask + 16px bottom clearance (zero 1px seam at any fractional DPR) */}
+      <div className="relative h-[284px] sm:h-[364px] w-full overflow-hidden">
         {activeHeroUrl && (
-          <img
-            ref={heroImgRef}
-            src={activeHeroUrl}
-            alt=""
+          <div
             aria-hidden="true"
-            referrerPolicy="no-referrer"
-            onLoad={() => {
-              markImageUrlLoaded(activeHeroUrl);
-              setHeroLoaded(true);
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-4 overflow-hidden"
+            style={{
+              maskImage:
+                'linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, 0.42) 62%, transparent 86%, transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, 0.42) 62%, transparent 86%, transparent 100%)',
+              maskRepeat: 'no-repeat',
+              WebkitMaskRepeat: 'no-repeat',
+              maskSize: '100% 100%',
+              WebkitMaskSize: '100% 100%',
             }}
-            onError={() => {
-              setHeroLoaded(false);
-              setHeroSrcIndex((idx) => idx + 1);
-            }}
-            className={cn(
-              'h-full w-full object-cover object-center transition-opacity duration-500 ease-out',
-              usingWideBanner ? 'scale-[1.01]' : 'scale-105 blur-md',
-              heroLoaded
-                ? usingWideBanner
-                  ? 'opacity-55 dark:opacity-55'
-                  : 'opacity-22 dark:opacity-28'
-                : 'opacity-0'
-            )}
-          />
+          >
+            <img
+              ref={heroImgRef}
+              src={activeHeroUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              onLoad={() => {
+                markImageUrlLoaded(activeHeroUrl);
+                setHeroLoaded(true);
+              }}
+              onError={() => {
+                setHeroLoaded(false);
+                setHeroSrcIndex((idx) => idx + 1);
+              }}
+              className={cn(
+                'h-full w-full object-cover object-center transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                usingWideBanner ? 'scale-[1.01]' : 'scale-105 blur-md',
+                heroLoaded
+                  ? usingWideBanner
+                    ? 'opacity-62 dark:opacity-62'
+                    : 'opacity-26 dark:opacity-32'
+                  : 'opacity-0'
+              )}
+            />
+          </div>
         )}
-        {/* Seamless multi-stop editorial dissolve extending past subpixel bounds to prevent any 1px horizontal seam */}
+        {/* Subtle top vignette for floating toolbar capsule + Light Mode title legibility veil */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-px"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[40%]"
           style={{
             background:
-              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 12%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 42%, transparent) 48%, color-mix(in srgb, var(--bg-canvas) 92%, transparent) 80%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 22%, transparent) 0%, transparent 100%)',
           }}
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 -bottom-[2px] h-[4px] bg-[var(--bg-canvas)]"
+          className="pointer-events-none absolute inset-x-0 -bottom-0.5 h-[56%]"
+          style={{
+            background:
+              'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg-canvas) 54%, transparent) 52%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
+          }}
         />
-        {/* Quiet Liquid Glass Wallpaper Gallery trigger positioned cleanly below floating toolbar */}
-        <div className="absolute right-4 top-14 sm:right-6 sm:top-[68px] z-20">
-          <button
-            type="button"
-            onClick={() => setWallpaperGalleryOpen(true)}
-            data-testid="open-wallpaper-gallery-button"
-            aria-label={
-              locale === 'pt-BR'
-                ? 'Abrir galeria de wallpapers'
-                : 'Open wallpaper gallery'
-            }
-            className="replay-glass-pill inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
-          >
-            <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-            <span>Wallpapers</span>
-          </button>
-        </div>
+        {/* Quiet Liquid Glass Wallpaper Gallery trigger aligned to the 1060px editorial grid */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-[148px] sm:bottom-[198px] z-20">
+          <div className="mx-auto flex w-full max-w-[1060px] justify-end px-4 sm:px-8">
+            <button
+              type="button"
+              onClick={() => setWallpaperGalleryOpen(true)}
+              data-testid="open-wallpaper-gallery-button"
+              aria-label={
+                locale === 'pt-BR'
+                  ? 'Abrir galeria de wallpapers'
+                  : 'Open wallpaper gallery'
+              }
+              className="replay-glass-pill-interactive pointer-events-auto inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Wallpapers</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Main Content Container overlapping the hero dissolve cleanly */}
-      <div className="relative z-10 mx-auto w-full max-w-[1060px] -mt-[118px] sm:-mt-[158px] px-4 sm:px-8 space-y-8 sm:space-y-10">
+      <div className="relative z-10 mx-auto w-full max-w-[1060px] -mt-[142px] sm:-mt-[190px] px-4 sm:px-8 space-y-8 sm:space-y-10">
         {/* Top Hero Split: Shared-Element Artwork + Core Identity */}
         <div className="grid grid-cols-1 md:grid-cols-[232px_1fr] gap-6 md:gap-7 lg:gap-11 items-start">
           <div className="mx-auto w-full max-w-[178px] sm:max-w-[232px] md:mx-0 space-y-3.5">
@@ -890,7 +910,7 @@ export function GameDetailView({
                     releaseYear={game.releaseYear}
                     coverUrl={game.coverUrl}
                     accentTone={game.accentTone}
-                    className="rounded-[18px] shadow-[0_18px_42px_rgba(0,0,0,0.18)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.6)]"
+                    className="rounded-[18px] shadow-[0_24px_54px_-12px_rgba(0,0,0,0.28),0_8px_20px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.72)]"
                   />
                 </div>
               </ContextMenuTrigger>
@@ -995,12 +1015,7 @@ export function GameDetailView({
             </ContextMenu>
           </div>
 
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.26, delay: 0.04, ease: APPLE_EASE }}
-            className="min-w-0 md:pt-12 space-y-6"
-          >
+          <div className="min-w-0 md:pt-12 space-y-6">
             <div className="space-y-2 text-center md:text-left">
               <p className="text-[13px] font-medium text-[var(--text-secondary)]">
                 {resolvedDeveloper ? (
@@ -1075,6 +1090,32 @@ export function GameDetailView({
                 <span className={cn('font-medium', statusInfo.textClass)}>
                   {statusLabels[game.status].label}
                 </span>
+                {isAnime &&
+                  animeDetails?.nextAiringEpisode &&
+                  (() => {
+                    const airingLabel = formatNextAiringCountdown(
+                      animeDetails.nextAiringEpisode.airingAt,
+                      animeDetails.nextAiringEpisode.episode,
+                      locale
+                    );
+                    if (!airingLabel) return null;
+                    return (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="mx-2 text-[var(--text-tertiary)]"
+                        >
+                          ·
+                        </span>
+                        <span
+                          data-testid="anime-next-airing-countdown"
+                          className="font-medium text-[var(--accent)] tabular-nums"
+                        >
+                          {airingLabel}
+                        </span>
+                      </>
+                    );
+                  })()}
               </p>
             </div>
 
@@ -1189,7 +1230,7 @@ export function GameDetailView({
                             )
                           }
                           data-testid="game-launcher-provider-select"
-                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
                         >
                           {GAME_LAUNCHER_PROVIDERS.map((prov) => (
                             <option key={prov} value={prov}>
@@ -1223,7 +1264,7 @@ export function GameDetailView({
                                 : 'app-id'
                           }
                           data-testid="game-launcher-target-input"
-                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                          className="h-9 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
                         />
                       </div>
                     </div>
@@ -1271,15 +1312,13 @@ export function GameDetailView({
               </div>
             )}
 
-            <hr className="border-0 border-t border-[var(--border-hairline)]" />
-
-            {/* Interactive Tracking Controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+            {/* Unified macOS Architectural Inspector Bar (Status · Rating · Playtime / Episodes) */}
+            <div className="replay-inspector-strip grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-2xl overflow-hidden">
               {/* Status */}
-              <div className="space-y-2">
+              <div className="px-4 py-3.5 space-y-2">
                 <label
                   htmlFor="detail-status-select"
-                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  className="block text-[11.5px] font-medium text-[var(--text-secondary)]"
                 >
                   {t.detail.libraryStatus}
                 </label>
@@ -1303,8 +1342,8 @@ export function GameDetailView({
               </div>
 
               {/* Rating */}
-              <div className="space-y-2">
-                <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
+              <div className="px-4 py-3.5 space-y-2">
+                <span className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                   {t.detail.yourRating}
                 </span>
                 <div
@@ -1357,14 +1396,14 @@ export function GameDetailView({
 
               {/* Hours Played (Games) or Episodes Watched (Anime) */}
               {isAnime ? (
-                <div className="space-y-2">
+                <div className="px-4 py-3.5 space-y-2">
                   <label
                     htmlFor="detail-episodes-input"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    className="block text-[11.5px] font-medium text-[var(--text-secondary)]"
                   >
                     {t.media.episodeCountLabel}
                   </label>
-                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
+                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 transition-[border-color,box-shadow] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35">
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.86 }}
@@ -1414,14 +1453,14 @@ export function GameDetailView({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="px-4 py-3.5 space-y-2">
                   <label
                     htmlFor="detail-hours-input"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    className="block text-[11.5px] font-medium text-[var(--text-secondary)]"
                   >
                     {t.detail.playtimeHours}
                   </label>
-                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1">
+                  <div className="flex h-9 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 transition-[border-color,box-shadow] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35">
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.86 }}
@@ -1466,18 +1505,13 @@ export function GameDetailView({
                 </div>
               )}
             </div>
-          </motion.div>
+          </div>
         </div>
 
         <hr className="border-0 border-t border-[var(--border-hairline)]" />
 
         {/* Two-Column Personal Editorial Workspace */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, delay: 0.08, ease: APPLE_EASE }}
-          className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-10 lg:gap-12 items-start"
-        >
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-10 lg:gap-12 items-start">
           {/* Left Main Column: Personal Diary, Notes & Official Media */}
           <div className="min-w-0 space-y-10">
             {/* 1. Imported Achievements & Trophies (Games only — shown when imported from Steam, PSN, Xbox, etc.) */}
@@ -1531,7 +1565,7 @@ export function GameDetailView({
 
               <form
                 onSubmit={handleAddSession}
-                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-3"
+                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-3 transition-[border-color,box-shadow] focus-within:border-[var(--accent)]/60 focus-within:ring-2 focus-within:ring-[var(--accent)]/25"
               >
                 <input
                   id="session-note-input"
@@ -1677,14 +1711,14 @@ export function GameDetailView({
                 </h2>
 
                 <div className="flex items-center gap-2">
-                  <AnimatePresence mode="wait">
+                  <AnimatePresence initial={false}>
                     {notesSavedFeedback && !notesDirty && (
                       <motion.span
                         key="saved-badge"
-                        initial={{ opacity: 0, y: 4, scale: 0.96 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -3 }}
-                        transition={APPLE_TRANSITION_FAST}
+                        initial={{ opacity: 0, y: 2 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.14, ease: APPLE_EASE }}
                         className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#248A3D] dark:text-[#30D158]"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -1694,10 +1728,10 @@ export function GameDetailView({
                     {notesDirty && (
                       <motion.div
                         key="save-btn"
-                        initial={{ opacity: 0, scale: 0.94 }}
+                        initial={{ opacity: 0, scale: 0.96 }}
                         animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.94 }}
-                        transition={APPLE_TRANSITION_FAST}
+                        exit={{ opacity: 0, scale: 0.96 }}
+                        transition={{ duration: 0.14, ease: APPLE_EASE }}
                       >
                         <Button
                           type="button"
@@ -1834,7 +1868,7 @@ export function GameDetailView({
                 )}
               </div>
 
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 p-3.5 space-y-3">
+              <div className="replay-inspector-strip rounded-[20px] p-4 space-y-3">
                 {goals.length > 0 && (
                   <ul className="space-y-1.5">
                     <AnimatePresence initial={false}>
@@ -2167,7 +2201,7 @@ export function GameDetailView({
               )}
             </section>
           </aside>
-        </motion.div>
+        </div>
       </div>
 
       {/* Screenshot Lightbox */}
@@ -2254,6 +2288,12 @@ export function GameDetailView({
             animeDetails?.nativeTitle ? [animeDetails.nativeTitle] : undefined
           }
           coverUrl={game.coverUrl}
+          backdropUrl={activeHeroUrl}
+          summary={game.summary || game.notes || null}
+          releaseYear={game.releaseYear}
+          rating={game.rating}
+          studio={game.developer}
+          genre={game.genre}
           episodesWatched={game.episodesWatched ?? 0}
           totalEpisodes={
             game.totalEpisodes ?? animeDetails?.totalEpisodes ?? null

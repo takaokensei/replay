@@ -1,10 +1,30 @@
 import 'dotenv/config';
 import { spawn, type ChildProcess } from 'child_process';
 import { randomBytes } from 'crypto';
+import http from 'http';
 import { Readable } from 'stream';
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  consumeMalOAuthState,
+  createMalOAuthState,
+  deleteMalSession,
+  getMalRedirectUri,
+  getMalSession,
+  isAllowedRequestOrigin,
+  MAL_API_BASE,
+  MAL_AUTHORIZE_URL,
+  MAL_SESSION_COOKIE_NAME,
+  MAL_STATE_COOKIE_NAME,
+  MAL_TOKEN_URL,
+  mapMalV2RowToLibrary,
+  renderMalOAuthCallbackHtml,
+  saveMalSession,
+  type MalV2AnimeListRow,
+} from './server/malOAuth.ts';
+import { registerGeminiAiRoutes } from './server/geminiAi.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
@@ -43,12 +63,14 @@ import { assessWallpaperQuality } from './src/lib/wallpapers.ts';
 import {
   resolvePlayableVideoMimeType,
   sanitizeSeekStartSeconds,
+  shouldPreferLiveTranscode,
 } from './src/lib/player-utils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 
 const ALLOWED_CORS_ORIGINS = parseAllowedCorsOrigins(
@@ -60,6 +82,7 @@ app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
   if (typeof origin === 'string' && ALLOWED_CORS_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Methods',
@@ -80,6 +103,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+app.use(cookieParser());
 app.use(express.json({ limit: '4mb' }));
 
 const catalogSearchCache = new Map<
@@ -734,6 +758,7 @@ app.get('/api/anime/details/:malId', async (req, res) => {
                   startDate { year }
                   duration
                   status
+                  nextAiringEpisode { airingAt episode }
                   source
                   averageScore
                   episodes
@@ -823,6 +848,10 @@ app.get('/api/anime/details/:malId', async (req, res) => {
               startDate?: { year?: number | null };
               duration?: number | null;
               status?: string | null;
+              nextAiringEpisode?: {
+                airingAt?: number | null;
+                episode?: number | null;
+              } | null;
               source?: string | null;
               averageScore?: number | null;
               episodes?: number | null;
@@ -1052,6 +1081,15 @@ app.get('/api/anime/details/:malId', async (req, res) => {
                 ? Math.round(m.duration)
                 : null,
             airingStatus: typeof m.status === 'string' ? m.status : null,
+            nextAiringEpisode:
+              m.nextAiringEpisode &&
+              typeof m.nextAiringEpisode.airingAt === 'number' &&
+              typeof m.nextAiringEpisode.episode === 'number'
+                ? {
+                    airingAt: m.nextAiringEpisode.airingAt,
+                    episode: m.nextAiringEpisode.episode,
+                  }
+                : null,
             sourceMaterial: typeof m.source === 'string' ? m.source : null,
             summary: cleanHtmlEntities(m.description || '').slice(0, 320),
             averageScore:
@@ -1455,6 +1493,9 @@ app.post('/api/import/anilist', async (req, res) => {
               score(format: POINT_10)
               progress
               notes
+              startedAt { year month day }
+              completedAt { year month day }
+              updatedAt
               media {
                 id
                 idMal
@@ -1492,6 +1533,9 @@ app.post('/api/import/anilist', async (req, res) => {
               score?: number;
               progress?: number;
               notes?: string | null;
+              startedAt?: { year?: number | null; month?: number | null; day?: number | null } | null;
+              completedAt?: { year?: number | null; month?: number | null; day?: number | null } | null;
+              updatedAt?: number | null;
               media?: {
                 id?: number;
                 idMal?: number | null;
@@ -1521,6 +1565,7 @@ app.post('/api/import/anilist', async (req, res) => {
 
     const currentYear = new Date().getFullYear();
     const mapped: GameFormInput[] = [];
+    const completionDates: Record<string, string> = {};
     const seen = new Set<string>();
 
     for (const list of json.data.MediaListCollection.lists ?? []) {
@@ -1552,6 +1597,26 @@ app.post('/api/import/anilist', async (req, res) => {
             ? Math.max(1, Math.min(5, Math.round(rawScore / 2)))
             : null;
         const estimatedHours = Math.round((episodesWatched * 24) / 60);
+        const status = mapAniListStatusToLibrary(entry.status);
+        const externalId = m.idMal ? `mal:${m.idMal}` : `anilist:${m.id ?? ''}`;
+
+        let completedAt: string | null = null;
+        if (status === 'completed') {
+          const c = entry.completedAt;
+          if (c && typeof c.year === 'number' && c.year >= 1970 && c.year <= 2035) {
+            const mo = typeof c.month === 'number' && c.month >= 1 && c.month <= 12 ? c.month : 6;
+            const dy = typeof c.day === 'number' && c.day >= 1 && c.day <= 31 ? c.day : 15;
+            completedAt = `${String(c.year).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+          } else if (typeof entry.updatedAt === 'number' && entry.updatedAt > 0) {
+            const d = new Date(entry.updatedAt * 1000);
+            if (!Number.isNaN(d.getTime())) {
+              completedAt = d.toISOString().slice(0, 10);
+            }
+          }
+          if (completedAt) {
+            completionDates[externalId.toLowerCase()] = completedAt;
+          }
+        }
 
         mapped.push({
           title: title.slice(0, 120),
@@ -1559,7 +1624,7 @@ app.post('/api/import/anilist', async (req, res) => {
           platform: 'Crunchyroll',
           genre: mapAnimeGenreToLibrary(m.genres ?? []),
           releaseYear,
-          status: mapAniListStatusToLibrary(entry.status),
+          status,
           rating,
           hoursPlayed: estimatedHours,
           isFavorite: false,
@@ -1573,7 +1638,8 @@ app.post('/api/import/anilist', async (req, res) => {
           mediaType: 'anime',
           episodesWatched,
           totalEpisodes,
-          externalId: m.idMal ? `mal:${m.idMal}` : `anilist:${m.id ?? ''}`,
+          externalId,
+          completedAt,
         });
 
         if (mapped.length >= 2000) break;
@@ -1588,7 +1654,7 @@ app.post('/api/import/anilist', async (req, res) => {
       return;
     }
 
-    res.json({ games: mapped, totalFound: mapped.length });
+    res.json({ games: mapped, completionDates, totalFound: mapped.length });
   } catch (error) {
     console.error('POST /api/import/anilist error:', error);
     res.status(500).json({
@@ -3301,7 +3367,7 @@ app.get('/api/drive/probe/:ticket', (req, res) => {
       '-headers',
       `Authorization: Bearer ${entry.accessToken}\r\n`,
       '-show_entries',
-      'format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title',
+      'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title',
       '-of',
       'json',
       driveUrl,
@@ -3315,7 +3381,14 @@ app.get('/api/drive/probe/:ticket', (req, res) => {
     if (!settled) {
       settled = true;
       probe.kill('SIGKILL');
-      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+      res.json({
+        duration: null,
+        videoCodec: null,
+        videoPixFmt: null,
+        needsTranscode: shouldPreferLiveTranscode(null, entry.fileName, entry.mimeType),
+        audioTracks: [],
+        subtitleTracks: [],
+      });
     }
   }, 9000);
 
@@ -3329,7 +3402,14 @@ app.get('/api/drive/probe/:ticket', (req, res) => {
     clearTimeout(timeout);
     if (!settled) {
       settled = true;
-      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+      res.json({
+        duration: null,
+        videoCodec: null,
+        videoPixFmt: null,
+        needsTranscode: shouldPreferLiveTranscode(null, entry.fileName, entry.mimeType),
+        audioTracks: [],
+        subtitleTracks: [],
+      });
     }
   });
 
@@ -3344,12 +3424,22 @@ app.get('/api/drive/probe/:ticket', (req, res) => {
           index?: number;
           codec_type?: string;
           codec_name?: string;
+          pix_fmt?: string;
           channels?: number;
           tags?: { language?: string; title?: string };
         }>;
       };
       const sec = Number(parsed?.format?.duration);
       const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
+      const primaryVideo = streams.find((s) => s.codec_type === 'video');
+      const videoCodec =
+        typeof primaryVideo?.codec_name === 'string'
+          ? primaryVideo.codec_name.toLowerCase()
+          : null;
+      const videoPixFmt =
+        typeof primaryVideo?.pix_fmt === 'string'
+          ? primaryVideo.pix_fmt.toLowerCase()
+          : null;
       const audioTracks = streams
         .filter((s) => s.codec_type === 'audio' && typeof s.index === 'number')
         .slice(0, 12)
@@ -3373,13 +3463,32 @@ app.get('/api/drive/probe/:ticket', (req, res) => {
             isTextBased: codec ? TEXT_SUBTITLE_CODECS.has(codec) : false,
           };
         });
+      const needsTranscode = shouldPreferLiveTranscode(
+        {
+          videoCodec,
+          videoPixFmt,
+          audioCodecs: audioTracks.map((a) => a.codec),
+        },
+        entry.fileName,
+        entry.mimeType
+      );
       res.json({
         duration: Number.isFinite(sec) && sec > 0 ? sec : null,
+        videoCodec,
+        videoPixFmt,
+        needsTranscode,
         audioTracks,
         subtitleTracks,
       });
     } catch {
-      res.json({ duration: null, audioTracks: [], subtitleTracks: [] });
+      res.json({
+        duration: null,
+        videoCodec: null,
+        videoPixFmt: null,
+        needsTranscode: shouldPreferLiveTranscode(null, entry.fileName, entry.mimeType),
+        audioTracks: [],
+        subtitleTracks: [],
+      });
     }
   });
 
@@ -3511,6 +3620,116 @@ app.get('/api/drive/subtitle/:ticket/:streamIndex', (req, res) => {
   });
 });
 
+const animeAiringBatchCache = new Map<
+  number,
+  { airingAt: number; episode: number; expiresAt: number } | { none: true; expiresAt: number }
+>();
+
+app.post('/api/anime/airing', async (req, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.malIds) ? req.body.malIds : [];
+    const malIds: number[] = Array.from(
+      new Set<number>(
+        rawIds
+          .map((n: unknown) => Number(n))
+          .filter((n: number) => Number.isInteger(n) && n > 0 && n <= 10_000_000)
+      )
+    ).slice(0, 30);
+
+    const now = Date.now();
+    const airing: Record<string, { airingAt: number; episode: number }> = {};
+    const missing: number[] = [];
+
+    for (const id of malIds) {
+      const hit = animeAiringBatchCache.get(id);
+      if (hit && hit.expiresAt > now) {
+        if (!('none' in hit) && hit.airingAt * 1000 > now) {
+          airing[String(id)] = { airingAt: hit.airingAt, episode: hit.episode };
+        }
+      } else {
+        missing.push(id);
+      }
+    }
+
+    if (missing.length > 0) {
+      const alRes = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query: `
+            query ($ids: [Int]) {
+              Page(page: 1, perPage: 30) {
+                media(idMal_in: $ids, type: ANIME) {
+                  idMal
+                  nextAiringEpisode { airingAt episode }
+                }
+              }
+            }
+          `,
+          variables: { ids: missing },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+
+      if (alRes.ok) {
+        const json = (await alRes.json().catch(() => ({}))) as {
+          data?: {
+            Page?: {
+              media?: Array<{
+                idMal?: number | null;
+                nextAiringEpisode?: { airingAt?: number; episode?: number } | null;
+              }>;
+            };
+          };
+        };
+        const returnedIds = new Set<number>();
+        for (const m of json.data?.Page?.media ?? []) {
+          if (!m.idMal) continue;
+          returnedIds.add(m.idMal);
+          if (
+            m.nextAiringEpisode &&
+            typeof m.nextAiringEpisode.airingAt === 'number' &&
+            typeof m.nextAiringEpisode.episode === 'number'
+          ) {
+            const entry = {
+              airingAt: m.nextAiringEpisode.airingAt,
+              episode: m.nextAiringEpisode.episode,
+              expiresAt: now + 15 * 60_000,
+            };
+            animeAiringBatchCache.set(m.idMal, entry);
+            if (entry.airingAt * 1000 > now) {
+              airing[String(m.idMal)] = {
+                airingAt: entry.airingAt,
+                episode: entry.episode,
+              };
+            }
+          } else {
+            animeAiringBatchCache.set(m.idMal, {
+              none: true,
+              expiresAt: now + 30 * 60_000,
+            });
+          }
+        }
+        for (const id of missing) {
+          if (!returnedIds.has(id)) {
+            animeAiringBatchCache.set(id, {
+              none: true,
+              expiresAt: now + 15 * 60_000,
+            });
+          }
+        }
+      }
+    }
+
+    res.json({ airing });
+  } catch {
+    res.json({ airing: {} });
+  }
+});
+
 const driveThumbCache = new Map<string, { buf: Buffer; expiresAt: number }>();
 
 app.get('/api/drive/thumb/:ticket', (req, res) => {
@@ -3539,12 +3758,17 @@ app.get('/api/drive/thumb/:ticket', (req, res) => {
       '-hide_banner',
       '-loglevel',
       'error',
+      '-threads',
+      '2',
       '-headers',
       `Authorization: Bearer ${entry.accessToken}\r\n`,
       '-ss',
       String(seekSeconds),
       '-i',
       driveUrl,
+      '-an',
+      '-sn',
+      '-dn',
       '-frames:v',
       '1',
       '-vf',
@@ -3619,6 +3843,7 @@ app.get('/api/drive/transcode/:ticket', (req, res) => {
   }
 
   const startSeconds = sanitizeSeekStartSeconds(req.query.start);
+  const compatMode = req.query.compat === '1' || req.query.compat === 'true';
   const rawAudio = req.query.audio !== undefined ? Number.parseInt(String(req.query.audio), 10) : NaN;
   const audioStreamIndex =
     Number.isInteger(rawAudio) && rawAudio >= 0 && rawAudio <= 64
@@ -3637,6 +3862,8 @@ app.get('/api/drive/transcode/:ticket', (req, res) => {
     '-hide_banner',
     '-loglevel',
     'error',
+    '-fflags',
+    '+genpts+discardcorrupt',
     '-reconnect',
     '1',
     '-reconnect_streamed',
@@ -3651,6 +3878,10 @@ app.get('/api/drive/transcode/:ticket', (req, res) => {
     args.push('-ss', String(startSeconds));
   }
 
+  const videoFilter = compatMode
+    ? "scale='min(1280,trunc(iw/2)*2)':-2:flags=fast_bilinear,format=yuv420p"
+    : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
+
   args.push(
     '-i',
     driveUrl,
@@ -3658,24 +3889,42 @@ app.get('/api/drive/transcode/:ticket', (req, res) => {
     '0:v:0?',
     '-map',
     audioStreamIndex !== null ? `0:${audioStreamIndex}` : '0:a:0?',
+    '-sn',
+    '-dn',
+    '-vf',
+    videoFilter,
     '-c:v',
     'libx264',
+    '-profile:v',
+    compatMode ? 'main' : 'high',
+    '-level:v',
+    compatMode ? '3.1' : '4.1',
     '-preset',
     'ultrafast',
     '-tune',
     'zerolatency',
     '-crf',
-    '23',
+    compatMode ? '24' : '22',
+    '-g',
+    '48',
+    '-keyint_min',
+    '48',
     '-pix_fmt',
     'yuv420p',
     '-c:a',
     'aac',
+    '-ar',
+    '48000',
     '-ac',
     '2',
     '-b:a',
-    '160k',
+    compatMode ? '128k' : '160k',
+    '-avoid_negative_ts',
+    'make_zero',
     '-movflags',
     'frag_keyframe+empty_moov+default_base_moof',
+    '-frag_duration',
+    '1000000',
     '-f',
     'mp4',
     'pipe:1'
@@ -3752,7 +4001,306 @@ app.get('/api/drive/transcode/:ticket', (req, res) => {
   });
 });
 
+// ============================================================================
+// MyAnimeList Official OAuth 2.0 (PKCE plain) + Real Completion Dates Sync
+// ============================================================================
+
+function getMalCookieOptions(maxAgeMs: number): express.CookieOptions {
+  const isHttps = getMalRedirectUri().startsWith('https://');
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
+    path: '/',
+    maxAge: maxAgeMs,
+  };
+}
+
+app.get('/api/auth/mal/status', (req, res) => {
+  const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
+  const sessionId =
+    typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[MAL_SESSION_COOKIE_NAME]
+      : undefined;
+  const session = getMalSession(sessionId);
+
+  res.json({
+    configured: Boolean(clientId),
+    connected: Boolean(session),
+    username: session?.username ?? null,
+    picture: session?.picture ?? null,
+    redirectUri: getMalRedirectUri(),
+  });
+});
+
+app.get('/api/auth/mal/url', (_req, res) => {
+  const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
+  if (!clientId) {
+    res.status(503).json({
+      error:
+        'MAL_CLIENT_ID is not configured on the server yet. Add it in AI Studio Settings > Secrets.',
+    });
+    return;
+  }
+
+  const { state, nonce, codeVerifier } = createMalOAuthState();
+  res.cookie(MAL_STATE_COOKIE_NAME, nonce, getMalCookieOptions(10 * 60 * 1000));
+
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: getMalRedirectUri(),
+    state,
+    code_challenge: codeVerifier,
+    code_challenge_method: 'plain',
+  });
+
+  res.json({ url: `${MAL_AUTHORIZE_URL}?${params.toString()}` });
+});
+
+app.get(['/auth/mal/callback', '/auth/mal/callback/'], async (req, res) => {
+  const sendHtml = (status: number, ok: boolean, errMsg?: string) => {
+    res
+      .status(status)
+      .setHeader('Content-Type', 'text/html; charset=utf-8')
+      .send(renderMalOAuthCallbackHtml(ok, errMsg));
+  };
+
+  try {
+    const oauthError =
+      typeof req.query.error === 'string' ? req.query.error.trim() : '';
+    if (oauthError) {
+      sendHtml(400, false, `MyAnimeList denied access (${oauthError}).`);
+      return;
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const cookieNonce =
+      typeof req.cookies?.[MAL_STATE_COOKIE_NAME] === 'string'
+        ? req.cookies[MAL_STATE_COOKIE_NAME]
+        : undefined;
+
+    res.clearCookie(MAL_STATE_COOKIE_NAME, getMalCookieOptions(0));
+
+    const verified = consumeMalOAuthState(state, cookieNonce);
+    if (!code || !verified.valid) {
+      sendHtml(400, false, 'Invalid or expired MyAnimeList sign-in state.');
+      return;
+    }
+
+    const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
+    const clientSecret = (process.env['MAL_CLIENT_SECRET'] || '').trim();
+    if (!clientId) {
+      sendHtml(503, false, 'MAL_CLIENT_ID is not configured.');
+      return;
+    }
+
+    const bodyParams = new URLSearchParams({
+      client_id: clientId,
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: getMalRedirectUri(),
+      code_verifier: verified.codeVerifier,
+    });
+    if (clientSecret) {
+      bodyParams.set('client_secret', clientSecret);
+    }
+
+    const tokenRes = await fetch(MAL_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: bodyParams.toString(),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      error?: string;
+      message?: string;
+    };
+
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      console.error('MAL OAuth token exchange failed:', tokenRes.status, tokenJson.error || tokenJson.message);
+      sendHtml(401, false, 'Could not exchange MyAnimeList authorization code.');
+      return;
+    }
+
+    const meRes = await fetch(`${MAL_API_BASE}/users/@me?fields=id,name,picture`, {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    const meJson = (await meRes.json().catch(() => ({}))) as {
+      name?: string;
+      picture?: string;
+    };
+    const username = meJson.name?.trim() || 'MyAnimeList';
+    const picture =
+      meJson.picture && isSafeCoverUrl(meJson.picture) ? meJson.picture : null;
+
+    const sessionId = randomBytes(32).toString('hex');
+    const expiresInSec =
+      typeof tokenJson.expires_in === 'number' && tokenJson.expires_in > 60
+        ? tokenJson.expires_in
+        : 3600;
+    saveMalSession(sessionId, {
+      accessToken: tokenJson.access_token,
+      refreshToken: tokenJson.refresh_token ?? null,
+      tokenExpiresAt: Date.now() + expiresInSec * 1000,
+      username,
+      picture,
+    });
+
+    res.cookie(
+      MAL_SESSION_COOKIE_NAME,
+      sessionId,
+      getMalCookieOptions(7 * 24 * 60 * 60 * 1000)
+    );
+    sendHtml(200, true);
+  } catch (err) {
+    console.error('GET /auth/mal/callback error:', err);
+    sendHtml(500, false, 'Unexpected error completing MyAnimeList sign-in.');
+  }
+});
+
+app.post('/api/auth/mal/logout', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin, ALLOWED_CORS_ORIGINS)) {
+    res.status(403).json({ error: 'Invalid request origin.' });
+    return;
+  }
+  const sessionId =
+    typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[MAL_SESSION_COOKIE_NAME]
+      : undefined;
+  deleteMalSession(sessionId);
+  res.clearCookie(MAL_SESSION_COOKIE_NAME, getMalCookieOptions(0));
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/mal/sync', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin, ALLOWED_CORS_ORIGINS)) {
+    res.status(403).json({ error: 'Invalid request origin.' });
+    return;
+  }
+
+  const sessionId =
+    typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[MAL_SESSION_COOKIE_NAME]
+      : undefined;
+  const session = getMalSession(sessionId);
+  if (!session || !sessionId) {
+    res.status(401).json({ error: 'Not connected to MyAnimeList.' });
+    return;
+  }
+
+  try {
+    let accessToken = session.accessToken;
+    const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
+    const clientSecret = (process.env['MAL_CLIENT_SECRET'] || '').trim();
+
+    if (session.tokenExpiresAt - Date.now() < 60_000 && session.refreshToken && clientId) {
+      const refreshParams = new URLSearchParams({
+        client_id: clientId,
+        grant_type: 'refresh_token',
+        refresh_token: session.refreshToken,
+      });
+      if (clientSecret) refreshParams.set('client_secret', clientSecret);
+
+      const refreshRes = await fetch(MAL_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: refreshParams.toString(),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (refreshRes.ok) {
+        const refreshed = (await refreshRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
+        if (refreshed.access_token) {
+          accessToken = refreshed.access_token;
+          saveMalSession(sessionId, {
+            ...session,
+            accessToken: refreshed.access_token,
+            refreshToken: refreshed.refresh_token ?? session.refreshToken,
+            tokenExpiresAt:
+              Date.now() +
+              (typeof refreshed.expires_in === 'number' ? refreshed.expires_in : 3600) * 1000,
+          });
+        }
+      }
+    }
+
+    const fields =
+      'list_status{status,score,num_episodes_watched,start_date,finish_date,updated_at},num_episodes,start_season,start_date,genres,studios,synopsis';
+    let nextUrl: string | null = `${MAL_API_BASE}/users/@me/animelist?fields=${encodeURIComponent(fields)}&limit=1000&nsfw=true`;
+
+    const games: GameFormInput[] = [];
+    const completionDates: Record<string, string> = {};
+    let pages = 0;
+
+    while (nextUrl && pages < 5) {
+      pages += 1;
+      const parsed = new URL(nextUrl);
+      if (parsed.origin !== 'https://api.myanimelist.net') break;
+
+      const listRes = await fetch(parsed.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (listRes.status === 401) {
+        deleteMalSession(sessionId);
+        res.clearCookie(MAL_SESSION_COOKIE_NAME, getMalCookieOptions(0));
+        res.status(401).json({ error: 'MyAnimeList session expired. Please reconnect.' });
+        return;
+      }
+
+      if (!listRes.ok) {
+        res.status(502).json({ error: 'MyAnimeList API returned an error.' });
+        return;
+      }
+
+      const pageJson = (await listRes.json().catch(() => ({}))) as {
+        data?: MalV2AnimeListRow[];
+        paging?: { next?: string };
+      };
+
+      for (const row of pageJson.data ?? []) {
+        const mapped = mapMalV2RowToLibrary(row, mapAnimeGenreToLibrary, isSafeCoverUrl);
+        if (!mapped) continue;
+        games.push(mapped.item);
+        if (mapped.completedAt) {
+          completionDates[mapped.externalId.toLowerCase()] = mapped.completedAt;
+        }
+        if (games.length >= 2500) break;
+      }
+
+      if (games.length >= 2500) break;
+      nextUrl = typeof pageJson.paging?.next === 'string' ? pageJson.paging.next : null;
+    }
+
+    res.json({
+      games,
+      completionDates,
+      totalFound: games.length,
+      datedCount: Object.keys(completionDates).length,
+      username: session.username,
+    });
+  } catch (err) {
+    console.error('POST /api/auth/mal/sync error:', err);
+    res.status(500).json({ error: 'Unable to sync your MyAnimeList right now.' });
+  }
+});
+
+registerGeminiAiRoutes(app);
+
 async function startServer() {
+  const httpServer = http.createServer(app);
+
   // Serve GitHub Pages landing & interactive demo site locally at /docs
   const docsPath = path.resolve(__dirname, 'docs');
   app.use('/docs', express.static(docsPath));
@@ -3760,7 +4308,11 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3772,7 +4324,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`REPLAY server running on http://0.0.0.0:${PORT}`);
   });
 }

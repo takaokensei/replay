@@ -19,19 +19,25 @@ def main() -> None:
     required = f"{{{ANDROID_NS}}}required"
     banner = f"{{{ANDROID_NS}}}banner"
 
-    leanback_feature = next(
-        (
-            feature
-            for feature in root.findall("uses-feature")
-            if feature.get(uses_feature) == "android.software.leanback"
-        ),
-        None,
-    )
-    if leanback_feature is None:
-        leanback_feature = ET.Element("uses-feature")
-        root.insert(0, leanback_feature)
-    leanback_feature.set(uses_feature, "android.software.leanback")
-    leanback_feature.set(required, "false")
+    optional_features = [
+        "android.software.leanback",
+        "android.hardware.touchscreen",
+        "android.hardware.gamepad",
+    ]
+    for feature_name in optional_features:
+        feature_node = next(
+            (
+                feature
+                for feature in root.findall("uses-feature")
+                if feature.get(uses_feature) == feature_name
+            ),
+            None,
+        )
+        if feature_node is None:
+            feature_node = ET.Element("uses-feature")
+            root.insert(0, feature_node)
+        feature_node.set(uses_feature, feature_name)
+        feature_node.set(required, "false")
 
     application = root.find("application")
     if application is None:

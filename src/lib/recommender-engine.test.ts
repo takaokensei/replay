@@ -1,0 +1,238 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { GameItem } from './games-logic.ts';
+import {
+  buildHardExclusionIndex,
+  buildHierarchicalTasteProfile,
+  parseNegativeConstraintsFromPrompt,
+  scoreAndFilterCandidates,
+  verifyZeroRepeatRecommendations,
+  type AnimeCandidate,
+} from './recommender-engine.ts';
+
+function makeAnime(overrides: Partial<GameItem>): GameItem {
+  return {
+    id: overrides.id ?? 1,
+    mediaType: 'anime',
+    title: overrides.title ?? 'Steins;Gate',
+    developer: overrides.developer ?? 'White Fox',
+    platform: 'MyAnimeList',
+    genre: overrides.genre ?? 'Ficção Científica',
+    releaseYear: overrides.releaseYear ?? 2011,
+    status: overrides.status ?? 'completed',
+    rating: overrides.rating ?? null,
+    hoursPlayed: 0,
+    isFavorite: overrides.isFavorite ?? false,
+    coverUrl: overrides.coverUrl ?? null,
+    accentTone: overrides.accentTone ?? 'slate',
+    summary: overrides.summary ?? '',
+    notes: '',
+    sessions: overrides.sessions ?? [],
+    goals: overrides.goals ?? [],
+    achievements: overrides.achievements ?? [],
+    externalId: overrides.externalId ?? null,
+    createdAt: overrides.createdAt ?? '2025-01-01T00:00:00.000Z',
+    updatedAt: overrides.updatedAt ?? '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+test('buildHardExclusionIndex blocks exact MAL/AniList IDs, titles, franchise roots, and feedback items', () => {
+  const library: GameItem[] = [
+    makeAnime({ id: 1, title: 'Attack on Titan', externalId: 'mal:16498', status: 'completed' }),
+    makeAnime({ id: 2, title: 'Bleach', externalId: '269', status: 'completed' }),
+    makeAnime({ id: 3, title: 'Sword Art Online', externalId: 'mal:11757', status: 'dropped' }),
+  ];
+
+  const exclusion = buildHardExclusionIndex(library, [
+    {
+      anilistId: 99999,
+      malId: 55555,
+      title: 'Monster',
+      reason: 'already_watched',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ]);
+
+  assert.equal(exclusion.malIds.has(16498), true);
+  assert.equal(exclusion.malIds.has(11757), true);
+  assert.equal(exclusion.anilistIds.has(99999), true);
+  assert.equal(exclusion.franchiseRoots.has('attack on titan'), true);
+});
+
+test('scoreAndFilterCandidates mathematically blocks watched titles, franchise sequels, and negative prompt tags', () => {
+  const library: GameItem[] = [
+    makeAnime({
+      id: 1,
+      title: 'Steins;Gate',
+      externalId: 'mal:9253',
+      genre: 'Ficção Científica',
+      developer: 'White Fox',
+      isFavorite: true,
+      rating: 5,
+    }),
+    makeAnime({
+      id: 2,
+      title: 'Attack on Titan',
+      externalId: '16498',
+      genre: 'Ação',
+      status: 'completed',
+    }),
+    makeAnime({
+      id: 3,
+      title: 'Generic Isekai',
+      externalId: 'mal:99001',
+      genre: 'Fantasia',
+      status: 'dropped',
+      rating: 1,
+    }),
+  ];
+
+  const exclusion = buildHardExclusionIndex(library);
+  const franchiseBlockedIds = new Set<number>([30484, 25777]); // Steins;Gate 0 + AoT S2
+  const profile = buildHierarchicalTasteProfile(library);
+  const constraints = parseNegativeConstraintsFromPrompt(
+    'Quero suspense psicológico curto, sem isekai e sem ecchi',
+    'custom'
+  );
+
+  const candidates: AnimeCandidate[] = [
+    {
+      anilistId: 30484,
+      malId: 30484,
+      title: 'Steins;Gate 0',
+      coverUrl: 'https://example.com/sg0.jpg',
+      genres: ['Sci-Fi', 'Thriller'],
+      tags: [{ name: 'Time Manipulation', rank: 95 }],
+      studios: ['White Fox'],
+      synopsis: 'Sequel',
+      episodes: 23,
+      averageScore: 84,
+      popularity: 200000,
+      graphVoteWeight: 20,
+      recommendedBySeeds: ['Steins;Gate'],
+      source: 'graph',
+    },
+    {
+      anilistId: 1001,
+      malId: 1001,
+      title: 'Attack on Titan Season 3',
+      coverUrl: 'https://example.com/aot3.jpg',
+      genres: ['Action'],
+      tags: [],
+      studios: ['Wit Studio'],
+      synopsis: 'Sequel caught by franchise root too',
+      episodes: 12,
+      averageScore: 86,
+      popularity: 300000,
+      graphVoteWeight: 18,
+      recommendedBySeeds: ['Attack on Titan'],
+      source: 'graph',
+    },
+    {
+      anilistId: 2002,
+      malId: 2002,
+      title: 'Overpowered in Another World',
+      coverUrl: 'https://example.com/isekai.jpg',
+      genres: ['Fantasy', 'Ecchi'],
+      tags: [{ name: 'Isekai', rank: 96 }],
+      studios: ['Studio X'],
+      synopsis: 'Blocked by negative prompt constraints',
+      episodes: 12,
+      averageScore: 72,
+      popularity: 120000,
+      graphVoteWeight: 5,
+      recommendedBySeeds: [],
+      source: 'discovery',
+    },
+    {
+      anilistId: 3003,
+      malId: 3003,
+      title: 'ID:INVADED',
+      coverUrl: 'https://example.com/id.jpg',
+      genres: ['Sci-Fi', 'Mystery', 'Psychological'],
+      tags: [{ name: 'Detective', rank: 88 }],
+      studios: ['NAZ'],
+      synopsis: 'Unseen short sci-fi mystery',
+      episodes: 13,
+      averageScore: 78,
+      popularity: 95000,
+      graphVoteWeight: 12,
+      recommendedBySeeds: ['Steins;Gate'],
+      source: 'graph',
+    },
+  ];
+
+  const scored = scoreAndFilterCandidates(
+    candidates,
+    exclusion,
+    franchiseBlockedIds,
+    profile,
+    constraints
+  );
+
+  assert.equal(scored.length, 1);
+  assert.equal(scored[0].title, 'ID:INVADED');
+});
+
+test('verifyZeroRepeatRecommendations strips hallucinated or blocked IDs returned by LLM', () => {
+  const library: GameItem[] = [
+    makeAnime({ id: 1, title: 'Death Note', externalId: 'mal:1535', status: 'completed' }),
+  ];
+  const exclusion = buildHardExclusionIndex(library);
+  const franchiseBlockedIds = new Set<number>([1535]);
+
+  const validCandidate: AnimeCandidate = {
+    anilistId: 5005,
+    malId: 5005,
+    title: 'Odd Taxi',
+    coverUrl: 'https://example.com/oddtaxi.jpg',
+    genres: ['Mystery', 'Drama'],
+    tags: [{ name: 'Ensemble Cast', rank: 90 }],
+    studios: ['OLM'],
+    synopsis: 'Tightly plotted mystery',
+    episodes: 13,
+    averageScore: 86,
+    popularity: 110000,
+    graphVoteWeight: 9,
+    recommendedBySeeds: ['Death Note'],
+    source: 'graph',
+  };
+
+  const allowedMap = new Map([[5005, { ...validCandidate, hybridScore: 74 }]]);
+  const verified = verifyZeroRepeatRecommendations(
+    [
+      {
+        anilistId: 1535, // Watched / not in allowedMap -> must be stripped!
+        matchScore: 99,
+        headline: 'Leak attempt',
+        whyItFits: 'Should never appear',
+        connectedTo: [],
+        vibeTags: [],
+      },
+      {
+        anilistId: 999999, // Hallucinated ID -> must be stripped!
+        matchScore: 95,
+        headline: 'Hallucination',
+        whyItFits: 'Should never appear',
+        connectedTo: [],
+        vibeTags: [],
+      },
+      {
+        anilistId: 5005,
+        matchScore: 94,
+        headline: 'Mistério cirúrgico sem gordura',
+        whyItFits: 'Conecta cada personagem com a mesma precisão narrativa de thrillers clássicos.',
+        connectedTo: ['Death Note'],
+        vibeTags: ['Mistério', '13 eps'],
+      },
+    ],
+    allowedMap,
+    exclusion,
+    franchiseBlockedIds
+  );
+
+  assert.equal(verified.length, 1);
+  assert.equal(verified[0].anilistId, 5005);
+  assert.equal(verified[0].title, 'Odd Taxi');
+});

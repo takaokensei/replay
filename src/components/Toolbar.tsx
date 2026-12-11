@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   Check,
   ChevronLeft,
+  Compass,
   EyeOff,
   Folder,
   Gamepad2,
@@ -32,6 +33,8 @@ import {
 import type { User } from 'firebase/auth';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
 import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import { PWAInstallMenuItem } from '@/src/components/PWAInstallButton';
+import { formatPlatformShortcut } from '@/src/lib/api';
 import type { UserProfile } from '@/src/lib/profiles';
 import {
   DropdownMenu,
@@ -56,7 +59,13 @@ import type {
   UnifiedSearchResults,
 } from '@/src/lib/unified-search';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_EASE, APPLE_SPRING, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
+import {
+  APPLE_EASE,
+  APPLE_SPRING,
+  APPLE_SPRING_SNAPPY,
+  computeScrollEdgeProgress,
+  getScrollEdgeRange,
+} from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
 
@@ -80,6 +89,7 @@ interface ToolbarProps {
   activeProfile: UserProfile;
   onOpenProfileSwitcher: () => void;
   onOpenProfilePreferences: () => void;
+  onOpenOnboarding?: () => void;
   theme: ThemeMode;
   onToggleTheme: (origin?: ThemeTransitionOrigin) => void;
   reduceTransparency: boolean;
@@ -100,6 +110,7 @@ interface ToolbarProps {
   onCheckForUpdates?: () => void;
   unifiedSearchResults?: UnifiedSearchResults;
   onSelectSearchHit?: (hit: UnifiedSearchHit) => void;
+  onOpenSpotlight?: () => void;
 }
 
 export function Toolbar({
@@ -120,6 +131,7 @@ export function Toolbar({
   activeProfile,
   onOpenProfileSwitcher,
   onOpenProfilePreferences,
+  onOpenOnboarding,
   theme,
   onToggleTheme,
   reduceTransparency,
@@ -140,14 +152,15 @@ export function Toolbar({
   onCheckForUpdates,
   unifiedSearchResults,
   onSelectSearchHit,
+  onOpenSpotlight,
 }: ToolbarProps) {
   const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
     useI18n();
   const isPt = locale === 'pt-BR';
-  const [detailScrolled, setDetailScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHitIndex, setActiveHitIndex] = useState(0);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollEdgeRef = useRef<HTMLDivElement | null>(null);
 
   const flatHits = unifiedSearchResults?.flat ?? [];
   const showSearchPopover =
@@ -174,28 +187,62 @@ export function Toolbar({
     return () => window.removeEventListener('mousedown', handlePointerDown);
   }, [searchOpen]);
 
-  // Apple HIG Liquid Glass Scroll Edge Effect: keep detail/profile header pure over hero at y=0,
-  // and fade in a calm top scrim once scrolling past the hero banner so pills never collide with content.
+  // Apple HIG Liquid Glass Scroll Edge Effect (ScrollEdgeEffectStyle.soft):
+  // Continuously maps primary vertical scroll to smoothstep opacity via direct DOM ref
+  // (0 React re-renders per scroll frame; ignores horizontal carousels, menus, and sidebars).
   useEffect(() => {
-    if (!selectedGame && !profileOpen) {
-      setDetailScrolled(false);
-      return;
-    }
-    const readScroll = () => {
-      const top =
+    const mode = selectedGame ? 'detail' : profileOpen ? 'profile' : 'library';
+    const { startPx, endPx } = getScrollEdgeRange(mode);
+    const customScroller = document.querySelector<HTMLElement>(
+      '[data-replay-scroll-container="true"]'
+    );
+    let rafId: number | null = null;
+
+    const applyEdgeOpacity = () => {
+      rafId = null;
+      const el = scrollEdgeRef.current;
+      if (!el) return;
+      const winTop =
         window.scrollY ||
         document.documentElement.scrollTop ||
         document.body.scrollTop ||
         0;
-      setDetailScrolled(top > 92);
+      const customTop = customScroller ? customScroller.scrollTop : 0;
+      const scrollTop = Math.max(winTop, customTop);
+      const progress = computeScrollEdgeProgress(scrollTop, startPx, endPx);
+      el.style.opacity = String(progress);
+      el.dataset.scrollProgress = String(progress);
     };
-    readScroll();
-    window.addEventListener('scroll', readScroll, { passive: true });
-    return () => window.removeEventListener('scroll', readScroll);
+
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(applyEdgeOpacity);
+    };
+
+    applyEdgeOpacity();
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    customScroller?.addEventListener('scroll', scheduleSync, { passive: true });
+
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('resize', scheduleSync);
+      customScroller?.removeEventListener('scroll', scheduleSync);
+    };
   }, [selectedGame, profileOpen]);
 
   const collectionLabels =
     activeMediaType === 'anime' ? t.animeCollections : t.collections;
+  const spotlightShortcut = formatPlatformShortcut({ key: 'K', mod: true });
+  const sidebarShortcut = formatPlatformShortcut({ key: '\\', mod: true });
+  const profileSwitcherShortcut = formatPlatformShortcut({
+    key: 'P',
+    mod: true,
+    shift: true,
+  });
 
   const renderAccountMenu = () => (
     <DropdownMenu>
@@ -241,7 +288,7 @@ export function Toolbar({
             {isPt ? 'Trocar perfil…' : 'Switch Profile…'}
           </span>
           <span className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
-            ⌘⇧P
+            {profileSwitcherShortcut}
           </span>
         </DropdownMenuItem>
 
@@ -254,6 +301,22 @@ export function Toolbar({
             {isPt ? 'Preferências e Streaming…' : 'Streaming & Preferences…'}
           </span>
         </DropdownMenuItem>
+
+        {onOpenOnboarding && (
+          <DropdownMenuItem
+            data-testid="menu-open-onboarding"
+            onSelect={onOpenOnboarding}
+          >
+            <Compass className="h-4 w-4" />
+            <span>
+              {locale === 'pt-BR'
+                ? 'Guia de boas-vindas…'
+                : locale === 'ja'
+                  ? '初期設定ガイド…'
+                  : 'Welcome Guide…'}
+            </span>
+          </DropdownMenuItem>
+        )}
 
         <DropdownMenuItem
           data-testid="menu-view-profile"
@@ -355,6 +418,8 @@ export function Toolbar({
           </DropdownMenuItem>
         )}
 
+        <PWAInstallMenuItem />
+
         {!authLoading && (
           <>
             <DropdownMenuSeparator />
@@ -380,15 +445,11 @@ export function Toolbar({
     return (
       <header className="sticky top-0 z-30 -mb-[72px] min-h-[72px] pt-[env(safe-area-inset-top,0px)] pointer-events-none">
         <div
+          ref={scrollEdgeRef}
           aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-x-0 top-0 h-[84px] transition-opacity duration-200 ease-out',
-            detailScrolled ? 'opacity-100' : 'opacity-0'
-          )}
-          style={{
-            background:
-              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 95%, transparent) 66%, transparent 100%)',
-          }}
+          data-testid="toolbar-scroll-edge"
+          style={{ opacity: 0 }}
+          className="replay-scroll-edge-blur pointer-events-none absolute inset-x-0 top-0 h-[84px] sm:h-[90px]"
         />
         <div
           data-tauri-drag-region
@@ -400,14 +461,14 @@ export function Toolbar({
                 <motion.button
                   key="expand-sidebar-detail"
                   type="button"
-                  initial={{ opacity: 0, scale: 0.9 }}
+                  initial={{ opacity: 0, scale: 0.96 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ duration: 0.18, ease: APPLE_EASE }}
-                  whileTap={{ scale: 0.94 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.15, ease: APPLE_EASE }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
-                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
                   className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
@@ -535,15 +596,11 @@ export function Toolbar({
     return (
       <header className="sticky top-0 z-30 -mb-[72px] min-h-[72px] pt-[env(safe-area-inset-top,0px)] pointer-events-none">
         <div
+          ref={scrollEdgeRef}
           aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-x-0 top-0 h-[84px] transition-opacity duration-200 ease-out',
-            detailScrolled ? 'opacity-100' : 'opacity-0'
-          )}
-          style={{
-            background:
-              'linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 95%, transparent) 66%, transparent 100%)',
-          }}
+          data-testid="toolbar-scroll-edge"
+          style={{ opacity: 0 }}
+          className="replay-scroll-edge-blur pointer-events-none absolute inset-x-0 top-0 h-[84px] sm:h-[90px]"
         />
         <div
           data-tauri-drag-region
@@ -555,14 +612,14 @@ export function Toolbar({
                 <motion.button
                   key="expand-sidebar-profile"
                   type="button"
-                  initial={{ opacity: 0, scale: 0.9 }}
+                  initial={{ opacity: 0, scale: 0.96 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ duration: 0.18, ease: APPLE_EASE }}
-                  whileTap={{ scale: 0.94 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.15, ease: APPLE_EASE }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
-                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
                   className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
@@ -592,10 +649,17 @@ export function Toolbar({
 
   // Library View: Borderless Floating macOS Tahoe Liquid Glass Capsules (Finder / Apple Music)
   return (
-    <header className="replay-toolbar-scrim sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)]">
+    <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top,0px)]">
+      <div
+        ref={scrollEdgeRef}
+        aria-hidden="true"
+        data-testid="toolbar-scroll-edge"
+        style={{ opacity: 0 }}
+        className="replay-scroll-edge-blur pointer-events-none absolute inset-x-0 top-0 h-[84px] lg:h-[92px]"
+      />
       <div
         data-tauri-drag-region
-        className="mx-auto flex h-[62px] lg:h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-8"
+        className="relative z-10 mx-auto flex h-[62px] lg:h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-8"
       >
         {/* Left: Collapsed Sidebar Glass Pill (Desktop) or Brand + Collection (Mobile) */}
         <div className="flex items-center gap-2.5 min-w-0">
@@ -603,10 +667,10 @@ export function Toolbar({
             {sidebarCollapsed && (
               <motion.div
                 key="collapsed-brand-pill"
-                initial={{ opacity: 0, scale: 0.94 }}
+                initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.94 }}
-                transition={{ duration: 0.18, ease: APPLE_EASE }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.15, ease: APPLE_EASE }}
                 className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-1.5 rounded-full pl-1.5 pr-3 shrink-0"
               >
                 <motion.button
@@ -614,7 +678,7 @@ export function Toolbar({
                   whileTap={{ scale: 0.92 }}
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
-                  title={`${t.sidebar.expandSidebar} (⌘\\)`}
+                  title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
                   className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
@@ -630,7 +694,7 @@ export function Toolbar({
           {/* Mobile Title + Compact Media Switcher */}
           <div className="flex items-center gap-2 lg:hidden min-w-0">
             <ReplayLogo size={26} />
-            <span className="apple-display truncate text-[16.5px] font-semibold text-[var(--text-primary)]">
+            <span className="apple-display truncate whitespace-nowrap text-[15.5px] sm:text-[16.5px] font-semibold text-[var(--text-primary)]">
               {collectionLabels[activeCollection]}
             </span>
             <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums shrink-0">
@@ -648,13 +712,13 @@ export function Toolbar({
                 aria-label={t.media.games}
                 onClick={() => onSelectMediaType('game')}
                 className={cn(
-                  'inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  'inline-flex h-8 w-9 items-center justify-center rounded-full transition-colors cursor-pointer',
                   activeMediaType === 'game'
                     ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
                     : 'text-[var(--text-tertiary)]'
                 )}
               >
-                <Gamepad2 className="h-3.5 w-3.5" />
+                <Gamepad2 className="h-4 w-4" />
               </button>
               <button
                 type="button"
@@ -663,13 +727,13 @@ export function Toolbar({
                 aria-label={t.media.anime}
                 onClick={() => onSelectMediaType('anime')}
                 className={cn(
-                  'inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  'inline-flex h-8 w-9 items-center justify-center rounded-full transition-colors cursor-pointer',
                   activeMediaType === 'anime'
                     ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
                     : 'text-[var(--text-tertiary)]'
                 )}
               >
-                <Tv className="h-3.5 w-3.5" />
+                <Tv className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -783,7 +847,7 @@ export function Toolbar({
                   : t.toolbar.searchPlaceholder
               }
               aria-label={t.toolbar.searchAria}
-              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-11 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
+              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-[68px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button
@@ -797,12 +861,31 @@ export function Toolbar({
               >
                 <X className="h-3 w-3" strokeWidth={2.3} />
               </button>
+            ) : onOpenSpotlight ? (
+              <button
+                type="button"
+                onClick={onOpenSpotlight}
+                data-testid="toolbar-spotlight-trigger"
+                aria-label={
+                  isPt
+                    ? `Abrir busca rápida Spotlight (${spotlightShortcut})`
+                    : `Open Spotlight Quick Search (${spotlightShortcut})`
+                }
+                title={
+                  isPt
+                    ? `Busca rápida Spotlight (${spotlightShortcut})`
+                    : `Spotlight Quick Search (${spotlightShortcut})`
+                }
+                className="absolute right-2.5 top-1/2 z-10 -translate-y-1/2 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                {spotlightShortcut}
+              </button>
             ) : (
               <kbd
                 aria-hidden="true"
                 className="pointer-events-none absolute right-3.5 top-1/2 z-10 -translate-y-1/2 text-[11px] font-medium text-[var(--text-tertiary)] select-none"
               >
-                ⌘K
+                {spotlightShortcut}
               </kbd>
             )}
 
@@ -816,7 +899,7 @@ export function Toolbar({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -3, scale: 0.99 }}
                   transition={{ duration: 0.16, ease: APPLE_EASE }}
-                  className="replay-glass-popover absolute right-0 top-[calc(100%+8px)] z-50 w-[340px] sm:w-[376px] max-h-[420px] overflow-y-auto rounded-[16px] p-1.5"
+                  className="replay-glass-popover replay-popover-scroll absolute right-0 top-[calc(100%+8px)] z-50 w-[340px] sm:w-[376px] max-h-[420px] overflow-y-auto overscroll-contain rounded-[16px] p-1.5"
                 >
                   {unifiedSearchResults.titles.length > 0 && (
                     <div className="py-1">
@@ -1003,6 +1086,19 @@ export function Toolbar({
               )}
             </AnimatePresence>
           </div>
+
+          {/* Tablet Spotlight Quick Search trigger (phones use the Spotlight button inside mobile search bar) */}
+          {onOpenSpotlight && (
+            <button
+              type="button"
+              onClick={onOpenSpotlight}
+              data-testid="tablet-spotlight-trigger"
+              aria-label={isPt ? 'Abrir busca rápida Spotlight' : 'Open Spotlight Quick Search'}
+              className="replay-glass-pill-interactive hidden sm:inline-flex md:hidden h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 active:scale-95 cursor-pointer"
+            >
+              <Search className="h-4 w-4" strokeWidth={2} />
+            </button>
+          )}
 
           {/* Luminous Apple Blue Primary Action Capsule */}
           <motion.button

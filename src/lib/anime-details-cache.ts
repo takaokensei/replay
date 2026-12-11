@@ -532,3 +532,65 @@ export async function fetchAnimeCharacterDetailsCached(
     return null;
   }
 }
+
+export interface NextAiringInfo {
+  airingAt: number;
+  episode: number;
+}
+
+const airingBatchCache = new Map<string, { info: NextAiringInfo | null; expiresAt: number }>();
+
+export async function fetchAnimeAiringBatch(
+  malIds: string[],
+  fetcher: typeof fetch = fetch
+): Promise<Record<string, NextAiringInfo>> {
+  const now = Date.now();
+  const result: Record<string, NextAiringInfo> = {};
+  const missing: number[] = [];
+
+  for (const rawId of malIds) {
+    const num = Number(rawId);
+    if (!Number.isInteger(num) || num <= 0) continue;
+    const key = String(num);
+    const hit = airingBatchCache.get(key);
+    if (hit && hit.expiresAt > now) {
+      if (hit.info && hit.info.airingAt * 1000 > now) {
+        result[key] = hit.info;
+      }
+    } else if (!missing.includes(num)) {
+      missing.push(num);
+    }
+  }
+
+  if (missing.length > 0) {
+    try {
+      const res = await fetcher(buildApiUrl('/api/anime/airing'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ malIds: missing.slice(0, 30) }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          airing?: Record<string, NextAiringInfo>;
+        };
+        const returned = data.airing ?? {};
+        for (const id of missing.slice(0, 30)) {
+          const key = String(id);
+          const info = returned[key] ?? null;
+          airingBatchCache.set(key, {
+            info,
+            expiresAt: now + (info ? 15 * 60_000 : 30 * 60_000),
+          });
+          if (info && info.airingAt * 1000 > now) {
+            result[key] = info;
+          }
+        }
+      }
+    } catch {
+      // Graceful offline fallback
+    }
+  }
+
+  return result;
+}
+

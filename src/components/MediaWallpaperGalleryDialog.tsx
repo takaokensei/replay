@@ -302,7 +302,7 @@ export function MediaWallpaperGalleryDialog({
                 : 'Paste a wallpaper image URL (https://...)'
             }
             data-testid="wallpaper-custom-url-input"
-            className="h-9 min-w-[220px] flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:outline-none"
+            className="h-9 min-w-[220px] flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
           />
           <Button
             type="submit"

@@ -6,6 +6,7 @@ import {
   computeDiceSimilarity,
   extractSeasonNumber,
   matchAnimeToIndexedDriveFolderDetailed,
+  resolveDriveMatchesForLibrary,
 } from './drive-indexer';
 import {
   computeCollectionCounts,
@@ -58,64 +59,39 @@ test('computeDiceSimilarity tolerates romanization spelling differences', () => 
 });
 
 test('matchAnimeToIndexedDriveFolderDetailed matches English aliases, romanization diffs, and guards seasons', () => {
+  const folder = (id: string, name: string) => ({
+    id,
+    name,
+    mimeType: 'application/vnd.google-apps.folder',
+    isFolder: true,
+    sizeBytes: null,
+    modifiedTime: null,
+    thumbnailUrl: null,
+    webViewLink: null,
+    episodeNumber: null,
+  });
+
   const snapshot = buildDriveIndexSnapshot('root-1', 'Animes', [
-    {
-      id: 'f-bisque',
-      name: 'My Dress-Up Darling (1080p) Dual Audio',
-      mimeType: 'application/vnd.google-apps.folder',
-      isFolder: true,
-      sizeBytes: null,
-      modifiedTime: null,
-      thumbnailUrl: null,
-      webViewLink: null,
-      episodeNumber: null,
-    },
-    {
-      id: 'f-aot',
-      name: '[SubsPlease] Shingeki no Kyoujin',
-      mimeType: 'application/vnd.google-apps.folder',
-      isFolder: true,
-      sizeBytes: null,
-      modifiedTime: null,
-      thumbnailUrl: null,
-      webViewLink: null,
-      episodeNumber: null,
-    },
-    {
-      id: 'f-spy-s1',
-      name: 'Spy x Family',
-      mimeType: 'application/vnd.google-apps.folder',
-      isFolder: true,
-      sizeBytes: null,
-      modifiedTime: null,
-      thumbnailUrl: null,
-      webViewLink: null,
-      episodeNumber: null,
-    },
-    {
-      id: 'f-spy-s2',
-      name: 'Spy x Family Season 2',
-      mimeType: 'application/vnd.google-apps.folder',
-      isFolder: true,
-      sizeBytes: null,
-      modifiedTime: null,
-      thumbnailUrl: null,
-      webViewLink: null,
-      episodeNumber: null,
-    },
-    {
-      id: 'f-frieren',
-      name: 'Frieren',
-      mimeType: 'application/vnd.google-apps.folder',
-      isFolder: true,
-      sizeBytes: null,
-      modifiedTime: null,
-      thumbnailUrl: null,
-      webViewLink: null,
-      episodeNumber: null,
-    },
+    folder('f-bisque', 'My Dress-Up Darling (1080p) Dual Audio'),
+    folder('f-aot', '[SubsPlease] Shingeki no Kyoujin'),
+    folder('f-spy-s1', 'Spy x Family'),
+    folder('f-spy-s2', 'Spy x Family Season 2'),
+    folder('f-frieren', 'Frieren'),
+    folder('f-steins', 'Steins;Gate'),
+    folder('f-tasogare', 'Tasogare Otome x Amnesia'),
+    folder('f-slime', 'Tensei Shitara Slime Datta Ken'),
+    folder('f-konosuba', 'Kono Subarashii Sekai ni Shukufuku wo'),
+    folder('f-util', 'Legendas'),
+    folder('f-year', '2024'),
   ]);
 
+  // Utility & year folders are excluded from index
+  assert.equal(
+    snapshot.folders.some((f) => f.id === 'f-util' || f.id === 'f-year'),
+    false
+  );
+
+  // True positives
   const bisque = matchAnimeToIndexedDriveFolderDetailed(
     'Sono Bisque Doll wa Koi wo Suru',
     snapshot
@@ -141,11 +117,80 @@ test('matchAnimeToIndexedDriveFolderDetailed matches English aliases, romanizati
   );
   assert.equal(frieren?.source.id, 'f-frieren');
 
-  const unrelated = matchAnimeToIndexedDriveFolderDetailed(
-    'Cowboy Bebop',
-    snapshot
+  // Strict false-positive guards (common issues in real 600+ anime MAL libraries)
+  assert.equal(matchAnimeToIndexedDriveFolderDetailed('Cowboy Bebop', snapshot), null);
+  assert.equal(matchAnimeToIndexedDriveFolderDetailed('Gate', snapshot), null);
+  assert.equal(matchAnimeToIndexedDriveFolderDetailed('Amnesia', snapshot), null);
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Tensei Shitara Ken Deshita', snapshot),
+    null
   );
-  assert.equal(unrelated, null);
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Kono Sekai wa Fukanzen Sugiru', snapshot),
+    null
+  );
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Spy x Family Part 2', snapshot),
+    null
+  );
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Spy x Family Movie: Code White', snapshot),
+    null
+  );
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Sousou no Frieren: Mini Anime', snapshot),
+    null
+  );
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Shingeki no Kyojin: The Final Season', snapshot),
+    null
+  );
+  assert.equal(
+    matchAnimeToIndexedDriveFolderDetailed('Shingeki no Kyojin Season 3', snapshot),
+    null
+  );
+});
+
+test('resolveDriveMatchesForLibrary enforces global 1-to-1 folder matching without fan-out', () => {
+  const snapshot = buildDriveIndexSnapshot('root-1', 'Animes', [
+    {
+      id: 'f-frieren',
+      name: 'Sousou no Frieren',
+      mimeType: 'application/vnd.google-apps.folder',
+      isFolder: true,
+      sizeBytes: null,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: null,
+    },
+    {
+      id: 'f-spy',
+      name: 'Spy x Family',
+      mimeType: 'application/vnd.google-apps.folder',
+      isFolder: true,
+      sizeBytes: null,
+      modifiedTime: null,
+      thumbnailUrl: null,
+      webViewLink: null,
+      episodeNumber: null,
+    },
+  ]);
+
+  const library = [
+    { id: 1, title: 'Sousou no Frieren', externalId: 'mal:52991' },
+    { id: 2, title: 'Sousou no Frieren: Mini Anime', externalId: 'mal:56805' },
+    { id: 3, title: 'Spy x Family', externalId: 'mal:50265' },
+    { id: 4, title: 'Spy x Family Part 2', externalId: 'mal:50602' },
+    { id: 5, title: 'Spy x Family Season 2', externalId: 'mal:53887' },
+    { id: 6, title: 'Spy x Family Movie: Code White', externalId: 'mal:53888' },
+    { id: 7, title: 'Amnesia', externalId: 'mal:15085' },
+  ];
+
+  const resolved = resolveDriveMatchesForLibrary(library, snapshot);
+  assert.deepEqual([...resolved.keys()].sort((a, b) => a - b), [1, 3]);
+  assert.equal(resolved.get(1)?.folderId, 'f-frieren');
+  assert.equal(resolved.get(3)?.folderId, 'f-spy');
 });
 
 test('filterAndSortGames and computeCollectionCounts support In Drive streaming collection', () => {

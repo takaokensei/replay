@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildApiUrl,
   detectAppPlatform,
+  detectOperatingSystem,
+  formatPlatformShortcut,
+  isAndroidTvDevice,
+  isAppleOperatingSystem,
   isTauriRuntime,
   normalizeApiBaseUrl,
   parseAllowedCorsOrigins,
@@ -148,3 +152,103 @@ test('shouldDefaultReducedTransparency activates on <=4GB RAM devices and Linux 
     false
   );
 });
+
+test('detectOperatingSystem and formatPlatformShortcut adapt cleanly across macOS, Windows, Linux, and Android', () => {
+  const mac = {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)',
+    platform: 'MacIntel',
+  };
+  const win = {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+  };
+  const linux = {
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+    platform: 'Linux x86_64',
+  };
+  const android = {
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile',
+    platform: 'Linux armv8l',
+  };
+
+  assert.equal(detectOperatingSystem(mac), 'macos');
+  assert.equal(detectOperatingSystem(win), 'windows');
+  assert.equal(detectOperatingSystem(linux), 'linux');
+  assert.equal(detectOperatingSystem(android), 'android');
+  assert.equal(isAppleOperatingSystem(mac), true);
+  assert.equal(isAppleOperatingSystem(win), false);
+  assert.equal(isAppleOperatingSystem(linux), false);
+
+  assert.equal(formatPlatformShortcut({ key: 'K', mod: true }, mac), '⌘K');
+  assert.equal(formatPlatformShortcut({ key: '\\', mod: true }, mac), '⌘\\');
+  assert.equal(
+    formatPlatformShortcut({ key: 'P', mod: true, shift: true }, mac),
+    '⌘⇧P'
+  );
+
+  assert.equal(formatPlatformShortcut({ key: 'K', mod: true }, win), 'Ctrl+K');
+  assert.equal(formatPlatformShortcut({ key: '\\', mod: true }, linux), 'Ctrl+\\');
+  assert.equal(
+    formatPlatformShortcut({ key: 'P', mod: true, shift: true }, linux),
+    'Ctrl+Shift+P'
+  );
+});
+
+test('isAndroidTvDevice identifies Android TV, Shield, Bravia, Fire TV, Google TV, non-touch TV boxes, and ?tv=1', () => {
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 12; SHIELD Android TV)',
+      search: '',
+    }),
+    true
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 11; BRAVIA 4K VH2)',
+      search: '',
+    }),
+    true
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 9; AFTMM Build/NS6296)',
+      search: '',
+    }),
+    true
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 12; TV Box)',
+      search: '',
+      maxTouchPoints: 0,
+      screenWidth: 1920,
+      screenHeight: 1080,
+    }),
+    true
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+      search: '?tv=1',
+    }),
+    true
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 12; SHIELD Android TV)',
+      search: '?tv=0',
+    }),
+    false
+  );
+  assert.equal(
+    isAndroidTvDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile',
+      search: '',
+      maxTouchPoints: 5,
+      screenWidth: 412,
+      screenHeight: 915,
+    }),
+    false
+  );
+});
+

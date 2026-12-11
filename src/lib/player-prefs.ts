@@ -36,6 +36,10 @@ export type SubtitleBottomPosition = (typeof SUBTITLE_POSITION_OPTIONS)[number];
 export const VIDEO_FIT_OPTIONS = ['contain', 'cover'] as const;
 export type VideoFitMode = (typeof VIDEO_FIT_OPTIONS)[number];
 
+export const SUBTITLE_TRANSLATION_MODE_OPTIONS = ['smart', 'fast', 'off'] as const;
+export type SubtitleTranslationMode =
+  (typeof SUBTITLE_TRANSLATION_MODE_OPTIONS)[number];
+
 export interface PlayerPreferences {
   volume: number;
   muted: boolean;
@@ -50,6 +54,8 @@ export interface PlayerPreferences {
   videoFitMode: VideoFitMode;
   preferredAudioLang: string;
   preferredSubtitleLang: string;
+  autoTranslateSubtitles: boolean;
+  subtitleTranslationMode: SubtitleTranslationMode;
 }
 
 export interface EpisodeResumeEntry {
@@ -93,6 +99,8 @@ export const DEFAULT_PLAYER_PREFERENCES: PlayerPreferences = {
   videoFitMode: 'contain',
   preferredAudioLang: 'auto',
   preferredSubtitleLang: 'auto',
+  autoTranslateSubtitles: true,
+  subtitleTranslationMode: 'smart',
 };
 
 export const SUBTITLE_FONT_CSS_MAP: Record<SubtitleFontFamily, string> = {
@@ -185,6 +193,16 @@ export function sanitizePlayerPreferences(
     ? (rawFitMode as VideoFitMode)
     : DEFAULT_PLAYER_PREFERENCES.videoFitMode;
 
+  const rawTransMode =
+    typeof obj.subtitleTranslationMode === 'string'
+      ? obj.subtitleTranslationMode
+      : '';
+  const subtitleTranslationMode = (
+    SUBTITLE_TRANSLATION_MODE_OPTIONS as readonly string[]
+  ).includes(rawTransMode)
+    ? (rawTransMode as SubtitleTranslationMode)
+    : DEFAULT_PLAYER_PREFERENCES.subtitleTranslationMode;
+
   return {
     volume:
       typeof obj.volume === 'number'
@@ -214,6 +232,11 @@ export function sanitizePlayerPreferences(
       typeof obj.preferredSubtitleLang === 'string' && obj.preferredSubtitleLang.trim()
         ? obj.preferredSubtitleLang.trim().slice(0, 24)
         : DEFAULT_PLAYER_PREFERENCES.preferredSubtitleLang,
+    autoTranslateSubtitles:
+      typeof obj.autoTranslateSubtitles === 'boolean'
+        ? obj.autoTranslateSubtitles
+        : DEFAULT_PLAYER_PREFERENCES.autoTranslateSubtitles,
+    subtitleTranslationMode,
   };
 }
 

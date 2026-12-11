@@ -35,6 +35,7 @@ import {
   formatDriveFileSize,
   listDriveFolderSubtitles,
   listDriveFolderVideos,
+  listSiblingDriveVideos,
   parseEpisodeNumberFromFilename,
   removeLinkedDriveSource,
   saveLinkedDriveSource,
@@ -46,6 +47,8 @@ import {
   matchAnimeToIndexedDriveFolder,
   type DriveIndexSnapshot,
 } from '@/src/lib/drive-indexer';
+import { loadAllEpisodeResumes } from '@/src/lib/player-prefs';
+import { formatCleanEpisodeTitle, formatVideoTime } from '@/src/lib/player-utils';
 import { interpolate } from '@/src/lib/i18n';
 import { cn } from '@/src/lib/utils';
 
@@ -56,6 +59,12 @@ interface AnimeWatchDriveModalProps {
   animeTitle: string;
   alternateTitles?: string[];
   coverUrl?: string | null;
+  backdropUrl?: string | null;
+  summary?: string | null;
+  releaseYear?: number | null;
+  rating?: number | null;
+  studio?: string | null;
+  genre?: string | null;
   episodesWatched: number;
   totalEpisodes: number | null;
   linkedSource: LinkedDriveSource | null;
@@ -131,6 +140,7 @@ function toCinemaDriveEpisode(item: GoogleDriveItem): CinemaEpisodeItem {
     mimeType: item.mimeType,
     sizeBytes: item.sizeBytes,
     episodeNumber: item.episodeNumber,
+    thumbnailUrl: item.thumbnailUrl,
   };
 }
 
@@ -141,6 +151,12 @@ export function AnimeWatchDriveModal({
   animeTitle,
   alternateTitles,
   coverUrl,
+  backdropUrl = null,
+  summary = null,
+  releaseYear = null,
+  rating = null,
+  studio = null,
+  genre = null,
   episodesWatched,
   totalEpisodes,
   linkedSource,
@@ -150,10 +166,14 @@ export function AnimeWatchDriveModal({
   driveIndexSnapshot = null,
   initialBrowse = false,
 }: AnimeWatchDriveModalProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isPt = locale === 'pt-BR';
   const { driveAccessToken, connectGoogleDrive, clearDriveAccessToken } = useAuth();
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
+  const [failedEpisodeThumbIds, setFailedEpisodeThumbIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const effectiveLinkedSource = useMemo(
     () =>
@@ -255,9 +275,13 @@ export function AnimeWatchDriveModal({
     [handleDriveError]
   );
 
-  // When linked (or auto-indexed) to a folder and not browsing, load episodes & sidecar subtitles
+  // When linked (or auto-indexed) to a folder or single file and not browsing, load ALL episodes & sidecar subtitles
   useEffect(() => {
     if (!open || !driveAccessToken || browsing || !effectiveLinkedSource) return;
+
+    const controller = new AbortController();
+    setLoading(true);
+    setErrorMsg(null);
 
     if (effectiveLinkedSource.kind === 'video') {
       const singleVideo: GoogleDriveItem = {
@@ -271,15 +295,58 @@ export function AnimeWatchDriveModal({
         webViewLink: buildDriveWebViewUrl(effectiveLinkedSource.id, false),
         episodeNumber: parseEpisodeNumberFromFilename(effectiveLinkedSource.name),
       };
-      setFolderVideos([singleVideo]);
-      setFolderSubtitles([]);
-      setActiveVideo(singleVideo);
-      return;
-    }
+      // Automatically discover sibling episodes in the same parent folder so Ep 1..N all appear
+      void listSiblingDriveVideos(
+        driveAccessToken,
+        effectiveLinkedSource.id,
+        null,
+        controller.signal
+      )
+        .then(async ({ parentFolderId, videos }) => {
+          if (controller.signal.aborted) return;
+          const resolvedVideos =
+            videos.length > 0 ? videos : [singleVideo];
+          setFolderVideos(resolvedVideos);
+          const matchedActive =
+            resolvedVideos.find((v) => v.id === effectiveLinkedSource.id) ??
+            resolvedVideos[0];
+          setActiveVideo(matchedActive);
 
-    const controller = new AbortController();
-    setLoading(true);
-    setErrorMsg(null);
+          if (parentFolderId) {
+            try {
+              const subs = await listDriveFolderSubtitles(
+                driveAccessToken,
+                parentFolderId,
+                controller.signal
+              );
+              if (!controller.signal.aborted) {
+                setFolderSubtitles(subs);
+              }
+            } catch {
+              // Ignore sidecar subtitle fetch failures
+            }
+          } else {
+            setFolderSubtitles([]);
+          }
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          if (err instanceof GoogleDriveAuthExpiredError) {
+            handleDriveError(err);
+            return;
+          }
+          setFolderVideos([singleVideo]);
+          setFolderSubtitles([]);
+          setActiveVideo(singleVideo);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false);
+          }
+        });
+
+      return () => controller.abort();
+    }
 
     void Promise.allSettled([
       listDriveFolderVideos(driveAccessToken, effectiveLinkedSource.id, controller.signal),
@@ -431,9 +498,15 @@ export function AnimeWatchDriveModal({
     saveLinkedDriveSource(animeKey, nextSource);
     onLinkedSourceChange(nextSource);
     if (!item.isFolder) {
+      const siblingVideosInView = driveItems.filter((d) => !d.isFolder);
+      const playlist =
+        siblingVideosInView.length > 1 &&
+        siblingVideosInView.some((d) => d.id === item.id)
+          ? siblingVideosInView
+          : [item];
       setActiveVideo(item);
-      setFolderVideos([item]);
-      handleLaunchDriveCinema(item, [item]);
+      setFolderVideos(playlist);
+      handleLaunchDriveCinema(item, playlist);
     }
     setBrowsing(false);
   };
@@ -463,6 +536,21 @@ export function AnimeWatchDriveModal({
   }, [activeVideo?.episodeNumber, episodesWatched, totalEpisodes]);
 
   const showPlayerView = Boolean(driveAccessToken && effectiveLinkedSource && !browsing);
+  const resumeSnapshot = useMemo(
+    () => (open ? loadAllEpisodeResumes() : {}),
+    [open, cinemaOpen]
+  );
+
+  const heroArtUrl =
+    backdropUrl ||
+    activeVideo?.thumbnailUrl ||
+    folderVideos[0]?.thumbnailUrl ||
+    coverUrl ||
+    null;
+
+  const activeResumeEntry = activeVideo
+    ? resumeSnapshot[`drive:${activeVideo.id}`] ?? null
+    : null;
 
   return (
     <>
@@ -492,38 +580,43 @@ export function AnimeWatchDriveModal({
             if (cinemaOpen) e.preventDefault();
           }}
           className={cn(
-            showPlayerView ? 'sm:max-w-[760px]' : 'sm:max-w-[620px]'
+            showPlayerView
+              ? 'sm:max-w-[920px] bg-[#0B0C10] text-white border-white/12'
+              : 'sm:max-w-[620px]'
           )}
           data-testid="anime-watch-drive-modal"
         >
-          {/* Header */}
-          <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 pt-4 pb-4 sm:px-6 sm:pt-5">
-            <DialogHeader>
-              <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-tertiary)]">
-                <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Google Drive</span>
-                {effectiveLinkedSource && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate text-[var(--text-secondary)]">
-                      {effectiveLinkedSource.name}
-                    </span>
-                  </>
-                )}
-              </div>
-              <DialogTitle className="text-[19px] sm:text-[21px]">
-                {interpolate(t.driveWatch.modalTitle, { title: animeTitle })}
-              </DialogTitle>
-              <DialogDescription>
-                {showPlayerView
-                  ? t.driveWatch.playerSubtitle
-                  : t.driveWatch.pickerSubtitle}
-              </DialogDescription>
-            </DialogHeader>
-          </div>
+          {/* Compact Header (hidden in Cinema Streaming Hub mode so the full-bleed hero breathes) */}
+          {!showPlayerView && (
+            <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 pt-4 pb-4 sm:px-6 sm:pt-5">
+              <DialogHeader>
+                <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-tertiary)]">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Google Drive</span>
+                  {effectiveLinkedSource && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate text-[var(--text-secondary)]">
+                        {effectiveLinkedSource.name}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <DialogTitle className="text-[19px] sm:text-[21px]">
+                  {interpolate(t.driveWatch.modalTitle, { title: animeTitle })}
+                </DialogTitle>
+                <DialogDescription>{t.driveWatch.pickerSubtitle}</DialogDescription>
+              </DialogHeader>
+            </div>
+          )}
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 space-y-5">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto overscroll-contain',
+              showPlayerView ? 'p-0' : 'px-5 py-5 sm:px-6 space-y-5'
+            )}
+          >
             {!driveAccessToken ? (
               /* 1. Google Sign-In / Drive Permission Screen + Local Cinema Player Option */
               <div className="flex flex-col items-center justify-center text-center py-4 sm:py-6 space-y-5">
@@ -591,175 +684,332 @@ export function AnimeWatchDriveModal({
                 </div>
               </div>
             ) : showPlayerView ? (
-              /* 2. Linked Google Drive Folder / Episode Hub -> Launches Integrated Cinema Player */
-              <div className="space-y-4">
-                {errorMsg && (
-                  <p
-                    role="alert"
-                    className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-[13px] text-[var(--danger)]"
-                  >
-                    {errorMsg}
-                  </p>
-                )}
+              /* 2. Apple TV+ / Netflix-Inspired Cinema Streaming Hub */
+              <div data-testid="streaming-preview-hub" className="bg-[#0B0C10] text-white">
+                {/* Hidden accessible dialog header for screen readers */}
+                <DialogHeader className="sr-only">
+                  <DialogTitle>{animeTitle}</DialogTitle>
+                  <DialogDescription>{t.driveWatch.playerSubtitle}</DialogDescription>
+                </DialogHeader>
 
-                {loading ? (
-                  <div className="flex aspect-[16/7] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 text-[13px] text-[var(--text-secondary)]">
-                    <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
-                    <span>{t.driveWatch.loadingEpisodes}</span>
-                  </div>
-                ) : activeVideo ? (
-                  <>
-                    {/* Apple TV+ Style Cinema Launch Stage Card */}
-                    <div className="relative overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[#0A0A0C] text-white p-5 sm:p-6">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="min-w-0 space-y-1">
-                          <p className="text-[12px] font-medium text-white/60 tabular-nums">
-                            {[
-                              activeVideo.episodeNumber
-                                ? interpolate(t.animeInsights.episodeTileAria, {
-                                    episode: activeVideo.episodeNumber,
-                                  })
-                                : t.driveWatch.videoLabel,
-                              formatDriveFileSize(activeVideo.sizeBytes),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                          <p className="truncate text-[16px] sm:text-[18px] font-semibold tracking-[-0.015em] text-white">
-                            {activeVideo.name}
-                          </p>
-                          <p className="text-[12px] text-white/50">
-                            {t.cinemaPlayer.shortcutsCaption}
-                          </p>
+                {/* Full-Bleed Widescreen Hero Stage */}
+                <div className="relative min-h-[290px] sm:min-h-[340px] w-full overflow-hidden flex flex-col justify-end">
+                  {heroArtUrl ? (
+                    <img
+                      src={heroArtUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center scale-[1.03] opacity-75"
+                    />
+                  ) : (
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#191C26] to-[#0B0C10]" />
+                  )}
+
+                  {/* Measured cinema readability scrims */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0C10] via-[#0B0C10]/78 to-[#0B0C10]/20"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/35 to-black/35"
+                  />
+
+                  <div className="relative z-10 px-6 pt-12 pb-6 sm:px-8 sm:pb-7 max-w-[780px] space-y-3.5">
+                    {/* Quiet editorial metadata row (clean truncated source name + zero orphan dots) */}
+                    {(() => {
+                      const rawSourceName = effectiveLinkedSource?.name?.trim() ?? '';
+                      const looksLikeVideoFile =
+                        effectiveLinkedSource?.kind === 'video' ||
+                        /\.(mkv|mp4|webm|avi|mov)$/i.test(rawSourceName) ||
+                        /^\[[^\]]+\]/.test(rawSourceName);
+                      const cleanSourceName = looksLikeVideoFile
+                        ? formatCleanEpisodeTitle(rawSourceName, animeTitle) ||
+                          (isPt ? 'Google Drive' : 'Google Drive')
+                        : rawSourceName || 'Google Drive';
+                      const metaSegments: string[] = [];
+                      if (releaseYear) metaSegments.push(String(releaseYear));
+                      if (studio) metaSegments.push(studio);
+                      if (folderVideos.length > 0) {
+                        metaSegments.push(
+                          isPt
+                            ? `${folderVideos.length} ${folderVideos.length === 1 ? 'episódio' : 'episódios'}`
+                            : `${folderVideos.length} ${folderVideos.length === 1 ? 'episode' : 'episodes'}`
+                        );
+                      }
+                      if (rating && rating > 0) {
+                        metaSegments.push(`${rating.toFixed(1)} / 5`);
+                      }
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] font-medium text-white/68 tabular-nums pr-8">
+                          <span
+                            title={rawSourceName || undefined}
+                            className="inline-flex max-w-[260px] items-center gap-1.5 text-[#5AC8FA]"
+                          >
+                            <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{cleanSourceName}</span>
+                          </span>
+                          {metaSegments.map((seg, idx) => (
+                            <span key={`${seg}-${idx}`} className="inline-flex items-center gap-2 whitespace-nowrap">
+                              <span aria-hidden="true" className="text-white/35">·</span>
+                              <span>{seg}</span>
+                            </span>
+                          ))}
                         </div>
+                      );
+                    })()}
 
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          <Button
+                    <h2 className="apple-display text-[26px] sm:text-[34px] font-bold leading-[1.08] tracking-[-0.03em] text-white text-balance">
+                      {animeTitle}
+                    </h2>
+
+                    {summary ? (
+                      <p className="line-clamp-3 text-[13.5px] leading-[1.58] text-white/74 max-w-[56ch]">
+                        {summary}
+                      </p>
+                    ) : genre ? (
+                      <p className="text-[13px] text-white/62">{genre}</p>
+                    ) : null}
+
+                    {errorMsg && (
+                      <p
+                        role="alert"
+                        className="rounded-xl border border-[#FF453A]/35 bg-[#FF453A]/12 px-3.5 py-2 text-[12.5px] text-[#FF6961]"
+                      >
+                        {errorMsg}
+                      </p>
+                    )}
+
+                    {/* Primary Cinema Actions — single balanced row on desktop */}
+                    <div className="pt-1 flex flex-wrap items-center gap-2.5">
+                      {loading ? (
+                        <div className="inline-flex h-10 sm:h-11 items-center gap-2.5 rounded-full bg-white/12 px-5 text-[13.5px] font-medium text-white/85 backdrop-blur-md">
+                          <Loader2 className="h-4 w-4 animate-spin text-[#0A84FF]" />
+                          <span>{t.driveWatch.loadingEpisodes}</span>
+                        </div>
+                      ) : activeVideo ? (
+                        <>
+                          <button
                             type="button"
-                            variant="primary"
                             onClick={() =>
                               handleLaunchDriveCinema(activeVideo, folderVideos)
                             }
                             data-testid="launch-drive-cinema-button"
-                            className="h-10 px-5 text-[13.5px] font-semibold"
+                            className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-full bg-white px-5 text-[13.5px] font-semibold text-black shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-transform duration-150 hover:bg-white/92 active:scale-[0.98] whitespace-nowrap cursor-pointer"
                           >
-                            <Play className="h-4 w-4 fill-current" />
-                            <span>{t.driveWatch.watchNow}</span>
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
+                            <Play className="h-4 w-4 fill-current shrink-0" />
+                            <span>
+                              {activeResumeEntry && activeResumeEntry.positionSeconds > 15
+                                ? isPt
+                                  ? `Continuar Ep. ${activeVideo.episodeNumber ?? 1} · ${formatVideoTime(activeResumeEntry.positionSeconds)}`
+                                  : `Resume Ep. ${activeVideo.episodeNumber ?? 1} · ${formatVideoTime(activeResumeEntry.positionSeconds)}`
+                                : activeVideo.episodeNumber
+                                  ? isPt
+                                    ? `Assistir Episódio ${activeVideo.episodeNumber}`
+                                    : `Play Episode ${activeVideo.episodeNumber}`
+                                  : t.driveWatch.watchNow}
+                            </span>
+                          </button>
 
-                    {/* Quick Progress & External Drive Actions */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {nextMarkableEpisode !== null ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() =>
-                            void onMarkEpisodeWatched(nextMarkableEpisode)
-                          }
-                          className="h-8 px-3 text-[12.5px]"
-                        >
-                          <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          <span>
-                            {interpolate(t.driveWatch.markEpisodeWatched, {
-                              episode: nextMarkableEpisode,
-                            })}
-                          </span>
-                        </Button>
-                      ) : (
-                        <span />
-                      )}
-
-                      {activeVideo.webViewLink && (
-                        <a
-                          href={activeVideo.webViewLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) =>
-                            activeVideo.webViewLink &&
-                            handleOpenExternal(e, activeVideo.webViewLink)
-                          }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-                        >
-                          <span>{t.driveWatch.openInDrive}</span>
-                          <ExternalLink className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-                        </a>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-6 text-center space-y-2">
-                    <p className="text-[14px] font-medium text-[var(--text-primary)]">
-                      {t.driveWatch.noVideosInFolder}
-                    </p>
-                    <p className="text-[12.5px] text-[var(--text-secondary)]">
-                      {t.driveWatch.noVideosInFolderHint}
-                    </p>
-                  </div>
-                )}
-
-                {/* Episode List inside Linked Folder */}
-                {folderVideos.length > 1 && (
-                  <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
-                        {t.driveWatch.episodesInFolder}
-                      </h3>
-                      <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
-                        {folderVideos.length}
-                      </span>
-                    </div>
-
-                    <ul className="max-h-[240px] overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/35">
-                      {folderVideos.map((video) => {
-                        const isCurrent = activeVideo?.id === video.id;
-                        const isWatched =
-                          video.episodeNumber !== null &&
-                          video.episodeNumber <= episodesWatched;
-                        return (
-                          <li key={video.id}>
+                          {nextMarkableEpisode !== null && (
                             <button
                               type="button"
+                              onClick={() =>
+                                void onMarkEpisodeWatched(nextMarkableEpisode)
+                              }
+                              className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-full border border-white/16 bg-white/10 px-4 text-[13px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/16 whitespace-nowrap cursor-pointer"
+                            >
+                              <Check className="h-3.5 w-3.5 text-[#30D158] shrink-0" />
+                              <span>
+                                {interpolate(t.driveWatch.markEpisodeWatched, {
+                                  episode: nextMarkableEpisode,
+                                })}
+                              </span>
+                            </button>
+                          )}
+
+                          {activeVideo.webViewLink && (
+                            <a
+                              href={activeVideo.webViewLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) =>
+                                activeVideo.webViewLink &&
+                                handleOpenExternal(e, activeVideo.webViewLink)
+                              }
+                              className="inline-flex h-10 sm:h-11 items-center gap-1.5 rounded-full border border-white/14 bg-white/6 px-3.5 text-[13px] font-medium text-white/85 transition-colors hover:bg-white/14 hover:text-white whitespace-nowrap"
+                            >
+                              <span>{t.driveWatch.openInDrive}</span>
+                              <ExternalLink className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                            </a>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Episodes Grid with 16:9 Thumbnails */}
+                <div className="px-6 py-6 sm:px-8 space-y-4 border-t border-white/10">
+                  {loading ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="space-y-2">
+                          <div className="aspect-video w-full rounded-xl bg-white/8 animate-pulse" />
+                          <div className="h-3.5 w-2/3 rounded-full bg-white/8 animate-pulse" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : folderVideos.length === 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-white/4 p-6 text-center space-y-2">
+                      <p className="text-[14px] font-medium text-white">
+                        {t.driveWatch.noVideosInFolder}
+                      </p>
+                      <p className="text-[12.5px] text-white/60">
+                        {t.driveWatch.noVideosInFolderHint}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="apple-display text-[17px] font-semibold tracking-tight text-white">
+                          {t.driveWatch.episodesInFolder}
+                        </h3>
+                        <span className="text-[12.5px] font-medium text-white/50 tabular-nums">
+                          {folderVideos.length}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[340px] overflow-y-auto pr-1">
+                        {folderVideos.map((video, idx) => {
+                          const isCurrent = activeVideo?.id === video.id;
+                          const isWatched =
+                            video.episodeNumber !== null &&
+                            video.episodeNumber <= episodesWatched;
+                          const saved = resumeSnapshot[`drive:${video.id}`];
+                          const resumePct =
+                            saved && saved.durationSeconds > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (saved.positionSeconds / saved.durationSeconds) *
+                                      100
+                                  )
+                                )
+                              : 0;
+                          const cleanSub = formatCleanEpisodeTitle(
+                            video.name,
+                            animeTitle,
+                            video.episodeNumber
+                          );
+                          const thumb =
+                            video.thumbnailUrl && !failedEpisodeThumbIds[video.id]
+                              ? video.thumbnailUrl
+                              : null;
+
+                          return (
+                            <button
+                              key={video.id}
+                              type="button"
+                              data-testid={`hub-episode-card-${video.id}`}
                               onClick={() => {
                                 setActiveVideo(video);
                                 handleLaunchDriveCinema(video, folderVideos);
                               }}
                               className={cn(
-                                'flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer',
+                                'group/epcard flex flex-col text-left rounded-xl p-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF]',
                                 isCurrent
-                                  ? 'bg-[var(--bg-active)] text-[var(--accent)]'
-                                  : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                                  ? 'bg-white/10 ring-1 ring-white/22'
+                                  : 'hover:bg-white/6'
                               )}
                             >
-                              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--bg-surface)] text-[11.5px] font-medium tabular-nums ring-1 ring-inset ring-[var(--border-hairline)]">
-                                {isCurrent ? (
-                                  <Play className="h-3 w-3 fill-current" />
-                                ) : isWatched ? (
-                                  <Check className="h-3 w-3 text-[var(--accent)]" />
-                                ) : video.episodeNumber ? (
-                                  video.episodeNumber
+                              <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-white/8 ring-1 ring-white/10">
+                                {thumb ? (
+                                  <img
+                                    src={thumb}
+                                    alt=""
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedEpisodeThumbIds((prev) => ({
+                                        ...prev,
+                                        [video.id]: true,
+                                      }))
+                                    }
+                                    className="h-full w-full object-cover transition-transform duration-200 ease-out group-hover/epcard:scale-[1.04]"
+                                  />
+                                ) : coverUrl ? (
+                                  <img
+                                    src={coverUrl}
+                                    alt=""
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover opacity-55 scale-105"
+                                  />
                                 ) : (
-                                  <Film className="h-3 w-3 text-[var(--text-tertiary)]" />
+                                  <div className="flex h-full w-full items-center justify-center text-white/30">
+                                    <Film className="h-6 w-6" />
+                                  </div>
                                 )}
-                              </span>
-                              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                                {video.name}
-                              </span>
-                              {formatDriveFileSize(video.sizeBytes) && (
-                                <span className="shrink-0 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-                                  {formatDriveFileSize(video.sizeBytes)}
+
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"
+                                />
+
+                                <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover/epcard:opacity-100">
+                                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-md ring-1 ring-white/25 shadow-lg">
+                                    <Play className="h-4 w-4 fill-current translate-x-[0.5px]" />
+                                  </span>
                                 </span>
-                              )}
+
+                                <span className="absolute left-2 bottom-2 rounded bg-black/72 px-1.5 py-0.5 text-[10.5px] font-semibold text-white/92 backdrop-blur-xs tabular-nums">
+                                  {video.episodeNumber !== null
+                                    ? `Ep ${video.episodeNumber}`
+                                    : `#${idx + 1}`}
+                                </span>
+
+                                {isWatched && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#30D158] text-black shadow-xs"
+                                  >
+                                    <Check className="h-3 w-3" strokeWidth={3} />
+                                  </span>
+                                )}
+
+                                {resumePct > 0 && (
+                                  <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/22">
+                                    <div
+                                      style={{ width: `${resumePct}%` }}
+                                      className="h-full bg-[#0A84FF]"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="mt-2 px-1 space-y-0.5">
+                                <p className="truncate text-[13px] font-semibold text-white group-hover/epcard:text-[#5AC8FA] transition-colors">
+                                  {video.episodeNumber
+                                    ? interpolate(t.animeInsights.episodeTileAria, {
+                                        episode: video.episodeNumber,
+                                      })
+                                    : `${t.driveWatch.videoLabel} ${idx + 1}`}
+                                </p>
+                                <p className="truncate text-[11.5px] text-white/52 tabular-nums">
+                                  {cleanSub
+                                    ? cleanSub
+                                    : formatDriveFileSize(video.sizeBytes) ?? video.name}
+                                </p>
+                              </div>
                             </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             ) : (
               /* 3. Google Drive Folder & Video Browser */
@@ -776,7 +1026,7 @@ export function AnimeWatchDriveModal({
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={t.driveWatch.searchPlaceholder}
                       aria-label={t.driveWatch.searchPlaceholder}
-                      className="h-9 w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-8.5 pr-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:outline-none"
+                      className="h-9 w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-8.5 pr-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
                     />
                   </div>
                   <Button
@@ -948,7 +1198,14 @@ export function AnimeWatchDriveModal({
 
           {/* Footer */}
           {driveAccessToken && (
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+            <div
+              className={cn(
+                'shrink-0 flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6',
+                showPlayerView
+                  ? 'border-white/10 bg-[#0B0C10] text-white'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)]'
+              )}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 {showPlayerView ? (
                   <>
@@ -957,7 +1214,7 @@ export function AnimeWatchDriveModal({
                       variant="secondary"
                       size="sm"
                       onClick={() => setBrowsing(true)}
-                      className="h-8 px-3 text-[12.5px]"
+                      className="h-8 px-3 text-[12.5px] bg-white/[0.1] border-white/15 text-white hover:bg-white/[0.16]"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       <span>{t.driveWatch.changeSource}</span>
@@ -967,7 +1224,7 @@ export function AnimeWatchDriveModal({
                       variant="ghost"
                       size="sm"
                       onClick={handleUnlink}
-                      className="h-8 px-2.5 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--danger)]"
+                      className="h-8 px-2.5 text-[12.5px] text-white/65 hover:bg-white/[0.08] hover:text-[#FF453A]"
                     >
                       <Unlink className="h-3.5 w-3.5" />
                       <span>{t.driveWatch.unlinkSource}</span>
@@ -1026,7 +1283,7 @@ export function AnimeWatchDriveModal({
                         .finally(() => setLoading(false));
                     }
                   }}
-                  className="h-8 px-2.5 text-[12.5px]"
+                  className="h-8 px-2.5 text-[12.5px] text-white/75 hover:bg-white/[0.08] hover:text-white"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{t.driveWatch.refreshFolder}</span>

@@ -6,6 +6,7 @@ import {
   Cloud,
   Gauge,
   Keyboard,
+  Languages,
   ListVideo,
   Minus,
   Plus,
@@ -87,6 +88,11 @@ interface CinemaSettingsMenuProps {
   onToggleStreamMode: () => void;
   onOpenShortcuts: () => void;
   prefersReducedMotion: boolean;
+  liveTranslateActive?: boolean;
+  liveTranslatePairLabel?: string;
+  liveTranslateStatusText?: string | null;
+  liveTranslateError?: string | null;
+  onToggleLiveTranslate?: () => void;
 }
 
 export function CinemaSettingsMenu({
@@ -127,8 +133,13 @@ export function CinemaSettingsMenu({
   onToggleStreamMode,
   onOpenShortcuts,
   prefersReducedMotion,
+  liveTranslateActive = false,
+  liveTranslatePairLabel,
+  liveTranslateStatusText = null,
+  liveTranslateError = null,
+  onToggleLiveTranslate,
 }: CinemaSettingsMenuProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   const activeAudioLabel = (() => {
     if (audioTracks.length === 0) return t.cinemaPlayer.audioDefault;
@@ -508,6 +519,61 @@ export function CinemaSettingsMenu({
                       </p>
                     )}
                   </div>
+
+                  {/* Simultaneous Subtitle Translation Control */}
+                  {activeSubtitleId && onToggleLiveTranslate && (
+                    <div className="border-t border-white/10 pt-2 px-1">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={liveTranslateActive}
+                        onClick={onToggleLiveTranslate}
+                        data-testid="cinema-subtitle-live-translate-toggle"
+                        className={cn(
+                          'flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer',
+                          liveTranslateActive
+                            ? 'bg-[#0A84FF]/22 text-white ring-1 ring-inset ring-[#0A84FF]/45'
+                            : 'bg-white/6 text-white/85 hover:bg-white/10'
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Languages className="h-4 w-4 shrink-0 text-[#409CFF]" strokeWidth={2} />
+                          <span className="min-w-0">
+                            <span className="block truncate text-[12.5px] font-medium">
+                              {locale === 'en'
+                                ? 'Live AI translation'
+                                : locale === 'ja'
+                                  ? '同時 AI 翻訳'
+                                  : 'Tradução simultânea'}
+                            </span>
+                            {liveTranslatePairLabel && (
+                              <span className="block truncate text-[11px] text-white/60 tabular-nums">
+                                {liveTranslateStatusText || liveTranslatePairLabel}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                            liveTranslateActive ? 'bg-[#0A84FF]' : 'bg-white/25'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
+                              liveTranslateActive ? 'translate-x-4' : 'translate-x-0'
+                            )}
+                          />
+                        </span>
+                      </button>
+                      {liveTranslateError && (
+                        <p className="mt-1 px-2 text-[11px] text-[#FF6961]">
+                          {liveTranslateError}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {/* Subtitle Size */}
                   <div className="border-t border-white/10 pt-2 px-1">

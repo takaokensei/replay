@@ -23,12 +23,17 @@ import {
 const LOCAL_STORAGE_KEY = 'replay_personal_library_v1';
 
 function loadInitialLibrary(): GameItem[] {
-  const lastUid = getLastAuthenticatedUid();
-  if (lastUid) {
-    const cachedCloud = loadCachedCloudLibrary(lastUid);
-    if (cachedCloud && cachedCloud.games.length > 0) {
-      return migrateLegacyGameCovers(cachedCloud.games);
+  try {
+    const lastUid = getLastAuthenticatedUid();
+    if (lastUid) {
+      const cachedCloud = loadCachedCloudLibrary(lastUid);
+      if (cachedCloud && cachedCloud.games.length > 0) {
+        const migrated = migrateLegacyGameCovers(cachedCloud.games);
+        if (migrated.length > 0) return migrated;
+      }
     }
+  } catch {
+    // Fall back to local library if cached cloud data is corrupted
   }
   return loadLocalLibrary();
 }
@@ -40,7 +45,8 @@ function loadLocalLibrary(): GameItem[] {
     if (!raw) return createInitialSeedGames();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return migrateLegacyGameCovers(parsed as GameItem[]);
+      const migrated = migrateLegacyGameCovers(parsed as GameItem[]);
+      if (migrated.length > 0) return migrated;
     }
     return createInitialSeedGames();
   } catch {

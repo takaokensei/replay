@@ -13,7 +13,6 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { Button } from '@/src/components/ui/button';
 import {
   Dialog,
@@ -39,7 +38,7 @@ import {
 } from '@/src/lib/import-export';
 import type { MalFavoritesSyncPayload } from '@/src/lib/mal-favorites';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_SPRING } from '@/src/lib/motion';
+import { interpolate } from '@/src/lib/i18n';
 import { cn } from '@/src/lib/utils';
 
 interface ImportExportDialogProps {
@@ -72,8 +71,8 @@ export function ImportExportDialog({
   onExportJson,
   onExportCsv,
 }: ImportExportDialogProps) {
-  const { locale, t } = useI18n();
-  const isPt = locale === 'pt-BR';
+  const { t } = useI18n();
+  const ie = t.importExport;
   const [activeTab, setActiveTab] = useState<ModalTab>('import');
   const [importMode, setImportMode] = useState<ImportMode>('file');
   const [editorFormat, setEditorFormat] = useState<InlineEditorFormat>('auto');
@@ -118,10 +117,10 @@ export function ImportExportDialog({
         error:
           err instanceof Error
             ? err.message
-            : 'Formato JSON ou CSV inválido.',
+            : ie.editorInvalidFormat,
       };
     }
-  }, [editorText, editorFormat, existingGames]);
+  }, [editorText, editorFormat, existingGames, ie.editorInvalidFormat]);
 
   const partition = useMemo(
     () => partitionImportCandidates(candidates, existingGames),
@@ -144,15 +143,15 @@ export function ImportExportDialog({
   );
 
   const unitSingular = isAnimeBatch
-    ? 'anime'
+    ? ie.unitAnimeSingular
     : isMixedBatch
-      ? 'título'
-      : 'jogo';
+      ? ie.unitTitleSingular
+      : ie.unitGameSingular;
   const unitPlural = isAnimeBatch
-    ? 'animes'
+    ? ie.unitAnimePlural
     : isMixedBatch
-      ? 'títulos'
-      : 'jogos';
+      ? ie.unitTitlePlural
+      : ie.unitGamePlural;
 
   const resetPreview = () => {
     setCandidates([]);
@@ -204,11 +203,7 @@ export function ImportExportDialog({
       setEditorFormat('json');
       setError(null);
     } catch {
-      setError(
-        isPt
-          ? 'Só é possível formatar quando o texto for um JSON válido.'
-          : 'Formatting is available when the editor contains valid JSON.'
-      );
+      setError(ie.editorFormatJsonError);
     }
   };
 
@@ -233,11 +228,7 @@ export function ImportExportDialog({
     } catch (err: unknown) {
       setCandidates([]);
       setPreviewLabel(null);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível ler o texto informado.'
-      );
+      setError(err instanceof Error ? err.message : ie.editorParseError);
     }
   };
 
@@ -248,11 +239,7 @@ export function ImportExportDialog({
     try {
       parsed = parseRawImportText(editorText, editorFormat);
     } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível ler o texto informado.'
-      );
+      setError(err instanceof Error ? err.message : ie.editorParseError);
       return;
     }
 
@@ -262,32 +249,44 @@ export function ImportExportDialog({
       const parts: string[] = [];
       if (result.added > 0) {
         parts.push(
-          isPt
-            ? `${result.added} ${result.added === 1 ? 'título importado' : 'títulos importados'}`
-            : `${result.added} ${result.added === 1 ? 'title imported' : 'titles imported'}`
+          interpolate(
+            result.added === 1 ? ie.importedSingular : ie.importedPlural,
+            {
+              count: result.added,
+              unit:
+                result.added === 1 ? ie.unitTitleSingular : ie.unitTitlePlural,
+            }
+          )
         );
       }
       if (result.updated > 0) {
         parts.push(
-          isPt
-            ? `${result.updated} ${result.updated === 1 ? 'título atualizado' : 'títulos atualizados'}`
-            : `${result.updated} ${result.updated === 1 ? 'title updated' : 'titles updated'}`
+          interpolate(
+            result.updated === 1 ? ie.updatedSingular : ie.updatedPlural,
+            {
+              count: result.updated,
+              unit:
+                result.updated === 1
+                  ? ie.unitTitleSingular
+                  : ie.unitTitlePlural,
+            }
+          )
         );
       }
       setSuccessMessage(
         parts.length > 0
-          ? isPt
-            ? `${parts.join(' e ')} com sucesso.`
-            : `${parts.join(' and ')} successfully.`
-          : isPt
-            ? 'Todos os títulos informados já estavam na biblioteca.'
-            : 'All titles from the editor are already in your library.'
+          ? interpolate(ie.importSuccess, {
+              summary: parts.join(ie.joinAnd),
+            })
+          : interpolate(ie.allAlreadyInLibrary, { unit: ie.unitTitlePlural })
       );
       setCandidates([]);
       setPreviewLabel(null);
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : 'Falha ao importar títulos.'
+        err instanceof Error
+          ? err.message
+          : interpolate(ie.importFailed, { unit: ie.unitTitlePlural })
       );
     } finally {
       setImporting(false);
@@ -300,7 +299,7 @@ export function ImportExportDialog({
     setSuccessMessage(null);
 
     if (file.size > 2 * 1024 * 1024) {
-      setError('O arquivo excede o limite de 2 MB.');
+      setError(ie.fileTooLarge);
       return;
     }
 
@@ -312,9 +311,7 @@ export function ImportExportDialog({
     } catch (err: unknown) {
       setCandidates([]);
       setPreviewLabel(null);
-      setError(
-        err instanceof Error ? err.message : 'Não foi possível ler o arquivo.'
-      );
+      setError(err instanceof Error ? err.message : ie.fileReadError);
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -340,20 +337,18 @@ export function ImportExportDialog({
         error?: string;
       };
       if (!res.ok || !Array.isArray(data.games)) {
-        throw new Error(
-          data.error || 'Não foi possível carregar jogos deste perfil Steam.'
-        );
+        throw new Error(data.error || ie.steamFetchError);
       }
       setCandidates(data.games);
       setPreviewLabel(
-        `Perfil Steam (${data.totalFound ?? data.games.length} jogos encontrados)`
+        interpolate(ie.steamProfileLabel, {
+          count: data.totalFound ?? data.games.length,
+        })
       );
     } catch (err: unknown) {
       setCandidates([]);
       setPreviewLabel(null);
-      setError(
-        err instanceof Error ? err.message : 'Erro ao consultar a Steam.'
-      );
+      setError(err instanceof Error ? err.message : ie.steamGenericError);
     } finally {
       setLoadingSteam(false);
     }
@@ -371,6 +366,7 @@ export function ImportExportDialog({
     setLoadingAnimeAccount(true);
 
     try {
+      const providerName = provider === 'anilist' ? 'AniList' : 'MyAnimeList';
       const endpoint =
         provider === 'anilist' ? '/api/import/anilist' : '/api/import/mal';
       const res = await fetch(buildApiUrl(endpoint), {
@@ -387,9 +383,7 @@ export function ImportExportDialog({
       if (!res.ok || !Array.isArray(data.games)) {
         throw new Error(
           data.error ||
-            `Não foi possível carregar animes desta conta ${
-              provider === 'anilist' ? 'AniList' : 'MyAnimeList'
-            }.`
+            interpolate(ie.animeFetchError, { provider: providerName })
         );
       }
       setCandidates(data.games);
@@ -399,15 +393,16 @@ export function ImportExportDialog({
         setPendingMalFavorites(null);
       }
       setPreviewLabel(
-        `${provider === 'anilist' ? 'AniList' : 'MyAnimeList'} (${data.totalFound ?? data.games.length} animes encontrados)`
+        interpolate(ie.animePreviewLabel, {
+          provider: providerName,
+          count: data.totalFound ?? data.games.length,
+        })
       );
     } catch (err: unknown) {
       setCandidates([]);
       setPendingMalFavorites(null);
       setPreviewLabel(null);
-      setError(
-        err instanceof Error ? err.message : 'Erro ao consultar conta de anime.'
-      );
+      setError(err instanceof Error ? err.message : ie.animeGenericError);
     } finally {
       setLoadingAnimeAccount(false);
     }
@@ -428,26 +423,32 @@ export function ImportExportDialog({
       const parts: string[] = [];
       if (result.added > 0) {
         parts.push(
-          `${result.added} ${
-            result.added === 1
-              ? `${unitSingular} importado`
-              : `${unitPlural} importados`
-          }`
+          interpolate(
+            result.added === 1 ? ie.importedSingular : ie.importedPlural,
+            {
+              count: result.added,
+              unit: result.added === 1 ? unitSingular : unitPlural,
+            }
+          )
         );
       }
       if (result.updated > 0) {
         parts.push(
-          `${result.updated} ${
-            result.updated === 1
-              ? `${unitSingular} atualizado`
-              : `${unitPlural} atualizados`
-          }`
+          interpolate(
+            result.updated === 1 ? ie.updatedSingular : ie.updatedPlural,
+            {
+              count: result.updated,
+              unit: result.updated === 1 ? unitSingular : unitPlural,
+            }
+          )
         );
       }
       setSuccessMessage(
         parts.length > 0
-          ? `${parts.join(' e ')} com sucesso.`
-          : `Todos os ${unitPlural} desta lista já estavam na biblioteca.`
+          ? interpolate(ie.importSuccess, {
+              summary: parts.join(ie.joinAnd),
+            })
+          : interpolate(ie.allAlreadyInLibrary, { unit: unitPlural })
       );
       setCandidates([]);
       setPendingMalFavorites(null);
@@ -456,7 +457,7 @@ export function ImportExportDialog({
       setError(
         err instanceof Error
           ? err.message
-          : `Falha ao importar ${unitPlural}.`
+          : interpolate(ie.importFailed, { unit: unitPlural })
       );
     } finally {
       setImporting(false);
@@ -489,23 +490,27 @@ export function ImportExportDialog({
         )}
       >
         <DialogHeader>
-          <DialogTitle>Importar e exportar biblioteca</DialogTitle>
-          <DialogDescription>
-            Traga sua coleção do Playnite, Steam, MyAnimeList, AniList ou faça
-            backup em JSON e CSV.
-          </DialogDescription>
+          <DialogTitle>{ie.dialogTitle}</DialogTitle>
+          <DialogDescription>{ie.dialogDescription}</DialogDescription>
         </DialogHeader>
 
-        {/* Apple Segmented Control */}
+        {/* Apple Segmented Control (GPU-only sliding thumb) */}
         <div
           role="tablist"
-          aria-label="Modo de transferência"
-          className="mt-5 grid grid-cols-2 rounded-[11px] bg-[var(--bg-subtle)] p-1 border border-[var(--border-hairline)]"
+          aria-label={ie.transferModeAria}
+          className="relative mt-5 grid grid-cols-2 rounded-[11px] bg-[var(--bg-subtle)] p-1 border border-[var(--border-hairline)]"
         >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[8px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+              activeTab === 'export' ? 'translate-x-full' : 'translate-x-0'
+            )}
+          />
           {(
             [
-              { id: 'import', label: 'Importar' },
-              { id: 'export', label: 'Exportar' },
+              { id: 'import', label: ie.tabImport },
+              { id: 'export', label: ie.tabExport },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.id;
@@ -521,20 +526,13 @@ export function ImportExportDialog({
                   setSuccessMessage(null);
                 }}
                 className={cn(
-                  'relative h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
+                  'relative z-10 h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
                   active
                     ? 'text-[var(--text-primary)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 )}
               >
-                {active && (
-                  <motion.span
-                    layoutId="import-export-segment"
-                    transition={APPLE_SPRING}
-                    className="absolute inset-0 rounded-[8px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                  />
-                )}
-                <span className="relative z-10">{tab.label}</span>
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -558,7 +556,7 @@ export function ImportExportDialog({
                 )}
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Arquivo (JSON/CSV)</span>
+                <span>{ie.sourceFile}</span>
               </button>
 
               <button
@@ -576,7 +574,7 @@ export function ImportExportDialog({
                 )}
               >
                 <Code2 className="h-3.5 w-3.5" />
-                <span>{isPt ? 'Editor JSON/CSV' : 'JSON/CSV Editor'}</span>
+                <span>{ie.sourceEditor}</span>
               </button>
 
               <button
@@ -593,7 +591,7 @@ export function ImportExportDialog({
                 )}
               >
                 <Gamepad2 className="h-3.5 w-3.5" />
-                <span>Steam</span>
+                <span>{ie.sourceSteam}</span>
               </button>
 
               <button
@@ -611,7 +609,7 @@ export function ImportExportDialog({
                 )}
               >
                 <Tv className="h-3.5 w-3.5" />
-                <span>MyAnimeList</span>
+                <span>{ie.sourceMal}</span>
               </button>
 
               <button
@@ -629,7 +627,7 @@ export function ImportExportDialog({
                 )}
               >
                 <Tv className="h-3.5 w-3.5" />
-                <span>AniList</span>
+                <span>{ie.sourceAniList}</span>
               </button>
             </div>
 
@@ -677,11 +675,10 @@ export function ImportExportDialog({
                   <Upload className="h-5 w-5 text-[var(--text-secondary)]" />
                   <div className="space-y-0.5">
                     <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                      Clique para selecionar ou arraste um arquivo .json ou .csv
+                      {ie.fileDropTitle}
                     </p>
                     <p className="text-[12px] text-[var(--text-tertiary)]">
-                      Compatível com REPLAY, Playnite (JSON/CSV), Epic/Heroic e
-                      planilhas
+                      {ie.fileDropSubtitle}
                     </p>
                   </div>
                 </button>
@@ -695,11 +692,7 @@ export function ImportExportDialog({
                     className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors cursor-pointer"
                   >
                     <Code2 className="h-3.5 w-3.5" />
-                    <span>
-                      {isPt
-                        ? 'Ou colar / editar JSON e CSV direto no app'
-                        : 'Or paste / edit JSON & CSV directly in-app'}
-                    </span>
+                    <span>{ie.orEditInApp}</span>
                   </button>
                 </div>
               </div>
@@ -709,7 +702,7 @@ export function ImportExportDialog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="group"
-                    aria-label={isPt ? 'Formato do editor' : 'Editor format'}
+                    aria-label={ie.editorFormatAria}
                     className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5"
                   >
                     {(
@@ -745,9 +738,7 @@ export function ImportExportDialog({
                       }
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                     >
-                      <span>
-                        {isPt ? 'Carregar biblioteca' : 'Load library'}
-                      </span>
+                      <span>{ie.loadLibrary}</span>
                     </button>
                     <button
                       type="button"
@@ -756,7 +747,7 @@ export function ImportExportDialog({
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                     >
                       <Sparkles className="h-3 w-3" />
-                      <span>{isPt ? 'Exemplo' : 'Sample'}</span>
+                      <span>{ie.sampleTemplate}</span>
                     </button>
                     <button
                       type="button"
@@ -764,14 +755,14 @@ export function ImportExportDialog({
                       disabled={!editorText.trim()}
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors cursor-pointer"
                     >
-                      <span>{isPt ? 'Formatar JSON' : 'Format JSON'}</span>
+                      <span>{ie.formatJson}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleCopyEditorText()}
                       disabled={!editorText.trim()}
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors cursor-pointer"
-                      aria-label={isPt ? 'Copiar texto' : 'Copy text'}
+                      aria-label={ie.copyTextAria}
                     >
                       {copiedEditor ? (
                         <Check className="h-3 w-3 text-[#248A3D] dark:text-[#30D158]" />
@@ -787,7 +778,7 @@ export function ImportExportDialog({
                           resetPreview();
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-tertiary)] hover:text-[var(--danger)] transition-colors cursor-pointer"
-                        aria-label={isPt ? 'Limpar editor' : 'Clear editor'}
+                        aria-label={ie.clearEditorAria}
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -806,26 +797,16 @@ export function ImportExportDialog({
                     }}
                     spellCheck={false}
                     data-testid="import-text-editor"
-                    aria-label={
-                      isPt
-                        ? 'Editor integrado de JSON e CSV'
-                        : 'Integrated JSON and CSV editor'
-                    }
-                    placeholder={
-                      isPt
-                        ? 'Cole aqui seu JSON (REPLAY, Playnite, Heroic) ou CSV com cabeçalho (Title, Platform, Status, HoursPlayed...)...'
-                        : 'Paste JSON (REPLAY, Playnite, Heroic) or CSV with header (Title, Platform, Status, HoursPlayed...)...'
-                    }
-                    className="h-[235px] sm:h-[270px] w-full resize-y bg-transparent p-3.5 font-mono text-[12.5px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
+                    aria-label={ie.editorTextareaAria}
+                    placeholder={ie.editorPlaceholder}
+                    className="h-[235px] sm:h-[270px] w-full resize-y bg-transparent p-3.5 font-mono text-[12.5px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/45"
                   />
                   {/* Live Validation Footer Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/65 px-3.5 py-2 text-[11.5px]">
                     <div className="min-w-0 flex-1 truncate">
                       {editorParseState.status === 'empty' ? (
                         <span className="text-[var(--text-tertiary)]">
-                          {isPt
-                            ? 'Detecção automática de JSON e CSV pronta.'
-                            : 'Automatic JSON and CSV detection ready.'}
+                          {ie.editorAutoReady}
                         </span>
                       ) : editorParseState.status === 'valid' ? (
                         <span
@@ -835,18 +816,11 @@ export function ImportExportDialog({
                           ✓ {editorParseState.parsed.formatLabel} ·{' '}
                           {editorParseState.parsed.games.length}{' '}
                           {editorParseState.parsed.games.length === 1
-                            ? isPt
-                              ? 'título'
-                              : 'title'
-                            : isPt
-                              ? 'títulos'
-                              : 'titles'}{' '}
-                          ({editorParseState.freshCount}{' '}
-                          {isPt ? 'novos' : 'new'}
+                            ? ie.unitTitleSingular
+                            : ie.unitTitlePlural}{' '}
+                          ({editorParseState.freshCount} {ie.newCountLabel}
                           {editorParseState.duplicateCount > 0
-                            ? `, ${editorParseState.duplicateCount} ${
-                                isPt ? 'já na biblioteca' : 'existing'
-                              }`
+                            ? `, ${editorParseState.duplicateCount} ${ie.existingCountLabel}`
                             : ''}
                           )
                         </span>
@@ -860,7 +834,9 @@ export function ImportExportDialog({
                       )}
                     </div>
                     <span className="shrink-0 font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
-                      {editorText ? `${editorText.split('\n').length} ln` : '0 ln'}
+                      {editorText
+                        ? `${editorText.split('\n').length} ${ie.editorLinesShort}`
+                        : `0 ${ie.editorLinesShort}`}
                     </span>
                   </div>
                 </div>
@@ -878,11 +854,7 @@ export function ImportExportDialog({
                       }
                       className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                     />
-                    <span>
-                      {isPt
-                        ? 'Atualizar horas/episódios de títulos duplicados'
-                        : 'Update hours/episodes for existing titles'}
-                    </span>
+                    <span>{ie.updateDuplicatesInline}</span>
                   </label>
 
                   <div className="flex items-center gap-2">
@@ -893,7 +865,7 @@ export function ImportExportDialog({
                       onClick={handlePreviewEditorText}
                       disabled={editorParseState.status !== 'valid'}
                     >
-                      {isPt ? 'Pré-visualizar' : 'Preview'}
+                      {ie.previewButton}
                     </Button>
                     <Button
                       type="button"
@@ -906,15 +878,7 @@ export function ImportExportDialog({
                       {importing ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : null}
-                      <span>
-                        {importing
-                          ? isPt
-                            ? 'Salvando...'
-                            : 'Saving...'
-                          : isPt
-                            ? 'Importar e salvar'
-                            : 'Import & save'}
-                      </span>
+                      <span>{importing ? ie.saving : ie.importAndSave}</span>
                     </Button>
                   </div>
                 </div>
@@ -925,7 +889,7 @@ export function ImportExportDialog({
                   htmlFor="steam-profile-input"
                   className="block text-[12.5px] font-medium text-[var(--text-primary)]"
                 >
-                  SteamID64, nome personalizado ou link do perfil
+                  {ie.steamLabel}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -933,7 +897,7 @@ export function ImportExportDialog({
                     type="text"
                     value={steamProfileInput}
                     onChange={(e) => setSteamProfileInput(e.target.value)}
-                    placeholder="Ex: steamcommunity.com/id/seu_perfil"
+                    placeholder={ie.steamPlaceholder}
                     className="h-10 sm:h-9 flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
                   />
                   <Button
@@ -946,13 +910,12 @@ export function ImportExportDialog({
                     {loadingSteam ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <span>Buscar</span>
+                      <span>{ie.searchButton}</span>
                     )}
                   </Button>
                 </div>
                 <p className="text-[12px] text-[var(--text-tertiary)]">
-                  O perfil Steam precisa estar com “Detalhes dos jogos” definido
-                  como Público nas configurações de privacidade.
+                  {ie.steamHint}
                 </p>
               </form>
             ) : (
@@ -969,9 +932,7 @@ export function ImportExportDialog({
                   htmlFor="anime-account-input"
                   className="block text-[12.5px] font-medium text-[var(--text-primary)]"
                 >
-                  {importMode === 'anilist'
-                    ? 'Nome de usuário do AniList'
-                    : 'Nome de usuário do MyAnimeList'}
+                  {importMode === 'anilist' ? ie.anilistLabel : ie.malLabel}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -981,8 +942,8 @@ export function ImportExportDialog({
                     onChange={(e) => setAnimeUsernameInput(e.target.value)}
                     placeholder={
                       importMode === 'anilist'
-                        ? 'Ex: seu_usuario_anilist'
-                        : 'Ex: seu_usuario_mal'
+                        ? ie.anilistPlaceholder
+                        : ie.malPlaceholder
                     }
                     className="h-10 sm:h-9 flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
                   />
@@ -996,14 +957,12 @@ export function ImportExportDialog({
                     {loadingAnimeAccount ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <span>Buscar</span>
+                      <span>{ie.searchButton}</span>
                     )}
                   </Button>
                 </div>
                 <p className="text-[12px] text-[var(--text-tertiary)]">
-                  {importMode === 'anilist'
-                    ? 'Importa capas, sinopses, episódios assistidos e notas diretamente da API pública do AniList.'
-                    : 'Importa sua lista pública do MyAnimeList com capas em alta resolução e progresso de episódios.'}
+                  {importMode === 'anilist' ? ie.anilistHint : ie.malHint}
                 </p>
               </form>
             )}
@@ -1016,8 +975,10 @@ export function ImportExportDialog({
                     {previewLabel}
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">
-                    {partition.fresh.length} novos ·{' '}
-                    {partition.duplicates.length} já na biblioteca
+                    {interpolate(ie.previewSummary, {
+                      fresh: partition.fresh.length,
+                      duplicates: partition.duplicates.length,
+                    })}
                   </p>
                 </div>
 
@@ -1062,7 +1023,10 @@ export function ImportExportDialog({
                   ))}
                   {candidates.length > 25 && (
                     <li className="px-3 py-2 text-center text-[12px] text-[var(--text-tertiary)]">
-                      + {candidates.length - 25} {unitPlural} adicionais
+                      {interpolate(ie.additionalItems, {
+                        count: candidates.length - 25,
+                        unit: unitPlural,
+                      })}
                     </li>
                   )}
                 </ul>
@@ -1080,10 +1044,13 @@ export function ImportExportDialog({
                       className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                     />
                     <span>
-                      Atualizar{' '}
-                      {isAnimeBatch ? 'episódios assistidos' : 'horas jogadas'}{' '}
-                      dos {partition.duplicates.length} {unitPlural} já
-                      existentes
+                      {interpolate(ie.updateDuplicatesPreview, {
+                        metric: isAnimeBatch
+                          ? ie.metricEpisodes
+                          : ie.metricHours,
+                        count: partition.duplicates.length,
+                        unit: unitPlural,
+                      })}
                     </span>
                   </label>
                 )}
@@ -1095,7 +1062,7 @@ export function ImportExportDialog({
                     size="sm"
                     onClick={resetPreview}
                   >
-                    Cancelar
+                    {ie.cancel}
                   </Button>
                   <Button
                     type="button"
@@ -1114,9 +1081,10 @@ export function ImportExportDialog({
                           ? partition.fresh.length + partition.duplicates.length
                           : partition.fresh.length;
                       const label = count === 1 ? unitSingular : unitPlural;
-                      return importing
-                        ? `Importando ${count} ${label}...`
-                        : `Importar ${count} ${label}`;
+                      return interpolate(
+                        importing ? ie.importingCount : ie.importCount,
+                        { count, unit: label }
+                      );
                     })()}
                   </Button>
                 </div>
@@ -1132,11 +1100,12 @@ export function ImportExportDialog({
                 </div>
                 <div className="space-y-0.5">
                   <p className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Backup completo (.json)
+                    {ie.exportJsonTitle}
                   </p>
                   <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                    Inclui notas, diário de sessões, objetivos, avaliações e
-                    capas ({existingGames.length} títulos).
+                    {interpolate(ie.exportJsonDesc, {
+                      count: existingGames.length,
+                    })}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 pt-0.5">
@@ -1146,7 +1115,7 @@ export function ImportExportDialog({
                     className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Baixar JSON</span>
+                    <span>{ie.downloadJson}</span>
                   </button>
                   <button
                     type="button"
@@ -1154,7 +1123,7 @@ export function ImportExportDialog({
                     className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Code2 className="h-3.5 w-3.5" />
-                    <span>{isPt ? 'Abrir no editor' : 'Open in editor'}</span>
+                    <span>{ie.openInEditor}</span>
                   </button>
                 </div>
               </div>
@@ -1165,11 +1134,10 @@ export function ImportExportDialog({
                 </div>
                 <div className="space-y-0.5">
                   <p className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Planilha (.csv)
+                    {ie.exportCsvTitle}
                   </p>
                   <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                    Formato universal compatível com Apple Numbers, Excel,
-                    Notion e Playnite.
+                    {ie.exportCsvDesc}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 pt-0.5">
@@ -1179,7 +1147,7 @@ export function ImportExportDialog({
                     className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Baixar CSV</span>
+                    <span>{ie.downloadCsv}</span>
                   </button>
                   <button
                     type="button"
@@ -1187,7 +1155,7 @@ export function ImportExportDialog({
                     className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Code2 className="h-3.5 w-3.5" />
-                    <span>{isPt ? 'Abrir no editor' : 'Open in editor'}</span>
+                    <span>{ie.openInEditor}</span>
                   </button>
                 </div>
               </div>
@@ -1197,7 +1165,7 @@ export function ImportExportDialog({
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Endpoint autenticado de exportação
+                  {ie.apiEndpointTitle}
                 </p>
                 <button
                   type="button"
@@ -1207,12 +1175,12 @@ export function ImportExportDialog({
                   {copiedEndpoint ? (
                     <>
                       <Check className="h-3 w-3" />
-                      <span>Copiado</span>
+                      <span>{ie.copied}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3 w-3" />
-                      <span>Copiar URL</span>
+                      <span>{ie.copyUrl}</span>
                     </>
                   )}
                 </button>
@@ -1221,9 +1189,7 @@ export function ImportExportDialog({
                 GET {exportEndpointUrl}
               </p>
               <p className="text-[11.5px] text-[var(--text-tertiary)]">
-                {isSignedIn
-                  ? 'Sua conta está conectada: o download JSON usa diretamente este endpoint.'
-                  : 'Conecte sua conta Google para sincronizar na nuvem e consultar este endpoint com token Bearer.'}
+                {isSignedIn ? ie.apiSignedInHint : ie.apiSignedOutHint}
               </p>
             </div>
           </div>

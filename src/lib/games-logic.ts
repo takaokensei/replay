@@ -114,6 +114,7 @@ export interface GameItem {
   episodesWatched?: number;
   totalEpisodes?: number | null;
   externalId?: string | null;
+  completedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -139,6 +140,7 @@ export interface GameFormInput {
   episodesWatched?: number;
   totalEpisodes?: number | null;
   externalId?: string | null;
+  completedAt?: string | null;
 }
 
 export interface GameFilterState {
@@ -285,12 +287,15 @@ export interface AnimeCharacterVoiceActor {
 
 export interface AnimeCharacterItem {
   id: number;
+  favoriteId?: string | null;
+  malId?: number | null;
   name: string;
   nativeName?: string | null;
   alternativeNames?: string[];
   role: 'MAIN' | 'SUPPORTING';
   imageUrl: string | null;
   largeImageUrl?: string | null;
+  alternatePortraits?: Array<{ url: string; label?: string }>;
   description?: string | null;
   age?: string | null;
   gender?: string | null;
@@ -428,6 +433,10 @@ export interface AnimeDetailsPayload {
   format?: string | null;
   durationMinutes?: number | null;
   airingStatus?: string | null;
+  nextAiringEpisode?: {
+    airingAt: number;
+    episode: number;
+  } | null;
   sourceMaterial?: string | null;
   summary: string;
   averageScore: number | null;
@@ -1293,20 +1302,40 @@ export function getItemMediaType(item: Pick<GameItem, 'mediaType'>): MediaType {
 }
 
 export function migrateLegacyGameCovers(items: GameItem[]): GameItem[] {
-  const normalized = items.map((item) => {
-    const seed = SEED_BY_TITLE.get(item.title);
+  if (!Array.isArray(items)) return [];
+
+  const validStatuses = new Set<GameStatus>(GAME_STATUS_LIST);
+  const nowIso = new Date().toISOString();
+
+  const validItems = items.filter(
+    (entry): entry is GameItem =>
+      Boolean(
+        entry &&
+          typeof entry === 'object' &&
+          typeof (entry as Partial<GameItem>).title === 'string' &&
+          (entry as Partial<GameItem>).title!.trim().length > 0
+      )
+  );
+
+  const normalized = validItems.map((item, idx) => {
+    const cleanTitle = item.title.trim();
+    const seed = SEED_BY_TITLE.get(cleanTitle);
     const isLegacyLocalAsset =
       typeof item.coverUrl === 'string' &&
       (item.coverUrl.startsWith('/src/assets/images/') ||
         (item.coverUrl.startsWith('sleeve:') && Boolean(seed?.coverUrl)));
 
     const nextCover =
-      isLegacyLocalAsset && seed?.coverUrl ? seed.coverUrl : item.coverUrl;
+      isLegacyLocalAsset && seed?.coverUrl
+        ? seed.coverUrl
+        : typeof item.coverUrl === 'string'
+          ? item.coverUrl
+          : seed?.coverUrl ?? null;
     const nextSessions = Array.isArray(item.sessions)
-      ? item.sessions
+      ? item.sessions.filter((s) => Boolean(s && typeof s === 'object'))
       : seed?.sessions ?? [];
     const nextGoals = Array.isArray(item.goals)
-      ? item.goals
+      ? item.goals.filter((g) => Boolean(g && typeof g === 'object'))
       : seed?.goals ?? [];
     const nextAchievements = Array.isArray(item.achievements)
       ? sanitizeAchievements(item.achievements)
@@ -1314,6 +1343,50 @@ export function migrateLegacyGameCovers(items: GameItem[]): GameItem[] {
 
     return {
       ...item,
+      id:
+        typeof item.id === 'number' && Number.isFinite(item.id)
+          ? item.id
+          : idx + 1,
+      title: cleanTitle,
+      developer:
+        typeof item.developer === 'string' ? item.developer : seed?.developer ?? '',
+      platform:
+        typeof item.platform === 'string' && item.platform.trim()
+          ? item.platform
+          : seed?.platform ?? 'PC',
+      genre:
+        typeof item.genre === 'string' && item.genre.trim()
+          ? item.genre
+          : seed?.genre ?? 'RPG',
+      releaseYear:
+        typeof item.releaseYear === 'number' && Number.isFinite(item.releaseYear)
+          ? item.releaseYear
+          : seed?.releaseYear ?? new Date().getFullYear(),
+      status: validStatuses.has(item.status)
+        ? item.status
+        : seed?.status ?? 'wishlist',
+      rating:
+        typeof item.rating === 'number' &&
+        Number.isFinite(item.rating) &&
+        item.rating >= 1 &&
+        item.rating <= 5
+          ? Math.round(item.rating)
+          : null,
+      hoursPlayed:
+        typeof item.hoursPlayed === 'number' && Number.isFinite(item.hoursPlayed)
+          ? Math.max(0, Math.round(item.hoursPlayed))
+          : 0,
+      isFavorite: Boolean(item.isFavorite),
+      summary: typeof item.summary === 'string' ? item.summary : seed?.summary ?? '',
+      notes: typeof item.notes === 'string' ? item.notes : '',
+      accentTone:
+        typeof item.accentTone === 'string'
+          ? item.accentTone
+          : seed?.accentTone ?? 'slate',
+      createdAt:
+        typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : nowIso,
+      updatedAt:
+        typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : nowIso,
       mediaType: item.mediaType === 'anime' ? ('anime' as const) : ('game' as const),
       episodesWatched:
         typeof item.episodesWatched === 'number' && Number.isFinite(item.episodesWatched)
@@ -1668,9 +1741,21 @@ export interface ProfileStats {
   totalAchievements: number;
   averageRating: number | null;
   topPlatform: string | null;
+  topStudio: string | null;
   topGenre: string | null;
   recentFavorites: GameItem[];
 }
+
+const IGNORED_STUDIO_LABELS = new Set([
+  '',
+  '-',
+  '—',
+  'unknown',
+  'desconhecido',
+  'n/a',
+  'myanimelist',
+  'anilist',
+]);
 
 export function computeProfileStats(items: GameItem[]): ProfileStats {
   let gamesCount = 0;
@@ -1685,6 +1770,7 @@ export function computeProfileStats(items: GameItem[]): ProfileStats {
   let ratingCount = 0;
 
   const platformFreq = new Map<string, number>();
+  const studioFreq = new Map<string, number>();
   const genreFreq = new Map<string, number>();
 
   for (const item of items) {
@@ -1693,10 +1779,18 @@ export function computeProfileStats(items: GameItem[]): ProfileStats {
       animeCount += 1;
       if (item.status === 'completed') animeCompleted += 1;
       totalEpisodesWatched += Math.max(0, item.episodesWatched ?? 0);
+      const studio = item.developer?.trim() ?? '';
+      if (studio && !IGNORED_STUDIO_LABELS.has(studio.toLowerCase())) {
+        studioFreq.set(studio, (studioFreq.get(studio) ?? 0) + 1);
+      }
     } else {
       gamesCount += 1;
       if (item.status === 'completed') gamesCompleted += 1;
       totalHours += Math.max(0, item.hoursPlayed);
+      const platform = item.platform?.trim() ?? '';
+      if (platform && platform.toLowerCase() !== 'myanimelist') {
+        platformFreq.set(platform, (platformFreq.get(platform) ?? 0) + 1);
+      }
     }
 
     if (item.isFavorite) favoritesCount += 1;
@@ -1709,9 +1803,6 @@ export function computeProfileStats(items: GameItem[]): ProfileStats {
       ratingCount += 1;
     }
 
-    if (item.platform) {
-      platformFreq.set(item.platform, (platformFreq.get(item.platform) ?? 0) + 1);
-    }
     if (item.genre) {
       genreFreq.set(item.genre, (genreFreq.get(item.genre) ?? 0) + 1);
     }
@@ -1747,7 +1838,179 @@ export function computeProfileStats(items: GameItem[]): ProfileStats {
     averageRating:
       ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : null,
     topPlatform: pickTop(platformFreq),
+    topStudio: pickTop(studioFreq),
     topGenre: pickTop(genreFreq),
     recentFavorites,
   };
 }
+
+export interface QuickProgressStepResult {
+  changed: boolean;
+  mediaType: MediaType;
+  previousValue: number;
+  nextValue: number;
+  totalEpisodes: number | null;
+  previousStatus: GameStatus;
+  nextStatus: GameStatus;
+  completedNow: boolean;
+  patch: Partial<GameFormInput>;
+  undoPatch: Partial<GameFormInput>;
+}
+
+/**
+ * Pure helper for 1-click "+1 Ep" (anime) or "+1h" (game) quick progress.
+ * Automatically promotes wishlist/paused titles into active progress and marks
+ * anime as completed on the final episode, while returning an exact undoPatch.
+ */
+export function computeQuickProgressStep(
+  item: GameItem
+): QuickProgressStepResult {
+  const mediaType = getItemMediaType(item);
+  const previousStatus = item.status;
+
+  if (mediaType === 'anime') {
+    const previousValue = Math.max(0, Math.round(item.episodesWatched ?? 0));
+    const totalEpisodes =
+      typeof item.totalEpisodes === 'number' && item.totalEpisodes > 0
+        ? Math.round(item.totalEpisodes)
+        : null;
+
+    if (totalEpisodes !== null && previousValue >= totalEpisodes) {
+      return {
+        changed: false,
+        mediaType,
+        previousValue,
+        nextValue: previousValue,
+        totalEpisodes,
+        previousStatus,
+        nextStatus: previousStatus,
+        completedNow: false,
+        patch: {},
+        undoPatch: {},
+      };
+    }
+
+    const nextValue =
+      totalEpisodes !== null
+        ? Math.min(totalEpisodes, previousValue + 1)
+        : Math.min(99999, previousValue + 1);
+
+    let nextStatus: GameStatus = previousStatus;
+    if (totalEpisodes !== null && nextValue >= totalEpisodes) {
+      nextStatus = 'completed';
+    } else if (previousStatus === 'wishlist' || previousStatus === 'paused') {
+      nextStatus = 'playing';
+    }
+
+    const completedNow =
+      nextStatus === 'completed' && previousStatus !== 'completed';
+    const patch: Partial<GameFormInput> = { episodesWatched: nextValue };
+    const undoPatch: Partial<GameFormInput> = {
+      episodesWatched: previousValue,
+    };
+
+    if (nextStatus !== previousStatus) {
+      patch.status = nextStatus;
+      undoPatch.status = previousStatus;
+    }
+
+    return {
+      changed: nextValue !== previousValue || nextStatus !== previousStatus,
+      mediaType,
+      previousValue,
+      nextValue,
+      totalEpisodes,
+      previousStatus,
+      nextStatus,
+      completedNow,
+      patch,
+      undoPatch,
+    };
+  }
+
+  const previousValue = Math.max(0, Math.round(item.hoursPlayed ?? 0));
+  const nextValue = Math.min(99999, previousValue + 1);
+  const nextStatus: GameStatus =
+    previousStatus === 'wishlist' ? 'playing' : previousStatus;
+
+  const patch: Partial<GameFormInput> = { hoursPlayed: nextValue };
+  const undoPatch: Partial<GameFormInput> = { hoursPlayed: previousValue };
+  if (nextStatus !== previousStatus) {
+    patch.status = nextStatus;
+    undoPatch.status = previousStatus;
+  }
+
+  return {
+    changed: nextValue !== previousValue || nextStatus !== previousStatus,
+    mediaType,
+    previousValue,
+    nextValue,
+    totalEpisodes: null,
+    previousStatus,
+    nextStatus,
+    completedNow: false,
+    patch,
+    undoPatch,
+  };
+}
+
+/**
+ * Deterministic recommendation picker for Spotlight "What should I watch/play next?".
+ * Prioritizes active in-progress titles (excluding finished episode counts), then
+ * high-signal wishlist/paused titles, rotating cleanly when given a seed.
+ */
+export function pickSmartWatchRecommendation(
+  items: readonly GameItem[],
+  activeMediaType: MediaType,
+  seed = 0
+): GameItem | null {
+  const scoped = items.filter((item) => getItemMediaType(item) === activeMediaType);
+  if (scoped.length === 0) return null;
+
+  const byRecent = (a: GameItem, b: GameItem) =>
+    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+
+  const activePool = scoped
+    .filter((item) => {
+      if (item.status !== 'playing') return false;
+      if (activeMediaType === 'anime' && item.totalEpisodes && item.totalEpisodes > 0) {
+        return (item.episodesWatched ?? 0) < item.totalEpisodes;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aFav = a.isFavorite ? 1 : 0;
+      const bFav = b.isFavorite ? 1 : 0;
+      if (aFav !== bFav) return bFav - aFav;
+      return byRecent(a, b);
+    });
+
+  const wishlistPool = scoped
+    .filter((item) => item.status === 'wishlist')
+    .sort((a, b) => {
+      const aFav = a.isFavorite ? 1 : 0;
+      const bFav = b.isFavorite ? 1 : 0;
+      if (aFav !== bFav) return bFav - aFav;
+      const aRating = a.rating ?? 0;
+      const bRating = b.rating ?? 0;
+      if (aRating !== bRating) return bRating - aRating;
+      return byRecent(a, b);
+    });
+
+  const pausedPool = scoped
+    .filter((item) => item.status === 'paused')
+    .sort(byRecent);
+
+  const candidates =
+    activePool.length > 0
+      ? activePool
+      : wishlistPool.length > 0
+        ? wishlistPool
+        : pausedPool.length > 0
+          ? pausedPool
+          : [...scoped].sort(byRecent);
+
+  const safeIndex = Math.abs(Math.floor(seed)) % candidates.length;
+  return candidates[safeIndex] ?? null;
+}
+

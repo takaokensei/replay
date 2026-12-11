@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: https:; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://10.0.2.2:* ws://localhost:*;"
+      "csp": "default-src 'self' tauri: https:; img-src 'self' https: data: blob:; media-src 'self' tauri: https: blob: data: http://localhost:* http://127.0.0.1:* http://10.0.2.2:*; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://10.0.2.2:* ws://localhost:*;"
     }
   },
   "bundle": {

@@ -276,9 +276,9 @@ export function AnimeDetailInsights({
                     className={cn(
                       'inline-flex h-8 items-center justify-center rounded-[8px] text-[12px] font-medium tabular-nums transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                       watched
-                        ? 'border border-[var(--accent)]/25 bg-[var(--bg-active)] text-[var(--accent)] hover:bg-[var(--accent)]/18'
+                        ? 'border border-[var(--text-primary)]/[0.14] bg-[var(--text-primary)]/[0.08] text-[var(--text-primary)] hover:border-[var(--accent)]/45 hover:bg-[var(--text-primary)]/[0.12]'
                         : isNext
-                          ? 'border border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)] font-semibold hover:bg-[var(--bg-active)]'
+                          ? 'border border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--accent)] font-semibold hover:bg-[var(--accent)]/20'
                           : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     )}
                   >

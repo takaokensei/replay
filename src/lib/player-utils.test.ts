@@ -12,6 +12,7 @@ import {
   formatVideoTime,
   resolvePlayableVideoMimeType,
   sanitizeSeekStartSeconds,
+  shouldPreferLiveTranscode,
   shouldShowSkipIntro,
   shouldShowUpNext,
 } from './player-utils.ts';
@@ -49,6 +50,8 @@ test('clampVolume and computeTimelinePercent stay bounded', () => {
 
 test('shouldShowSkipIntro and shouldShowUpNext match anime episode heuristics', () => {
   assert.equal(shouldShowSkipIntro(15, 1440), true);
+  assert.equal(shouldShowSkipIntro(15, 1440, { dismissed: true }), false);
+  assert.equal(shouldShowSkipIntro(210, 1440), false);
   assert.equal(shouldShowSkipIntro(500, 1440), false);
   assert.equal(shouldShowSkipIntro(5, 60), false);
 
@@ -56,6 +59,49 @@ test('shouldShowSkipIntro and shouldShowUpNext match anime episode heuristics', 
   assert.equal(shouldShowUpNext(1360, 1440, false), false);
   assert.equal(shouldShowUpNext(500, 1440, true), false);
   assert.equal(shouldShowUpNext(18, 20, true), true);
+});
+
+test('shouldPreferLiveTranscode catches HEVC, Hi10P 10-bit, DTS/EAC3/FLAC, and AVI/TS while allowing native H.264/AAC MP4', () => {
+  assert.equal(
+    shouldPreferLiveTranscode(
+      { videoCodec: 'hevc', videoPixFmt: 'yuv420p', audioCodecs: ['aac'] },
+      'Episode 01.mkv',
+      'video/x-matroska'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferLiveTranscode(
+      { videoCodec: 'h264', videoPixFmt: 'yuv420p10le', audioCodecs: ['aac'] },
+      'Hi10P_Episode.mkv',
+      'video/x-matroska'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferLiveTranscode(
+      { videoCodec: 'h264', videoPixFmt: 'yuv420p', audioCodecs: ['eac3'] },
+      'Episode.mkv',
+      'video/x-matroska'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferLiveTranscode(
+      { videoCodec: 'h264', videoPixFmt: 'yuv420p', audioCodecs: ['aac'] },
+      'Legacy.avi',
+      'video/x-msvideo'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferLiveTranscode(
+      { videoCodec: 'h264', videoPixFmt: 'yuv420p', audioCodecs: ['aac'] },
+      'Episode 01.mp4',
+      'video/mp4'
+    ),
+    false
+  );
 });
 
 test('resolvePlayableVideoMimeType normalizes MKV, QuickTime, and octet-stream cleanly', () => {
@@ -97,6 +143,10 @@ test('sanitizeSeekStartSeconds and buildTranscodeStreamUrl bound seek offsets sa
   assert.equal(
     buildTranscodeStreamUrl('/api/drive/transcode/abc123', 0, -1),
     '/api/drive/transcode/abc123?start=0'
+  );
+  assert.equal(
+    buildTranscodeStreamUrl('/api/drive/transcode/abc123', 42, 1, true),
+    '/api/drive/transcode/abc123?start=42&audio=1&compat=1'
   );
 });
 

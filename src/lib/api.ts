@@ -210,10 +210,138 @@ export function shouldDefaultReducedTransparency(opts?: {
 
   const platform = opts?.platform ?? detectAppPlatform();
   // WebKitGTK on Linux (especially WSL/software EGL) composites large blur layers on CPU
+  // and Android TV GPUs benefit from crisp opaque surfaces when memory is constrained
   if (platform === 'tauri-linux') {
     return true;
   }
 
   return false;
 }
+
+export type OperatingSystem =
+  | 'macos'
+  | 'windows'
+  | 'linux'
+  | 'android'
+  | 'ios'
+  | 'unknown';
+
+const TV_USER_AGENT_PATTERN =
+  /android\s*tv|googletv|leanback|smart-?tv|smarttv|bravia|shield|aft[a-z0-9]{2,}|mibox|crkey|web0s|webos|tizen|viera|netcast|appletv|tvos|roku|xbox|playstation/i;
+
+export function detectOperatingSystem(opts?: {
+  userAgent?: string;
+  platform?: string;
+}): OperatingSystem {
+  const ua = (
+    opts?.userAgent ??
+    (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  ).toLowerCase();
+  const plat = (
+    opts?.platform ??
+    (typeof navigator !== 'undefined' ? navigator.platform : '')
+  ).toLowerCase();
+
+  if (ua.includes('android')) return 'android';
+  if (/iphone|ipad|ipod/.test(ua) || (plat === 'macintel' && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && opts === undefined)) {
+    return 'ios';
+  }
+  if (plat.includes('mac') || ua.includes('macintosh') || ua.includes('mac os')) {
+    return 'macos';
+  }
+  if (plat.includes('win') || ua.includes('windows')) {
+    return 'windows';
+  }
+  if (plat.includes('linux') || ua.includes('linux') || ua.includes('x11')) {
+    return 'linux';
+  }
+  return 'unknown';
+}
+
+export function isAppleOperatingSystem(opts?: {
+  userAgent?: string;
+  platform?: string;
+}): boolean {
+  const os = detectOperatingSystem(opts);
+  return os === 'macos' || os === 'ios';
+}
+
+export function isAndroidTvDevice(opts?: {
+  userAgent?: string;
+  search?: string;
+  maxTouchPoints?: number;
+  screenWidth?: number;
+  screenHeight?: number;
+}): boolean {
+  const search =
+    opts?.search ??
+    (typeof window !== 'undefined' ? window.location.search : '');
+
+  if (search) {
+    try {
+      const params = new URLSearchParams(search);
+      const tvParam = params.get('tv')?.toLowerCase();
+      if (tvParam === '1' || tvParam === 'true') return true;
+      if (tvParam === '0' || tvParam === 'false') return false;
+    } catch {
+      // Ignore malformed query strings
+    }
+  }
+
+  const ua =
+    opts?.userAgent ??
+    (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  if (TV_USER_AGENT_PATTERN.test(ua)) {
+    return true;
+  }
+
+  // Android without "Mobile" token + non-touch landscape display is typically an Android TV / TV Box
+  const lowerUa = ua.toLowerCase();
+  if (lowerUa.includes('android') && !lowerUa.includes('mobile')) {
+    const touchPoints =
+      opts?.maxTouchPoints ??
+      (typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 1);
+    const width =
+      opts?.screenWidth ??
+      (typeof window !== 'undefined' ? window.screen?.width ?? window.innerWidth : 0);
+    const height =
+      opts?.screenHeight ??
+      (typeof window !== 'undefined' ? window.screen?.height ?? window.innerHeight : 0);
+    if (touchPoints === 0 && width >= 960 && width > height) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export interface ShortcutCombo {
+  key: string;
+  mod?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+}
+
+export function formatPlatformShortcut(
+  combo: ShortcutCombo,
+  opts?: { userAgent?: string; platform?: string }
+): string {
+  const apple = isAppleOperatingSystem(opts);
+  if (apple) {
+    const parts: string[] = [];
+    if (combo.mod) parts.push('⌘');
+    if (combo.alt) parts.push('⌥');
+    if (combo.shift) parts.push('⇧');
+    parts.push(combo.key);
+    return parts.join('');
+  }
+
+  const parts: string[] = [];
+  if (combo.mod) parts.push('Ctrl');
+  if (combo.alt) parts.push('Alt');
+  if (combo.shift) parts.push('Shift');
+  parts.push(combo.key);
+  return parts.join('+');
+}
+
 

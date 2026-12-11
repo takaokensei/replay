@@ -196,3 +196,51 @@ export function buildUnifiedSearchResults(params: {
     flat,
   };
 }
+
+export interface SpotlightCommandItem {
+  id: string;
+  label: string;
+  subtitle?: string;
+  shortcut?: string;
+  keywords: readonly string[];
+  category: 'quick' | 'navigation' | 'appearance';
+}
+
+/**
+ * Pure, diacritic-insensitive matcher for Spotlight quick actions.
+ * Returns the full curated list when query is empty, or ranked matches otherwise.
+ */
+export function filterSpotlightCommands<T extends SpotlightCommandItem>(
+  commands: readonly T[],
+  query: string
+): T[] {
+  const needle = normalizeSearchToken(query);
+  if (!needle) {
+    return [...commands];
+  }
+
+  const scored: Array<{ command: T; score: number }> = [];
+  for (const command of commands) {
+    const labelScore = scoreFieldMatch(command.label, needle);
+    const subtitleScore = command.subtitle
+      ? scoreFieldMatch(command.subtitle, needle) * 0.72
+      : 0;
+    let keywordScore = 0;
+    for (const kw of command.keywords) {
+      keywordScore = Math.max(keywordScore, scoreFieldMatch(kw, needle) * 0.85);
+    }
+
+    const best = Math.max(labelScore, subtitleScore, keywordScore);
+    if (best > 0) {
+      scored.push({ command, score: best });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.command.label.localeCompare(b.command.label);
+  });
+
+  return scored.map((entry) => entry.command);
+}
+

@@ -32,7 +32,16 @@ Baseada em `AGENTS.md` e na leitura integral de `takaokensei/apple-design-skill`
    - Nunca bloqueie a próxima interação esperando uma animação terminar.
    - Respeite `prefers-reduced-motion` eliminando deslocamentos e molas quando ativo.
 
+5. **Auditoria de Estados de Transição e Carregamento (Obrigatório)**
+   - **Nunca exibir estado vazio ou de erro durante carregamento assíncrono**: enquanto uma requisição (ex.: AniList, MAL, Google Drive) estiver em andamento, renderize *skeletons* calmos com geometria preservada — jamais deixe piscar textos como *"Nenhuma biografia disponível"* ou *"0 itens"* por uma fração de segundo antes da resposta chegar.
+   - **Continuidade visual da mídia clicada**: ao abrir um modal ou página a partir de um retrato/capa já visível, mantenha essa imagem como foto principal (`1 / N`) sem trocá-la abruptamente quando o enriquecimento remoto retornar; caso chegue uma arte oficial distinta, ofereça alternância suave (ex.: seletor `1 / 2`) controlada pelo usuário.
+   - **Invariância de identidade e estado após hidratação**: IDs, formatos de nome (`"Sobrenome, Nome"` vs. `"Nome Sobrenome"`), estado de favorito e permissões de botões nunca podem inverter ou desabilitar sozinhos quando os dados assíncronos terminam de carregar.
+   - **Pré-carregamento em intenção de foco/hover**: sempre que um card abrir detalhes remotos previsíveis, dispare *prefetch* discreto em `onPointerEnter` / `onFocus` para eliminar esperas perceptíveis.
+   - **Verificação visual obrigatória de estados intermediários**: no QA com navegador real, valide explicitamente o **estado intermediário de carregamento** (ex.: interceptando a API com latência controlada), **hover/tooltips**, **foco por teclado** e **transição de abertura/fechamento** — nunca valide apenas a tela estática final.
+
 ## Checklist rápido antes de concluir UI
 - Conferir modos **Claro** e **Escuro** em `1440×900` e largura compacta/mobile (`390×844`).
+- Inspecionar explicitamente **estados intermediários** (loading/skeleton, hover/focus, troca de mídia, abertura/fechamento de modais) garantindo zero *flash* de texto vazio ou troca brusca de imagem/estado.
 - Verificar que nenhum texto perde contraste (< 4.5:1 em corpo / < 3:1 em controles) sobre cenas claras ou escuras.
 - Remover qualquer decoração sem função informativa.
+

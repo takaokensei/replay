@@ -1,22 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   ArrowUpDown,
   Check,
+  CheckSquare,
   Cloud,
+  Copy,
   EyeOff,
   HardDrive,
+  Image as ImageIcon,
   LayoutGrid,
   Link2,
   List,
+  ListPlus,
+  Loader2,
+  LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sun,
+  User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -25,20 +35,53 @@ import { I18nProvider, useI18n } from '@/src/hooks/useI18n';
 import { useTheme } from '@/src/hooks/useTheme';
 import { useLibrary } from '@/src/hooks/useLibrary';
 import { useAppUpdater } from '@/src/hooks/useAppUpdater';
+import { useMalOAuth } from '@/src/hooks/useMalOAuth';
 import { Sidebar } from '@/src/components/Sidebar';
 import { MobileTabBar } from '@/src/components/MobileTabBar';
 import { WindowTitlebar } from '@/src/components/WindowTitlebar';
 import { Toolbar, type LibraryViewMode } from '@/src/components/Toolbar';
 import { GameCard } from '@/src/components/GameCard';
+import { GameCover } from '@/src/components/GameCover';
 import { GameListRow } from '@/src/components/GameListRow';
 import { GameDetailView } from '@/src/components/GameDetailView';
 import { GameFormDialog } from '@/src/components/GameFormDialog';
 import { ImportExportDialog } from '@/src/components/ImportExportDialog';
 import { ProfileView } from '@/src/components/ProfileView';
 import { ProfileSwitcherModal } from '@/src/components/ProfileSwitcherModal';
+import {
+  ProfileVisualStudioDialog,
+  type VisualStudioTab,
+} from '@/src/components/ProfileVisualStudioDialog';
 import { AnimeWatchDriveModal } from '@/src/components/AnimeWatchDriveModal';
+import { ActionToast, type AppToastPayload } from '@/src/components/ActionToast';
+import { BatchSelectionBar } from '@/src/components/BatchSelectionBar';
+import { CustomCollectionPickerDialog } from '@/src/components/CustomCollectionPickerDialog';
+import { OfflineIndicator } from '@/src/components/OfflineIndicator';
+import { OnboardingWizard } from '@/src/components/OnboardingWizard';
+import { SpotlightPalette } from '@/src/components/SpotlightPalette';
 import { UpdateDialog } from '@/src/components/UpdateDialog';
+import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
+import {
+  buildPlayerPrefsPatchFromOnboarding,
+  loadOnboardingState,
+  markOnboardingCompleted,
+  resolvePreferredMediaType,
+  shouldShowFirstRunOnboarding,
+  type OnboardingDraft,
+} from '@/src/lib/onboarding';
+import {
+  loadPlayerPreferences,
+  savePlayerPreferences,
+} from '@/src/lib/player-prefs';
+import {
+  getCompletionDateKey,
+  loadCompletionDates,
+  mergeCompletionDates,
+  saveCompletionDates,
+  type CompletionDateMap,
+} from '@/src/lib/completion-dates';
 import { Button } from '@/src/components/ui/button';
+import { TooltipProvider } from '@/src/components/ui/tooltip';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -68,21 +111,25 @@ import {
 } from '@/src/components/ui/select';
 import {
   computeCollectionCounts,
+  computeQuickProgressStep,
   filterAndSortGames,
   getDistinctValues,
   getItemMediaType,
+  pickSmartWatchRecommendation,
+  type AnimeCatalogSearchResult,
   type GameFormInput,
   type GameItem,
+  type GameStatus,
   type MediaType,
   type SidebarCollection,
   type SortOption,
 } from '@/src/lib/games-logic';
+import { computeEpisodeTargetUpdate } from '@/src/lib/episode-progress';
 import {
   loadAllLinkedDriveSourcesMap,
   loadDriveIndexSnapshot,
-  matchAnimeToIndexedDriveFolderDetailed,
+  resolveDriveMatchesForLibrary,
   saveDriveIndexSnapshot,
-  type DriveAnimeMatchResult,
   type DriveIndexSnapshot,
 } from '@/src/lib/drive-indexer';
 import {
@@ -118,22 +165,52 @@ import {
   loadProfiles,
   saveActiveProfileId,
   saveProfiles,
+  shouldShowStartupProfileGate,
   type UserProfile,
 } from '@/src/lib/profiles';
+import { buildAppUrlSearch, parseAppUrlState } from '@/src/lib/url-state';
+import {
+  addItemsToCollection,
+  createCustomCollection,
+  deleteCustomCollection,
+  loadCustomCollections,
+  removeItemsFromAllCollections,
+  renameCustomCollection,
+  saveCustomCollections,
+  toggleItemInCollection,
+  type CustomCollection,
+} from '@/src/lib/custom-collections';
+import {
+  buildNonDestructiveQuickSyncPlan,
+  computeShiftSelectRange,
+  formatNextAiringCountdown,
+} from '@/src/lib/library-features';
 import {
   extractMalIdFromExternalId,
+  fetchAnimeAiringBatch,
   fetchAnimeBannersBatch,
   fetchMalScoresBatch,
   getCachedAnimeAlternateTitlesMap,
   getCachedAnimeBannerMap,
   getCachedAnimeDetails,
   getCachedMalScoresMap,
+  type NextAiringInfo,
 } from '@/src/lib/anime-details-cache';
 import {
   buildMediaWallpaperKey,
   getSelectedMediaWallpaperUrl,
 } from '@/src/lib/wallpapers';
-import { shouldShowCustomTrafficLights } from '@/src/lib/api';
+import {
+  buildApiUrl,
+  detectAppPlatform,
+  detectOperatingSystem,
+  formatPlatformShortcut,
+  isAndroidTvDevice,
+  shouldShowCustomTrafficLights,
+} from '@/src/lib/api';
+import { useSpatialNavigation } from '@/src/hooks/useSpatialNavigation';
+import { TvRemoteHintBar } from '@/src/components/TvRemoteHintBar';
+import { RecommendationConciergeDialog } from '@/src/components/RecommendationConciergeDialog';
 import { APPLE_EASE } from '@/src/lib/motion';
 
 const LIBRARY_PAGE_SIZE = 48;
@@ -165,11 +242,169 @@ function writeScrollOffset(container: HTMLElement | null, top: number): void {
   }
 }
 
+function ContinueWatchingCard({
+  anime,
+  widescreenArt,
+  nextAiringLabel,
+  isPt,
+  driveLinked,
+  onSelect,
+  onSetEpisodeProgress,
+  onWatchDrive,
+}: {
+  anime: GameItem;
+  widescreenArt: string | null;
+  nextAiringLabel?: string | null;
+  isPt: boolean;
+  driveLinked: boolean;
+  onSelect: (anime: GameItem) => void;
+  onSetEpisodeProgress: (anime: GameItem, targetEpisodes: number) => void;
+  onWatchDrive?: (anime: GameItem) => void;
+}) {
+  const watched = anime.episodesWatched ?? 0;
+  const total = anime.totalEpisodes ?? null;
+  const pct =
+    total && total > 0 ? Math.min(100, Math.round((watched / total) * 100)) : 0;
+  const nextEp = total ? Math.min(watched + 1, total) : watched + 1;
+
+  const bannerRef = useRef<HTMLImageElement | null>(null);
+  const [bannerLoaded, setBannerLoaded] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [anime.coverUrl]);
+
+  useEffect(() => {
+    if (!widescreenArt) {
+      setBannerLoaded(false);
+      return;
+    }
+    const img = bannerRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setBannerLoaded(true);
+    } else {
+      setBannerLoaded(false);
+    }
+  }, [widescreenArt]);
+
+  return (
+    <div
+      data-testid={`continue-watching-card-${anime.id}`}
+      className="group relative flex w-[248px] sm:w-[272px] shrink-0 flex-col gap-2"
+    >
+      {/* isolate creates a local stacking context so inner z-30 progress bars never paint over the sticky Toolbar */}
+      <div className="relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_6px_20px_rgba(0,0,0,0.16)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
+        <button
+          type="button"
+          data-tv-focusable="true"
+          onClick={() => onSelect(anime)}
+          aria-label={anime.title}
+          className="replay-tv-card block h-full w-full text-left rounded-[14px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          {/* Base fallback artwork: cover photo if valid, otherwise styled GameCover (never a blank black box) */}
+          {anime.coverUrl && !coverFailed ? (
+            <img
+              src={anime.coverUrl}
+              alt={widescreenArt && bannerLoaded ? '' : anime.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              data-art-kind="fallback-crop"
+              onError={() => setCoverFailed(true)}
+              className="h-full w-full object-cover object-[center_22%] scale-[1.03]"
+            />
+          ) : (
+            <GameCover
+              title={anime.title}
+              developer={anime.developer}
+              releaseYear={anime.releaseYear}
+              coverUrl=""
+              accentTone={anime.accentTone}
+              compact
+              className="h-full w-full !aspect-auto rounded-none"
+            />
+          )}
+
+          {/* Official horizontal 16:9 widescreen banner crossfading cleanly on load */}
+          {widescreenArt && (
+            <img
+              ref={bannerRef}
+              src={widescreenArt}
+              alt={anime.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              data-art-kind="widescreen"
+              onLoad={() => setBannerLoaded(true)}
+              onError={() => setBannerLoaded(false)}
+              className={`absolute inset-0 z-10 h-full w-full object-cover object-center transition-opacity duration-300 ease-out ${
+                bannerLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          )}
+
+          {/* Subtle cinema bottom scrim for progress bar legibility */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-black/70 via-black/25 to-transparent"
+          />
+
+          {/* Sleek Apple TV+ bottom inner progress bar */}
+          {total && total > 0 && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/25">
+              <div
+                className="h-full rounded-full bg-white transition-[width] duration-300"
+                style={{ width: `${Math.max(pct, watched > 0 ? 4 : 0)}%` }}
+              />
+            </div>
+          )}
+        </button>
+
+        {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}
+        <QuickEpisodeControl
+          anime={anime}
+          variant="overlay"
+          testIdPrefix="continue"
+          align="end"
+          side="bottom"
+          driveLinked={driveLinked}
+          onSetEpisodeProgress={onSetEpisodeProgress}
+          onWatchDrive={onWatchDrive}
+          className="absolute right-2.5 top-2.5 z-30"
+        />
+      </div>
+
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={() => onSelect(anime)}
+        className="min-w-0 px-0.5 space-y-0.5 text-left cursor-pointer focus-visible:outline-none"
+      >
+        <p className="truncate text-[13.5px] font-medium leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+          {anime.title}
+        </p>
+        <p className="truncate text-[12px] text-[var(--text-secondary)] tabular-nums">
+          {total
+            ? isPt
+              ? `Episódio ${nextEp} · ${watched}/${total}`
+              : `Episode ${nextEp} · ${watched}/${total}`
+            : isPt
+              ? `Episódio ${nextEp}`
+              : `Episode ${nextEp}`}
+          {nextAiringLabel ? (
+            <span className="text-[var(--text-secondary)]"> · {nextAiringLabel}</span>
+          ) : null}
+        </p>
+      </button>
+    </div>
+  );
+}
+
 function ReplayShell() {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
   const {
     theme,
+    setTheme,
     toggleTheme,
     reduceTransparency,
     toggleReduceTransparency,
@@ -192,7 +427,7 @@ function ReplayShell() {
     loading,
     error,
     addGame,
-    updateGame,
+    updateGame: rawUpdateGame,
     syncFavoriteStates,
     deleteGame,
     importGames,
@@ -220,27 +455,70 @@ function ReplayShell() {
   const [driveLinkVersion, setDriveLinkVersion] = useState(0);
   const [profileHubOpen, setProfileHubOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('autostart') !== '1';
+    return shouldShowStartupProfileGate(profiles.length, window.location.search);
   });
   const [isStartupProfileGate, setIsStartupProfileGate] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('autostart') !== '1';
+    return shouldShowStartupProfileGate(profiles.length, window.location.search);
   });
   const [profileHubMode, setProfileHubMode] =
     useState<'switcher' | 'preferences'>('switcher');
-  const [appNotice, setAppNotice] = useState<string | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('onboarding') === '1') return true;
+    if (shouldShowStartupProfileGate(profiles.length, window.location.search)) {
+      return false;
+    }
+    return shouldShowFirstRunOnboarding(
+      undefined,
+      window.location.search,
+      activeProfile.id
+    );
+  });
+  const [onboardingState, setOnboardingState] = useState(() =>
+    loadOnboardingState(undefined, activeProfile.id)
+  );
+  const [visualStudioOpen, setVisualStudioOpen] = useState(false);
+  const [visualStudioTab, setVisualStudioTab] =
+    useState<VisualStudioTab>('wallpaper');
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [aiCuratorOpen, setAiCuratorOpen] = useState(false);
+  const smartPickSeedRef = useRef(0);
+  const toastCounterRef = useRef(0);
+  const [appToast, setAppToast] = useState<AppToastPayload | null>(null);
 
-  useEffect(() => {
-    if (!appNotice) return;
-    const timer = window.setTimeout(() => {
-      setAppNotice(null);
-    }, 4500);
-    return () => window.clearTimeout(timer);
-  }, [appNotice]);
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      toastCounterRef.current += 1;
+      setAppToast({
+        id: toastCounterRef.current,
+        message,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+        durationMs: options?.durationMs,
+      });
+    },
+    []
+  );
+
+  const dismissToast = useCallback(() => {
+    setAppToast(null);
+  }, []);
+
+  const initialUrlState = useMemo(
+    () =>
+      typeof window === 'undefined'
+        ? {}
+        : parseAppUrlState(window.location.search),
+    []
+  );
 
   const [activeMediaType, setActiveMediaType] = useState<MediaType>(() => {
+    if (initialUrlState.media) return initialUrlState.media;
     if (typeof window === 'undefined') return 'game';
     try {
       return window.localStorage.getItem('replay_media_type') === 'anime'
@@ -250,8 +528,9 @@ function ReplayShell() {
       return 'game';
     }
   });
-  const [activeCollection, setActiveCollection] =
-    useState<SidebarCollection>('all');
+  const [activeCollection, setActiveCollection] = useState<SidebarCollection>(
+    () => initialUrlState.collection ?? 'all'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
@@ -262,13 +541,88 @@ function ReplayShell() {
   const [malScoresMap, setMalScoresMap] = useState<Record<string, number>>(() =>
     getCachedMalScoresMap()
   );
+  const [animeAiringMap, setAnimeAiringMap] = useState<
+    Record<string, NextAiringInfo>
+  >({});
 
-  const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  // Custom Collections / Playlists (Apple Music style, per profile)
+  const [customCollections, setCustomCollections] = useState<CustomCollection[]>(
+    () => loadCustomCollections(activeProfile.id)
+  );
+  const [activeCustomCollectionId, setActiveCustomCollectionId] = useState<
+    string | null
+  >(null);
+  const [pickerCollectionId, setPickerCollectionId] = useState<string | null>(null);
+
+  // Verified completion dates (from MAL OAuth / AniList / local completions)
+  const [completionDates, setCompletionDates] = useState<CompletionDateMap>(() =>
+    loadCompletionDates(activeProfile.id)
+  );
+  const malOAuth = useMalOAuth();
+  const [copiedMalRedirect, setCopiedMalRedirect] = useState(false);
+
+  useEffect(() => {
+    setCustomCollections(loadCustomCollections(activeProfile.id));
+    setActiveCustomCollectionId(null);
+    setPickerCollectionId(null);
+    setCompletionDates(loadCompletionDates(activeProfile.id));
+  }, [activeProfile.id]);
+
+  // Wrap rawUpdateGame so local user transitions into 'completed' record today's verified date
+  const updateGame = useCallback(
+    async (id: number, patch: Partial<GameFormInput>) => {
+      if (patch.status === 'completed') {
+        const existing = games.find((g) => g.id === id);
+        if (existing && existing.status !== 'completed') {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const key = getCompletionDateKey(existing);
+          setCompletionDates((prev) => {
+            const next = mergeCompletionDates(prev, { [key]: todayIso });
+            saveCompletionDates(activeProfile.id, next);
+            return next;
+          });
+        }
+      }
+      return rawUpdateGame(id, patch);
+    },
+    [games, rawUpdateGame, activeProfile.id]
+  );
+
+  // Finder / Apple Photos Batch Selection state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const selectionAnchorRef = useRef<number | null>(null);
+
+  // Quick Sync (AniList / MAL non-destructive sync)
+  const [quickSyncOpen, setQuickSyncOpen] = useState(false);
+  const [quickSyncProvider, setQuickSyncProvider] = useState<'mal' | 'anilist'>('mal');
+  const [quickSyncUsername, setQuickSyncUsername] = useState(
+    () => activeProfile.malUsername || ''
+  );
+  const [quickSyncBusy, setQuickSyncBusy] = useState(false);
+  const [quickSyncError, setQuickSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeProfile.malUsername) {
+      setQuickSyncUsername(activeProfile.malUsername);
+    }
+  }, [activeProfile.malUsername]);
+
+  const [selectedGameId, setSelectedGameId] = useState<number | null>(
+    () => initialUrlState.itemId ?? null
+  );
   const [isDetailExiting, setIsDetailExiting] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [formPreset, setFormPreset] = useState<Partial<GameFormInput> | null>(null);
   const [importExportOpen, setImportExportOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState<boolean>(
+    () => initialUrlState.profileOpen ?? false
+  );
+  const isPopstateSyncRef = useRef(false);
+  const hasMountedUrlSyncRef = useRef(false);
+  const prevPrimaryViewRef = useRef<string>(
+    `${initialUrlState.profileOpen ? 'profile' : initialUrlState.itemId ? `item:${initialUrlState.itemId}` : 'library'}`
+  );
   const [profileInitialCharacterId, setProfileInitialCharacterId] = useState<
     string | null
   >(null);
@@ -327,14 +681,129 @@ function ReplayShell() {
     }
   }, [activeMediaType]);
 
-  // Apply active profile surface theme & TV focus dataset attributes
+  // Keep URL query parameters & browser Back/Forward history in sync with active navigation view
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildAppUrlSearch(
+      {
+        media: activeMediaType,
+        collection: activeCollection,
+        itemId: selectedGameId,
+        profileOpen,
+      },
+      window.location.search
+    );
+    const nextViewSig = profileOpen
+      ? 'profile'
+      : selectedGameId !== null
+        ? `item:${selectedGameId}`
+        : 'library';
+
+    if (isPopstateSyncRef.current) {
+      isPopstateSyncRef.current = false;
+      prevPrimaryViewRef.current = nextViewSig;
+      hasMountedUrlSyncRef.current = true;
+      return;
+    }
+
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+    if (nextUrl !== currentUrl) {
+      try {
+        if (
+          hasMountedUrlSyncRef.current &&
+          nextViewSig !== prevPrimaryViewRef.current
+        ) {
+          window.history.pushState(null, '', nextUrl);
+        } else {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      } catch {
+        // Ignore restricted history API contexts
+      }
+    }
+
+    prevPrimaryViewRef.current = nextViewSig;
+    hasMountedUrlSyncRef.current = true;
+  }, [activeMediaType, activeCollection, selectedGameId, profileOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const parsed = parseAppUrlState(window.location.search);
+      isPopstateSyncRef.current = true;
+      setIsDetailExiting(false);
+      setActiveMediaType(parsed.media ?? 'game');
+      setActiveCollection(parsed.collection ?? 'all');
+      setProfileOpen(Boolean(parsed.profileOpen));
+      setSelectedGameId(parsed.profileOpen ? null : (parsed.itemId ?? null));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const [autoDetectedTv] = useState(() => isAndroidTvDevice());
+  const spotlightShortcut = formatPlatformShortcut({ key: 'K', mod: true });
+  const sidebarShortcut = formatPlatformShortcut({ key: '\\', mod: true });
+
+  const handleSpatialBack = useCallback(() => {
+    if (spotlightOpen) {
+      setSpotlightOpen(false);
+      return true;
+    }
+    if (visualStudioOpen) {
+      setVisualStudioOpen(false);
+      return true;
+    }
+    if (quickDriveTarget) {
+      setQuickDriveTarget(null);
+      return true;
+    }
+    if (profileHubOpen) {
+      setProfileHubOpen(false);
+      return true;
+    }
+    if (profileOpen) {
+      setProfileOpen(false);
+      return true;
+    }
+    if (selectedGameId !== null) {
+      setIsDetailExiting(true);
+      setSelectedGameId(null);
+      return true;
+    }
+    return false;
+  }, [
+    spotlightOpen,
+    visualStudioOpen,
+    quickDriveTarget,
+    profileHubOpen,
+    profileOpen,
+    selectedGameId,
+  ]);
+
+  const handleSpatialSwitchMedia = useCallback(() => {
+    setActiveMediaType((prev) => (prev === 'game' ? 'anime' : 'game'));
+  }, []);
+
+  const { gamepadConnected } = useSpatialNavigation({
+    enabled: autoDetectedTv || activeProfile.tvNavigationEnabled,
+    onBack: handleSpatialBack,
+    onSwitchMedia: handleSpatialSwitchMedia,
+  });
+
+  const tvModeActive =
+    autoDetectedTv || activeProfile.tvNavigationEnabled || gamepadConnected;
+
+  // Apply active profile surface theme, TV 10-foot mode, and OS/platform dataset attributes
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.dataset.surfaceTheme = activeProfile.surfaceTheme;
-    document.documentElement.dataset.tvMode = String(
-      activeProfile.tvNavigationEnabled
-    );
-  }, [activeProfile.surfaceTheme, activeProfile.tvNavigationEnabled]);
+    document.documentElement.dataset.tvMode = String(tvModeActive);
+    document.documentElement.dataset.platform = detectAppPlatform();
+    document.documentElement.dataset.os = detectOperatingSystem();
+  }, [activeProfile.surfaceTheme, tvModeActive]);
 
   // Reload profile-scoped favorites & Drive index snapshot whenever active profile switches
   useEffect(() => {
@@ -472,13 +941,6 @@ function ReplayShell() {
     buildLocalCloudWorkspaceSnapshot,
   ]);
 
-  // Auto-dismiss transient app notices
-  useEffect(() => {
-    if (!appNotice) return;
-    const timer = window.setTimeout(() => setAppNotice(null), 4200);
-    return () => window.clearTimeout(timer);
-  }, [appNotice]);
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
@@ -489,6 +951,7 @@ function ReplayShell() {
 
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
+        setSpotlightOpen(false);
         setProfileHubMode('switcher');
         setProfileHubOpen(true);
         return;
@@ -496,12 +959,9 @@ function ReplayShell() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSelectedGameId(null);
-        setProfileOpen(false);
-        window.requestAnimationFrame(() => {
-          searchInputRef.current?.focus();
-          searchInputRef.current?.select();
-        });
+        if (!profileHubOpen) {
+          setSpotlightOpen((prev) => !prev);
+        }
         return;
       }
 
@@ -511,78 +971,52 @@ function ReplayShell() {
         target instanceof HTMLTextAreaElement ||
         target?.isContentEditable;
 
-      if (e.key === '/' && !isEditable && !formOpen && !importExportOpen) {
+      if (
+        e.key === '/' &&
+        !isEditable &&
+        !formOpen &&
+        !importExportOpen &&
+        !spotlightOpen &&
+        !profileHubOpen
+      ) {
         e.preventDefault();
-        setSelectedGameId(null);
-        setProfileOpen(false);
-        window.requestAnimationFrame(() => {
-          searchInputRef.current?.focus();
-        });
+        if (selectedGameId !== null || profileOpen) {
+          setSpotlightOpen(true);
+        } else {
+          window.requestAnimationFrame(() => {
+            searchInputRef.current?.focus();
+          });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [formOpen, importExportOpen]);
+  }, [
+    formOpen,
+    importExportOpen,
+    spotlightOpen,
+    profileHubOpen,
+    selectedGameId,
+    profileOpen,
+  ]);
 
   const mediaScopedItems = useMemo(
     () => games.filter((item) => getItemMediaType(item) === activeMediaType),
     [games, activeMediaType]
   );
 
-  // Compute Google Drive streaming matches across all anime items (explicit links + lexical/alias root-index matches)
+  // Compute high-precision 1-to-1 Google Drive streaming matches across all anime items
   const driveMatchesByItemId = useMemo(() => {
     void driveLinkVersion;
     const explicitLinks = loadAllLinkedDriveSourcesMap();
     const alternateTitlesMap = getCachedAnimeAlternateTitlesMap();
-    const matches = new Map<
-      number,
-      {
-        animeDriveKey: string;
-        folderId: string;
-        folderName: string;
-        score: number;
-        matchKind: DriveAnimeMatchResult['matchKind'] | 'linked';
-        isExplicitlyLinked: boolean;
-      }
-    >();
-
-    for (const item of games) {
-      if (getItemMediaType(item) !== 'anime') continue;
-      const malId = extractMalIdFromExternalId(item.externalId);
-      const animeDriveKey = malId ? `mal-${malId}` : `item-${item.id}`;
-      const explicit = explicitLinks.get(animeDriveKey);
-      if (explicit) {
-        matches.set(item.id, {
-          animeDriveKey,
-          folderId: explicit.id,
-          folderName: explicit.name,
-          score: 1,
-          matchKind: 'linked',
-          isExplicitlyLinked: true,
-        });
-        continue;
-      }
-      if (!driveIndexSnapshot || driveIndexSnapshot.folders.length === 0) {
-        continue;
-      }
-      const altTitles = malId ? alternateTitlesMap[malId] : undefined;
-      const detailed = matchAnimeToIndexedDriveFolderDetailed(
-        item.title,
-        driveIndexSnapshot,
-        altTitles
-      );
-      if (detailed) {
-        matches.set(item.id, {
-          animeDriveKey,
-          folderId: detailed.source.id,
-          folderName: detailed.source.name,
-          score: detailed.score,
-          matchKind: detailed.matchKind,
-          isExplicitlyLinked: false,
-        });
-      }
-    }
-    return matches;
+    const animeItems = games.filter((item) => getItemMediaType(item) === 'anime');
+    return resolveDriveMatchesForLibrary(
+      animeItems,
+      driveIndexSnapshot,
+      explicitLinks,
+      alternateTitlesMap
+    );
   }, [games, driveIndexSnapshot, driveLinkVersion]);
 
   const driveAvailableIds = useMemo(
@@ -614,13 +1048,13 @@ function ReplayShell() {
     }
     if (linkedCount > 0) {
       setDriveLinkVersion((v) => v + 1);
-      setAppNotice(
+      showToast(
         isPt
           ? `${linkedCount} ${linkedCount === 1 ? 'anime vinculado' : 'animes vinculados'} automaticamente ao Google Drive.`
           : `Auto-linked ${linkedCount} anime ${linkedCount === 1 ? 'folder' : 'folders'} from Google Drive.`
       );
     }
-  }, [driveMatchesByItemId, isPt]);
+  }, [driveMatchesByItemId, isPt, showToast]);
 
   const handleManageDriveFolder = useCallback(
     (game: GameItem, mode: 'watch' | 'browse') => {
@@ -635,13 +1069,13 @@ function ReplayShell() {
       const animeDriveKey = malId ? `mal-${malId}` : `item-${game.id}`;
       removeLinkedDriveSource(animeDriveKey);
       setDriveLinkVersion((v) => v + 1);
-      setAppNotice(
+      showToast(
         isPt
           ? `Pasta do Drive desvinculada de ${game.title}.`
           : `Unlinked Google Drive folder from ${game.title}.`
       );
     },
-    [isPt]
+    [isPt, showToast]
   );
 
   const unifiedSearchResults = useMemo(
@@ -718,31 +1152,68 @@ function ReplayShell() {
     [mediaScopedItems]
   );
 
-  const visibleGames = useMemo(
+  const activeCustomCollection = useMemo(
     () =>
-      filterAndSortGames(mediaScopedItems, {
-        collection: activeCollection,
-        query: searchQuery,
-        platform: platformFilter,
-        genre: genreFilter,
-        sortBy,
-        mediaType: activeMediaType,
-        malScores: activeMediaType === 'anime' ? malScoresMap : undefined,
-        driveAvailableIds:
-          activeMediaType === 'anime' ? driveAvailableIds : undefined,
-      }),
-    [
-      mediaScopedItems,
-      activeCollection,
-      searchQuery,
-      platformFilter,
-      genreFilter,
-      sortBy,
-      activeMediaType,
-      malScoresMap,
-      driveAvailableIds,
-    ]
+      activeCustomCollectionId
+        ? customCollections.find(
+            (c) => c.id === activeCustomCollectionId && c.mediaType === activeMediaType
+          ) ?? null
+        : null,
+    [activeCustomCollectionId, customCollections, activeMediaType]
   );
+
+  const mediaCustomCollections = useMemo(
+    () => customCollections.filter((c) => c.mediaType === activeMediaType),
+    [customCollections, activeMediaType]
+  );
+
+  const visibleGames = useMemo(() => {
+    const base = filterAndSortGames(mediaScopedItems, {
+      collection: activeCustomCollection ? 'all' : activeCollection,
+      query: searchQuery,
+      platform: platformFilter,
+      genre: genreFilter,
+      sortBy,
+      mediaType: activeMediaType,
+      malScores: activeMediaType === 'anime' ? malScoresMap : undefined,
+      driveAvailableIds:
+        activeMediaType === 'anime' ? driveAvailableIds : undefined,
+    });
+    if (!activeCustomCollection) return base;
+    const allowedIds = new Set(activeCustomCollection.itemIds);
+    return base.filter((item) => allowedIds.has(item.id));
+  }, [
+    mediaScopedItems,
+    activeCollection,
+    activeCustomCollection,
+    searchQuery,
+    platformFilter,
+    genreFilter,
+    sortBy,
+    activeMediaType,
+    malScoresMap,
+    driveAvailableIds,
+  ]);
+
+  // Fetch Season Airing countdowns for currently watching anime
+  useEffect(() => {
+    if (activeMediaType !== 'anime') return;
+    const watchingMalIds = mediaScopedItems
+      .filter((item) => item.status === 'playing')
+      .map((item) => extractMalIdFromExternalId(item.externalId))
+      .filter((id): id is string => Boolean(id));
+    if (watchingMalIds.length === 0) return;
+
+    let cancelled = false;
+    void fetchAnimeAiringBatch(watchingMalIds).then((map) => {
+      if (!cancelled && Object.keys(map).length > 0) {
+        setAnimeAiringMap((prev) => ({ ...prev, ...map }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMediaType, mediaScopedItems]);
 
   const [visibleLimit, setVisibleLimit] = useState(LIBRARY_PAGE_SIZE);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -752,11 +1223,20 @@ function ReplayShell() {
   }, [
     activeMediaType,
     activeCollection,
+    activeCustomCollectionId,
     platformFilter,
     genreFilter,
     sortBy,
     searchQuery,
   ]);
+
+  // Reset batch selection cleanly when switching media type
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    selectionAnchorRef.current = null;
+    setActiveCustomCollectionId(null);
+  }, [activeMediaType]);
 
   const pagedGames = useMemo(
     () => visibleGames.slice(0, visibleLimit),
@@ -795,7 +1275,8 @@ function ReplayShell() {
     searchQuery.trim().length > 0 ||
     platformFilter !== 'all' ||
     genreFilter !== 'all' ||
-    activeCollection !== 'all';
+    activeCollection !== 'all' ||
+    Boolean(activeCustomCollection);
 
   const handleSelectGame = useCallback((item: GameItem) => {
     if (!wasShowingDetailRef.current) {
@@ -833,19 +1314,87 @@ function ReplayShell() {
     });
   }, []);
 
+  const handleQuickProgressItem = useCallback(
+    (item: GameItem) => {
+      const step = computeQuickProgressStep(item);
+      if (!step.changed) return;
+      void updateGame(item.id, step.patch);
+
+      const message =
+        step.mediaType === 'anime'
+          ? step.completedNow
+            ? isPt
+              ? `${item.title} concluído (${step.nextValue}/${step.totalEpisodes} ep)`
+              : `Completed ${item.title} (${step.nextValue}/${step.totalEpisodes} ep)`
+            : step.totalEpisodes
+              ? `${item.title} · Ep. ${step.nextValue}/${step.totalEpisodes}`
+              : `${item.title} · Ep. ${step.nextValue}`
+          : `${item.title} · ${step.nextValue} h`;
+
+      showToast(message, {
+        actionLabel: isPt ? 'Desfazer' : 'Undo',
+        onAction: () => {
+          void updateGame(item.id, step.undoPatch);
+        },
+      });
+    },
+    [updateGame, isPt, showToast]
+  );
+
+  const handleSetEpisodeProgress = useCallback(
+    (item: GameItem, targetEpisodes: number) => {
+      const result = computeEpisodeTargetUpdate(item, targetEpisodes);
+      if (!result.changed) return;
+      void updateGame(item.id, result.patch);
+
+      const message = result.completedNow
+        ? isPt
+          ? `${item.title} concluído (${result.nextValue}/${result.totalEpisodes} ep)`
+          : `Completed ${item.title} (${result.nextValue}/${result.totalEpisodes} ep)`
+        : result.totalEpisodes
+          ? `${item.title} · Ep. ${result.nextValue}/${result.totalEpisodes}`
+          : `${item.title} · Ep. ${result.nextValue}`;
+
+      showToast(message, {
+        actionLabel: isPt ? 'Desfazer' : 'Undo',
+        onAction: () => {
+          void updateGame(item.id, result.undoPatch);
+        },
+      });
+    },
+    [updateGame, isPt, showToast]
+  );
+
   const handleToggleFavoriteItem = useCallback(
     (item: GameItem) => {
       if (!item.isFavorite && !canAddFavoriteAnime(games, item)) {
-        setAppNotice(
+        showToast(
           isPt
             ? `Máximo de ${MAX_MAL_FAVORITE_ANIME} animes favoritos (padrão MyAnimeList). Remova um para adicionar outro.`
             : `Maximum of ${MAX_MAL_FAVORITE_ANIME} favorite anime (MyAnimeList standard). Remove one to add another.`
         );
         return;
       }
-      void updateGame(item.id, { isFavorite: !item.isFavorite });
+      const nextFav = !item.isFavorite;
+      void updateGame(item.id, { isFavorite: nextFav });
+      showToast(
+        nextFav
+          ? isPt
+            ? `${item.title} adicionado aos favoritos.`
+            : `Added ${item.title} to favorites.`
+          : isPt
+            ? `${item.title} removido dos favoritos.`
+            : `Removed ${item.title} from favorites.`,
+        {
+          actionLabel: isPt ? 'Desfazer' : 'Undo',
+          onAction: () => {
+            void updateGame(item.id, { isFavorite: !nextFav });
+          },
+          durationMs: 3600,
+        }
+      );
     },
-    [games, updateGame, isPt]
+    [games, updateGame, isPt, showToast]
   );
 
   const handleToggleFavoriteCharacter = useCallback(
@@ -853,7 +1402,7 @@ function ReplayShell() {
       setFavoriteCharacters((prev) => {
         const result = toggleFavoriteCharacter(prev, character);
         if (result.limitReached) {
-          setAppNotice(
+          showToast(
             isPt
               ? `Máximo de ${MAX_MAL_FAVORITE_CHARACTERS} personagens favoritos (padrão MyAnimeList).`
               : `Maximum of ${MAX_MAL_FAVORITE_CHARACTERS} favorite characters (MyAnimeList standard).`
@@ -863,7 +1412,7 @@ function ReplayShell() {
         return saveFavoriteCharacters(result.next, activeProfile.id);
       });
     },
-    [activeProfile.id, isPt]
+    [activeProfile.id, isPt, showToast]
   );
 
   const handleRemoveFavoriteCharacter = useCallback(
@@ -903,13 +1452,78 @@ function ReplayShell() {
   const handleApplyProfileWallpaper = useCallback(
     (wallpaperUrl: string) => {
       handleUpdateProfile(activeProfile.id, { wallpaperUrl });
-      setAppNotice(
+      showToast(
         isPt
           ? `Papel de parede aplicado ao perfil ${activeProfile.name}.`
           : `Wallpaper applied to ${activeProfile.name} profile.`
       );
     },
-    [activeProfile.id, activeProfile.name, handleUpdateProfile, isPt]
+    [activeProfile.id, activeProfile.name, handleUpdateProfile, isPt, showToast]
+  );
+
+  const handleOpenSmartRecommendation = useCallback(() => {
+    const pick = pickSmartWatchRecommendation(
+      games,
+      activeMediaType,
+      smartPickSeedRef.current
+    );
+    smartPickSeedRef.current += 1;
+    if (!pick) {
+      showToast(
+        activeMediaType === 'anime'
+          ? isPt
+            ? 'Adicione animes à biblioteca para receber recomendações.'
+            : 'Add anime to your library to get recommendations.'
+          : isPt
+            ? 'Adicione jogos à biblioteca para receber recomendações.'
+            : 'Add games to your library to get recommendations.'
+      );
+      return;
+    }
+    handleSelectGame(pick);
+    showToast(
+      activeMediaType === 'anime'
+        ? isPt
+          ? `Sugestão para assistir: ${pick.title}`
+          : `Recommended to watch: ${pick.title}`
+        : isPt
+          ? `Sugestão para jogar: ${pick.title}`
+          : `Recommended to play: ${pick.title}`
+    );
+  }, [games, activeMediaType, handleSelectGame, isPt, showToast]);
+
+  const handleAddOnlineAnimeFromSpotlight = useCallback(
+    async (result: AnimeCatalogSearchResult) => {
+      const created = await addGame({
+        mediaType: 'anime',
+        title: result.title,
+        developer: result.studio || 'Anime Studio',
+        platform: 'MyAnimeList',
+        genre: result.genre || 'Fantasia',
+        releaseYear: result.releaseYear || new Date().getFullYear(),
+        status: 'wishlist',
+        rating: null,
+        hoursPlayed: 0,
+        isFavorite: false,
+        coverUrl: result.coverUrl || 'sleeve:indigo',
+        accentTone: 'indigo',
+        summary: result.summary || '',
+        notes: '',
+        episodesWatched: 0,
+        totalEpisodes: result.totalEpisodes,
+        externalId: `mal:${result.malId}`,
+      });
+      setActiveMediaType('anime');
+      setProfileOpen(false);
+      setIsDetailExiting(false);
+      setSelectedGameId(created.id);
+      showToast(
+        isPt
+          ? `${created.title} adicionado à sua biblioteca.`
+          : `Added ${created.title} to your library.`
+      );
+    },
+    [addGame, isPt, showToast]
   );
 
   const handleDeleteProfile = useCallback(
@@ -1074,10 +1688,325 @@ function ReplayShell() {
 
   const handleSelectCollection = (collection: SidebarCollection) => {
     savedLibraryScrollRef.current = 0;
+    setActiveCustomCollectionId(null);
     setActiveCollection(collection);
     setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(null);
+  };
+
+  const handleSelectCustomCollection = (collectionId: string) => {
+    savedLibraryScrollRef.current = 0;
+    setActiveCustomCollectionId(collectionId);
+    setActiveCollection('all');
+    setProfileOpen(false);
+    setIsDetailExiting(false);
+    setSelectedGameId(null);
+  };
+
+  const handleCreateCustomCollection = (name: string) => {
+    const { collections: next, created } = createCustomCollection(
+      customCollections,
+      { name, mediaType: activeMediaType }
+    );
+    if (!created) return;
+    setCustomCollections(next);
+    saveCustomCollections(activeProfile.id, next);
+    setActiveCustomCollectionId(created.id);
+    setProfileOpen(false);
+    setSelectedGameId(null);
+    showToast(format(t.customLists.createdToast, { name: created.name }));
+  };
+
+  const handleRenameCustomCollection = (collectionId: string, newName: string) => {
+    const next = renameCustomCollection(customCollections, collectionId, newName);
+    setCustomCollections(next);
+    saveCustomCollections(activeProfile.id, next);
+  };
+
+  const handleDeleteCustomCollection = (collectionId: string) => {
+    const target = customCollections.find((c) => c.id === collectionId);
+    const next = deleteCustomCollection(customCollections, collectionId);
+    setCustomCollections(next);
+    saveCustomCollections(activeProfile.id, next);
+    if (activeCustomCollectionId === collectionId) {
+      setActiveCustomCollectionId(null);
+    }
+    if (target) {
+      showToast(format(t.customLists.removedToast, { name: target.name }));
+    }
+  };
+
+  const handleToggleItemInCustomCollection = useCallback(
+    (collectionId: string, itemId: number) => {
+      setCustomCollections((prev) => {
+        const next = toggleItemInCollection(prev, collectionId, itemId);
+        saveCustomCollections(activeProfile.id, next);
+        return next;
+      });
+    },
+    [activeProfile.id]
+  );
+
+  // Batch Selection handlers
+  const handleToggleSelectItem = useCallback(
+    (item: GameItem, shiftKey: boolean) => {
+      setSelectionMode(true);
+      setSelectedIds((prev) => {
+        if (shiftKey && selectionAnchorRef.current !== null) {
+          const orderedIds = pagedGames.map((g) => g.id);
+          return computeShiftSelectRange(
+            orderedIds,
+            selectionAnchorRef.current,
+            item.id,
+            prev
+          );
+        }
+        const next = new Set(prev);
+        if (next.has(item.id)) {
+          next.delete(item.id);
+        } else {
+          next.add(item.id);
+        }
+        return next;
+      });
+      selectionAnchorRef.current = item.id;
+    },
+    [pagedGames]
+  );
+
+  const handleClearBatchSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    selectionAnchorRef.current = null;
+  }, []);
+
+  const handleBatchSetStatus = useCallback(
+    async (status: GameStatus) => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+      await Promise.all(ids.map((id) => updateGame(id, { status })));
+      showToast(format(t.batch.updatedStatus, { count: ids.length }));
+      handleClearBatchSelection();
+    },
+    [selectedIds, updateGame, showToast, format, t.batch.updatedStatus, handleClearBatchSelection]
+  );
+
+  const handleBatchFavorite = useCallback(
+    async (isFavorite: boolean) => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+      await Promise.all(ids.map((id) => updateGame(id, { isFavorite })));
+      showToast(format(t.batch.updatedFavorites, { count: ids.length }));
+      handleClearBatchSelection();
+    },
+    [selectedIds, updateGame, showToast, format, t.batch.updatedFavorites, handleClearBatchSelection]
+  );
+
+  const handleBatchAddToCollection = useCallback(
+    (collectionId: string) => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+      const target = customCollections.find((c) => c.id === collectionId);
+      setCustomCollections((prev) => {
+        const next = addItemsToCollection(prev, collectionId, ids);
+        saveCustomCollections(activeProfile.id, next);
+        return next;
+      });
+      if (target) {
+        showToast(
+          format(t.batch.addedToList, { count: ids.length, name: target.name })
+        );
+      }
+      handleClearBatchSelection();
+    },
+    [selectedIds, customCollections, activeProfile.id, showToast, format, t.batch.addedToList, handleClearBatchSelection]
+  );
+
+  const handleBatchCreateCollectionAndAdd = useCallback(
+    (name: string) => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+      const { collections: withCreated, created } = createCustomCollection(
+        customCollections,
+        { name, mediaType: activeMediaType }
+      );
+      if (!created) return;
+      const next = addItemsToCollection(withCreated, created.id, ids);
+      setCustomCollections(next);
+      saveCustomCollections(activeProfile.id, next);
+      showToast(
+        format(t.batch.addedToList, { count: ids.length, name: created.name })
+      );
+      handleClearBatchSelection();
+    },
+    [
+      selectedIds,
+      customCollections,
+      activeMediaType,
+      activeProfile.id,
+      showToast,
+      format,
+      t.batch.addedToList,
+      handleClearBatchSelection,
+    ]
+  );
+
+  const handleBatchDelete = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    for (const id of ids) {
+      await deleteGame(id);
+    }
+    setCustomCollections((prev) => {
+      const next = removeItemsFromAllCollections(prev, ids);
+      saveCustomCollections(activeProfile.id, next);
+      return next;
+    });
+    showToast(format(t.batch.deletedItems, { count: ids.length }));
+    handleClearBatchSelection();
+  }, [selectedIds, deleteGame, activeProfile.id, showToast, format, t.batch.deletedItems, handleClearBatchSelection]);
+
+  // Authenticated MyAnimeList OAuth v2 sync (imports real finish_date timestamps)
+  const handleRunMalOAuthSync = useCallback(async () => {
+    if (quickSyncBusy) return;
+    setQuickSyncBusy(true);
+    setQuickSyncError(null);
+    try {
+      const result = await malOAuth.syncAuthenticatedList();
+      if (Object.keys(result.completionDates).length > 0) {
+        setCompletionDates((prev) => {
+          const next = mergeCompletionDates(prev, result.completionDates);
+          saveCompletionDates(activeProfile.id, next);
+          return next;
+        });
+      }
+      const plan = buildNonDestructiveQuickSyncPlan(games, result.games);
+      for (const u of plan.updates) {
+        await rawUpdateGame(u.id, u.patch);
+      }
+      if (plan.newItems.length > 0) {
+        await importGames(plan.newItems, 'skip');
+      }
+      showToast(
+        format(t.quickSync.malDatesSyncedToast, {
+          dated: result.datedCount,
+          updated: plan.updates.length,
+          added: plan.newItems.length,
+        })
+      );
+      setQuickSyncOpen(false);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : t.quickSync.errorToast;
+      setQuickSyncError(msg);
+      showToast(msg);
+    } finally {
+      setQuickSyncBusy(false);
+    }
+  }, [
+    quickSyncBusy,
+    malOAuth,
+    activeProfile.id,
+    games,
+    rawUpdateGame,
+    importGames,
+    showToast,
+    format,
+    t.quickSync.malDatesSyncedToast,
+    t.quickSync.errorToast,
+  ]);
+
+  const handleConnectMalOAuth = useCallback(async () => {
+    if (!malOAuth.status.configured) {
+      setQuickSyncProvider('mal');
+      setQuickSyncError(null);
+      setQuickSyncOpen(true);
+      return;
+    }
+    setQuickSyncError(null);
+    await malOAuth.connect({
+      popupBlockedMessage: t.quickSync.malPopupBlocked,
+      onConnected: () => {
+        void handleRunMalOAuthSync();
+      },
+    });
+  }, [malOAuth, t.quickSync.malPopupBlocked, handleRunMalOAuthSync]);
+
+  // Non-destructive Quick Sync (AniList / MAL public username fallback)
+  const handleRunQuickSync = async () => {
+    const cleanUser = quickSyncUsername.trim();
+    if (!cleanUser || quickSyncBusy) return;
+    setQuickSyncBusy(true);
+    setQuickSyncError(null);
+    try {
+      const endpoint =
+        quickSyncProvider === 'anilist'
+          ? '/api/import/anilist'
+          : '/api/import/mal';
+      const res = await fetch(buildApiUrl(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanUser }),
+      });
+      if (!res.ok) {
+        throw new Error('sync_failed');
+      }
+      const data = (await res.json()) as {
+        games?: GameFormInput[];
+        items?: GameFormInput[];
+        completionDates?: Record<string, string>;
+      };
+      const importedItems = Array.isArray(data.games)
+        ? data.games
+        : Array.isArray(data.items)
+          ? data.items
+          : [];
+      const incomingDates =
+        data.completionDates && typeof data.completionDates === 'object'
+          ? data.completionDates
+          : {};
+      const datedCount = Object.keys(incomingDates).length;
+      if (datedCount > 0) {
+        setCompletionDates((prev) => {
+          const next = mergeCompletionDates(prev, incomingDates);
+          saveCompletionDates(activeProfile.id, next);
+          return next;
+        });
+      }
+
+      const plan = buildNonDestructiveQuickSyncPlan(games, importedItems);
+
+      if (plan.updates.length === 0 && plan.newItems.length === 0 && datedCount === 0) {
+        showToast(t.quickSync.upToDate);
+      } else {
+        for (const u of plan.updates) {
+          await rawUpdateGame(u.id, u.patch);
+        }
+        if (plan.newItems.length > 0) {
+          await importGames(plan.newItems, 'skip');
+        }
+        showToast(
+          datedCount > 0
+            ? format(t.quickSync.malDatesSyncedToast, {
+                dated: datedCount,
+                updated: plan.updates.length,
+                added: plan.newItems.length,
+              })
+            : format(t.quickSync.summaryToast, {
+                updated: plan.updates.length,
+                added: plan.newItems.length,
+              })
+        );
+      }
+      setQuickSyncOpen(false);
+    } catch {
+      setQuickSyncError(t.quickSync.errorToast);
+    } finally {
+      setQuickSyncBusy(false);
+    }
   };
 
   const handleClearFilters = () => {
@@ -1085,6 +2014,7 @@ function ReplayShell() {
     setPlatformFilter('all');
     setGenreFilter('all');
     setActiveCollection('all');
+    setActiveCustomCollectionId(null);
   };
 
   const handleOpenNewGame = () => {
@@ -1174,6 +2104,12 @@ function ReplayShell() {
             : 'flex min-h-dvh w-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]'
         }
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:inline-flex focus:h-9 focus:items-center focus:rounded-full focus:bg-[var(--accent)] focus:px-4 focus:text-[13px] focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white/80"
+        >
+          {t.library.skipToContent}
+        </a>
         <WindowTitlebar
           subtitle={selectedGame?.title ?? null}
           updateAvailableVersion={updater.availableUpdate?.version ?? null}
@@ -1186,6 +2122,7 @@ function ReplayShell() {
 
         <motion.div
           ref={hasCustomTitlebar ? scrollContainerRef : undefined}
+          data-replay-scroll-container={hasCustomTitlebar ? 'true' : undefined}
           aria-hidden={profileHubOpen || undefined}
           inert={profileHubOpen ? true : undefined}
           initial={false}
@@ -1219,6 +2156,13 @@ function ReplayShell() {
                 mediaType: activeMediaType,
               })
             }
+            customCollections={customCollections}
+            activeCustomCollectionId={activeCustomCollectionId}
+            onSelectCustomCollection={handleSelectCustomCollection}
+            onCreateCustomCollection={handleCreateCustomCollection}
+            onRenameCustomCollection={handleRenameCustomCollection}
+            onDeleteCustomCollection={handleDeleteCustomCollection}
+            onOpenAiCurator={() => setAiCuratorOpen(true)}
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -1246,6 +2190,7 @@ function ReplayShell() {
                 setProfileHubMode('preferences');
                 setProfileHubOpen(true);
               }}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
               theme={theme}
               onToggleTheme={toggleTheme}
               reduceTransparency={reduceTransparency}
@@ -1282,9 +2227,14 @@ function ReplayShell() {
               }
               unifiedSearchResults={unifiedSearchResults}
               onSelectSearchHit={handleSelectSearchHit}
+              onOpenSpotlight={() => setSpotlightOpen(true)}
             />
 
-          <main className="flex-1 [overflow-anchor:none]">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="flex-1 [overflow-anchor:none] focus:outline-none"
+          >
             {(error || authError) && (
               <div
                 className={`mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-8 ${
@@ -1330,40 +2280,147 @@ function ReplayShell() {
                   onRequestDelete={() => setDeleteTarget(selectedGame)}
                 />
               ) : profileOpen ? (
-                <ProfileView
-                  key={`profile-${activeProfile.id}`}
-                  onBack={handleCloseProfile}
-                  user={user}
-                  activeProfile={activeProfile}
-                  allItems={games}
-                  favoriteCharacters={favoriteCharacters}
-                  driveAvailableAnimeCount={driveAvailableIds.size}
-                  driveRootFolderName={driveIndexSnapshot?.rootFolderName ?? null}
-                  onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
-                  theme={theme}
-                  onToggleTheme={toggleTheme}
-                  onSelectMediaType={handleSelectMediaType}
-                  onOpenDriveCollection={() => {
-                    setActiveMediaType('anime');
-                    setActiveCollection('drive');
-                    setProfileOpen(false);
-                    setSelectedGameId(null);
-                  }}
-                  onSelectItem={handleSelectGame}
-                  onOpenImportExport={() => setImportExportOpen(true)}
-                  onOpenProfileSwitcher={() => {
-                    setProfileHubMode('switcher');
-                    setProfileHubOpen(true);
-                  }}
-                  onOpenPreferences={() => {
-                    setProfileHubMode('preferences');
-                    setProfileHubOpen(true);
-                  }}
-                  initialCharacterId={profileInitialCharacterId}
-                  onConsumeInitialCharacter={() =>
-                    setProfileInitialCharacterId(null)
-                  }
-                />
+                <ContextMenu key={`profile-${activeProfile.id}`}>
+                  <ContextMenuTrigger asChild>
+                    <div className="min-h-[calc(100dvh-68px)] w-full">
+                      <ProfileView
+                        onBack={handleCloseProfile}
+                        user={user}
+                        activeProfile={activeProfile}
+                        allItems={games}
+                        favoriteCharacters={favoriteCharacters}
+                        driveAvailableAnimeCount={driveAvailableIds.size}
+                        driveRootFolderName={
+                          driveIndexSnapshot?.rootFolderName ?? null
+                        }
+                        onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                        theme={theme}
+                        onToggleTheme={toggleTheme}
+                        onSelectMediaType={handleSelectMediaType}
+                        onOpenDriveCollection={() => {
+                          setActiveMediaType('anime');
+                          setActiveCollection('drive');
+                          setProfileOpen(false);
+                          setSelectedGameId(null);
+                        }}
+                        onSelectItem={handleSelectGame}
+                        onOpenImportExport={() => setImportExportOpen(true)}
+                        onOpenProfileSwitcher={() => {
+                          setProfileHubMode('switcher');
+                          setProfileHubOpen(true);
+                        }}
+                        onOpenPreferences={() => {
+                          setProfileHubMode('preferences');
+                          setProfileHubOpen(true);
+                        }}
+                        onOpenVisualStudio={(tab = 'wallpaper') => {
+                          setVisualStudioTab(tab);
+                          setVisualStudioOpen(true);
+                        }}
+                        initialCharacterId={profileInitialCharacterId}
+                        onConsumeInitialCharacter={() =>
+                          setProfileInitialCharacterId(null)
+                        }
+                        completionDates={completionDates}
+                        malOAuthStatus={malOAuth.status}
+                        malOAuthBusy={quickSyncBusy || malOAuth.connecting}
+                        onConnectMalOAuth={() => void handleConnectMalOAuth()}
+                        onSyncMalOAuth={() => void handleRunMalOAuthSync()}
+                      />
+                    </div>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent
+                    data-testid="profile-context-menu"
+                    aria-label={t.profile.drawerTitle}
+                  >
+                    <ContextMenuItem
+                      data-testid="profile-ctx-wallpaper"
+                      onSelect={() => {
+                        setVisualStudioTab('wallpaper');
+                        setVisualStudioOpen(true);
+                      }}
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>
+                        {isPt
+                          ? 'Trocar papel de parede…'
+                          : 'Change wallpaper…'}
+                      </span>
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      data-testid="profile-ctx-avatar"
+                      onSelect={() => {
+                        setVisualStudioTab('avatar');
+                        setVisualStudioOpen(true);
+                      }}
+                    >
+                      <UserIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>
+                        {isPt
+                          ? 'Trocar foto de perfil…'
+                          : 'Change profile photo…'}
+                      </span>
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem
+                      onSelect={() => {
+                        setProfileHubMode('switcher');
+                        setProfileHubOpen(true);
+                      }}
+                    >
+                      <Users className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      <span>
+                        {isPt ? 'Trocar perfil…' : 'Switch profile…'}
+                      </span>
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        setProfileHubMode('preferences');
+                        setProfileHubOpen(true);
+                      }}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      <span>{isPt ? 'Preferências…' : 'Preferences…'}</span>
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={() => setImportExportOpen(true)}>
+                      <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      <span>{t.sidebar.importExport}</span>
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={() => toggleTheme()}>
+                      {theme === 'dark' ? (
+                        <Sun className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      ) : (
+                        <Moon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      )}
+                      <span>
+                        {theme === 'dark'
+                          ? t.sidebar.lightMode
+                          : t.sidebar.darkMode}
+                      </span>
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={toggleReduceTransparency}>
+                      {reduceTransparency ? (
+                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      )}
+                      <span>
+                        {isPt
+                          ? 'Reduzir transparência'
+                          : 'Reduce transparency'}
+                      </span>
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={handleCloseProfile}>
+                      <ArrowLeft className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      <span>
+                        {isPt ? 'Voltar para biblioteca' : 'Back to library'}
+                      </span>
+                      <ContextMenuShortcut>Esc</ContextMenuShortcut>
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
               ) : null}
             </AnimatePresence>
 
@@ -1371,18 +2428,13 @@ function ReplayShell() {
               hidden={isLibraryHidden}
               aria-hidden={isLibraryHidden || undefined}
               initial={false}
-              animate={
-                isLibraryHidden
-                  ? { opacity: 0, scale: 0.988, y: 10 }
-                  : { opacity: 1, scale: 1, y: 0 }
-              }
-              transition={{ duration: 0.24, ease: APPLE_EASE }}
-              style={{ transformOrigin: '50% 180px' }}
+              animate={{ opacity: isLibraryHidden ? 0 : 1 }}
+              transition={{ duration: 0.18, ease: APPLE_EASE }}
             >
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <div className="mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7">
-                        {/* Mobile Search Input (16px prevents iOS Safari auto-zoom) */}
+                        {/* Mobile Search Input (16px prevents iOS Safari auto-zoom) + Spotlight trigger */}
                         <div className="relative md:hidden">
                           <Search
                             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
@@ -1393,187 +2445,343 @@ function ReplayShell() {
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder={
-                              isAnimeMedia
-                                ? t.media.searchAnimePlaceholder
-                                : t.toolbar.searchPlaceholder
+                              isPt
+                                ? isAnimeMedia
+                                  ? 'Buscar animes…'
+                                  : 'Buscar jogos…'
+                                : isAnimeMedia
+                                  ? 'Search anime…'
+                                  : 'Search games…'
                             }
                             aria-label={t.toolbar.searchAria}
-                            className="h-10 w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-10 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
+                            className="h-10 w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-16 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
                           />
-                          {searchQuery && (
+                          {searchQuery ? (
                             <button
                               type="button"
                               onClick={() => setSearchQuery('')}
                               aria-label={t.toolbar.clearSearch}
-                              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)]"
+                              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)]"
                             >
                               <X className="h-3.5 w-3.5" strokeWidth={2.3} />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setSpotlightOpen(true)}
+                              data-testid="mobile-spotlight-trigger"
+                              aria-label={
+                                isPt
+                                  ? 'Abrir busca rápida Spotlight'
+                                  : 'Open Spotlight Quick Search'
+                              }
+                              className="absolute right-1.5 top-1/2 inline-flex h-7 -translate-y-1/2 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] active:scale-95 transition-transform cursor-pointer"
+                            >
+                              <span className="tabular-nums">{spotlightShortcut}</span>
                             </button>
                           )}
                         </div>
 
                         {/* Apple Music-Style Content Header + Compact macOS 27 Popup Controls */}
-                        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
-                          <div className="hidden lg:flex items-baseline gap-2.5 min-w-0">
-                            <AnimatePresence mode="wait" initial={false}>
+                        <div className="space-y-3">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+                            <div className="hidden lg:flex items-baseline gap-2.5 shrink-0 max-w-full">
                               <motion.h1
-                                key={`${activeMediaType}-${activeCollection}`}
-                                initial={{ opacity: 0, y: 5 }}
+                                key={`${activeMediaType}-${activeCustomCollection ? activeCustomCollection.id : activeCollection}`}
+                                initial={{ opacity: 0.35, y: 3 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: -4 }}
-                                transition={{ duration: 0.16, ease: APPLE_EASE }}
-                                className="apple-display truncate text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
+                                transition={{ duration: 0.14, ease: APPLE_EASE }}
+                                className="apple-display truncate whitespace-nowrap text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
                               >
-                                {collectionLabels[activeCollection]}
+                                {activeCustomCollection
+                                  ? activeCustomCollection.name
+                                  : collectionLabels[activeCollection]}
                               </motion.h1>
-                            </AnimatePresence>
-                            <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
-                              {visibleGames.length}
-                            </span>
-                          </div>
+                              <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+                                {visibleGames.length}
+                              </span>
+                            </div>
 
-                          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:flex-wrap sm:justify-end">
-                            <div className="shrink-0 sm:w-[144px]">
-                              <Select
-                                value={platformFilter}
-                                onValueChange={setPlatformFilter}
-                              >
-                                <SelectTrigger
-                                  aria-label={
-                                    isAnimeMedia
-                                      ? t.media.filterService
-                                      : t.library.filterPlatform
+                            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:flex-wrap sm:justify-end">
+                              {/* Apple Music-style Library Picker for active Custom List */}
+                              {activeCustomCollection && (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid="custom-list-add-from-library-button"
+                                  onClick={() =>
+                                    setPickerCollectionId(activeCustomCollection.id)
                                   }
-                                  className={
-                                    platformFilter !== 'all'
-                                      ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
-                                      : undefined
-                                  }
+                                  className="h-8.5 shrink-0 rounded-full px-3 text-[12.5px] whitespace-nowrap"
                                 >
-                                  <SelectValue
-                                    placeholder={
-                                      isAnimeMedia
-                                        ? t.media.serviceLabel
-                                        : t.library.platformPlaceholder
+                                  <ListPlus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
+                                  <span>{t.customLists.addTitlesButton}</span>
+                                </Button>
+                              )}
+
+                              {/* Quick Non-Destructive Sync (AniList / MAL) for Anime */}
+                              {isAnimeMedia && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  data-testid="quick-sync-trigger"
+                                  onClick={() => {
+                                    setQuickSyncError(null);
+                                    malOAuth.clearError();
+                                    setQuickSyncOpen(true);
+                                  }}
+                                  className="h-8.5 shrink-0 rounded-full px-3 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.9} />
+                                  <span>{t.quickSync.buttonLabel}</span>
+                                </Button>
+                              )}
+
+                              {/* Finder / Apple Photos Select Mode toggle */}
+                              {visibleGames.length > 0 && viewMode === 'grid' && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  data-testid="library-select-mode-button"
+                                  onClick={() => {
+                                    if (selectionMode) {
+                                      handleClearBatchSelection();
+                                    } else {
+                                      setSelectionMode(true);
                                     }
-                                  />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="all">
-                                    {isAnimeMedia
-                                      ? t.media.serviceLabel
-                                      : t.library.platformPlaceholder}
-                                  </SelectItem>
-                                  {platforms.map((platform) => (
-                                    <SelectItem key={platform} value={platform}>
-                                      {platform}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-
-                            <div className="shrink-0 sm:w-[132px]">
-                              <Select
-                                value={genreFilter}
-                                onValueChange={setGenreFilter}
-                              >
-                                <SelectTrigger
-                                  aria-label={t.library.filterGenre}
+                                  }}
                                   className={
-                                    genreFilter !== 'all'
-                                      ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
-                                      : undefined
+                                    selectionMode
+                                      ? 'h-8.5 shrink-0 rounded-full px-3 text-[12.5px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)] whitespace-nowrap'
+                                      : 'h-8.5 shrink-0 rounded-full px-3 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap'
                                   }
                                 >
-                                  <SelectValue
-                                    placeholder={t.library.genrePlaceholder}
-                                  />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="all">
-                                    {t.library.genrePlaceholder}
-                                  </SelectItem>
-                                  {genres.map((genre) => (
-                                    <SelectItem key={genre} value={genre}>
-                                      {translateGenre(genre)}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
+                                  {!selectionMode && (
+                                    <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.9} />
+                                  )}
+                                  <span>
+                                    {selectionMode
+                                      ? t.batch.done
+                                      : t.batch.selectButton}
+                                  </span>
+                                </Button>
+                              )}
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <SlidersHorizontal
-                                aria-hidden="true"
-                                className="hidden sm:block h-3.5 w-3.5 text-[var(--text-tertiary)]"
-                              />
-                              <div className="sm:w-[164px]">
+                              <div className="shrink-0 sm:w-[144px]">
                                 <Select
-                                  value={sortBy}
-                                  onValueChange={(value) =>
-                                    setSortBy(value as SortOption)
-                                  }
+                                  value={platformFilter}
+                                  onValueChange={setPlatformFilter}
                                 >
                                   <SelectTrigger
                                     aria-label={
                                       isAnimeMedia
-                                        ? t.media.sortAnime
-                                        : t.library.sortGames
+                                        ? t.media.filterService
+                                        : t.library.filterPlatform
                                     }
-                                    data-testid="library-sort-trigger"
+                                    className={
+                                      platformFilter !== 'all'
+                                        ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                        : undefined
+                                    }
                                   >
-                                    <SelectValue />
+                                    <SelectValue
+                                      placeholder={
+                                        isAnimeMedia
+                                          ? t.media.serviceLabel
+                                          : t.library.platformPlaceholder
+                                      }
+                                    />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="updated">
-                                      {sortLabels.updated}
+                                    <SelectItem value="all">
+                                      {isAnimeMedia
+                                        ? t.media.serviceLabel
+                                        : t.library.platformPlaceholder}
                                     </SelectItem>
-                                    {isAnimeMedia && (
-                                      <SelectItem value="mal_score">
-                                        {sortLabels.mal_score}
+                                    {platforms.map((platform) => (
+                                      <SelectItem key={platform} value={platform}>
+                                        {platform}
                                       </SelectItem>
-                                    )}
-                                    <SelectItem value="rating">
-                                      {sortLabels.rating}
-                                    </SelectItem>
-                                    <SelectItem value="title">
-                                      {sortLabels.title}
-                                    </SelectItem>
-                                    <SelectItem value="hours">
-                                      {sortLabels.hours}
-                                    </SelectItem>
-                                    <SelectItem value="year">
-                                      {sortLabels.year}
-                                    </SelectItem>
+                                    ))}
                                   </SelectContent>
                                 </Select>
                               </div>
-                            </div>
 
-                            <AnimatePresence>
-                              {hasActiveFilters && (
-                                <motion.div
-                                  initial={{ opacity: 0, scale: 0.94 }}
-                                  animate={{ opacity: 1, scale: 1 }}
-                                  exit={{ opacity: 0, scale: 0.94 }}
-                                  transition={{ duration: 0.15, ease: APPLE_EASE }}
-                                  className="shrink-0"
+                              <div className="shrink-0 sm:w-[132px]">
+                                <Select
+                                  value={genreFilter}
+                                  onValueChange={setGenreFilter}
                                 >
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={handleClearFilters}
-                                    className="h-8.5 rounded-full px-3 text-[12.5px] whitespace-nowrap"
+                                  <SelectTrigger
+                                    aria-label={t.library.filterGenre}
+                                    className={
+                                      genreFilter !== 'all'
+                                        ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                        : undefined
+                                    }
                                   >
-                                    <RotateCcw className="h-3.5 w-3.5" />
-                                    <span>{t.library.clearFilters}</span>
-                                  </Button>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
+                                    <SelectValue
+                                      placeholder={t.library.genrePlaceholder}
+                                    />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="all">
+                                      {t.library.genrePlaceholder}
+                                    </SelectItem>
+                                    {genres.map((genre) => (
+                                      <SelectItem key={genre} value={genre}>
+                                        {translateGenre(genre)}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <SlidersHorizontal
+                                  aria-hidden="true"
+                                  className="hidden sm:block h-3.5 w-3.5 text-[var(--text-tertiary)]"
+                                />
+                                <div className="sm:w-[164px]">
+                                  <Select
+                                    value={sortBy}
+                                    onValueChange={(value) =>
+                                      setSortBy(value as SortOption)
+                                    }
+                                  >
+                                    <SelectTrigger
+                                      aria-label={
+                                        isAnimeMedia
+                                          ? t.media.sortAnime
+                                          : t.library.sortGames
+                                      }
+                                      data-testid="library-sort-trigger"
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="updated">
+                                        {sortLabels.updated}
+                                      </SelectItem>
+                                      {isAnimeMedia && (
+                                        <SelectItem value="mal_score">
+                                          {sortLabels.mal_score}
+                                        </SelectItem>
+                                      )}
+                                      <SelectItem value="rating">
+                                        {sortLabels.rating}
+                                      </SelectItem>
+                                      <SelectItem value="title">
+                                        {sortLabels.title}
+                                      </SelectItem>
+                                      <SelectItem value="hours">
+                                        {sortLabels.hours}
+                                      </SelectItem>
+                                      <SelectItem value="year">
+                                        {sortLabels.year}
+                                      </SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              </div>
+                            </div>
                           </div>
+
+                          {/* Clean Active Filters Summary Strip + 1-Click Clear */}
+                          <AnimatePresence initial={false}>
+                            {(platformFilter !== 'all' ||
+                              genreFilter !== 'all' ||
+                              searchQuery.trim().length > 0 ||
+                              Boolean(activeCustomCollection)) && (
+                              <motion.div
+                                key="active-filters-strip"
+                                data-testid="active-filters-strip"
+                                initial={{ opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.14, ease: APPLE_EASE }}
+                                className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px]"
+                              >
+                                {activeCustomCollection && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveCustomCollectionId(null)}
+                                    aria-label={format(t.activeFilters.removeFilter, {
+                                      label: activeCustomCollection.name,
+                                    })}
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                  >
+                                    <span className="text-[var(--text-tertiary)]">
+                                      {t.activeFilters.listLabel}:
+                                    </span>
+                                    <span className="font-medium">
+                                      {activeCustomCollection.name}
+                                    </span>
+                                    <X className="h-3 w-3 text-[var(--text-tertiary)]" />
+                                  </button>
+                                )}
+                                {platformFilter !== 'all' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPlatformFilter('all')}
+                                    aria-label={format(t.activeFilters.removeFilter, {
+                                      label: platformFilter,
+                                    })}
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                  >
+                                    <span className="font-medium">{platformFilter}</span>
+                                    <X className="h-3 w-3 text-[var(--text-tertiary)]" />
+                                  </button>
+                                )}
+                                {genreFilter !== 'all' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setGenreFilter('all')}
+                                    aria-label={format(t.activeFilters.removeFilter, {
+                                      label: translateGenre(genreFilter),
+                                    })}
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                  >
+                                    <span className="font-medium">
+                                      {translateGenre(genreFilter)}
+                                    </span>
+                                    <X className="h-3 w-3 text-[var(--text-tertiary)]" />
+                                  </button>
+                                )}
+                                {searchQuery.trim().length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    aria-label={format(t.activeFilters.removeFilter, {
+                                      label: searchQuery.trim(),
+                                    })}
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                  >
+                                    <span className="text-[var(--text-tertiary)]">
+                                      {t.activeFilters.searchLabel}:
+                                    </span>
+                                    <span className="font-medium max-w-[160px] truncate">
+                                      “{searchQuery.trim()}”
+                                    </span>
+                                    <X className="h-3 w-3 text-[var(--text-tertiary)]" />
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  data-testid="active-filters-clear-all"
+                                  onClick={handleClearFilters}
+                                  className="inline-flex h-7 items-center gap-1 px-2 text-[12.5px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  <span>{t.activeFilters.clearAll}</span>
+                                </button>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
 
                   {/* Google Drive Streaming Summary Bar when filtering by "No Drive" */}
@@ -1678,12 +2886,6 @@ function ReplayShell() {
                         </div>
                         <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
                           {continueWatchingAnime.map((anime) => {
-                            const watched = anime.episodesWatched ?? 0;
-                            const total = anime.totalEpisodes ?? null;
-                            const pct =
-                              total && total > 0
-                                ? Math.min(100, Math.round((watched / total) * 100))
-                                : 0;
                             const malId = extractMalIdFromExternalId(
                               anime.externalId
                             );
@@ -1698,71 +2900,38 @@ function ReplayShell() {
                                 ? getCachedAnimeDetails(malId)?.bannerUrl
                                 : undefined) ||
                               null;
-                            const nextEp = total
-                              ? Math.min(watched + 1, total)
-                              : watched + 1;
+
+                            const driveEntry =
+                              driveMatchesByItemId.get(anime.id) ?? null;
+                            const airingInfo = malId
+                              ? animeAiringMap[malId] ??
+                                getCachedAnimeDetails(malId)?.nextAiringEpisode ??
+                                null
+                              : null;
+                            const nextAiringLabel = airingInfo
+                              ? formatNextAiringCountdown(
+                                  airingInfo.airingAt,
+                                  airingInfo.episode,
+                                  locale
+                                )
+                              : null;
 
                             return (
-                              <button
+                              <ContinueWatchingCard
                                 key={anime.id}
-                                type="button"
-                                onClick={() => handleSelectGame(anime)}
-                                data-testid={`continue-watching-card-${anime.id}`}
-                                className="group flex w-[248px] sm:w-[272px] shrink-0 flex-col gap-2 text-left cursor-pointer focus-visible:outline-none"
-                              >
-                                <div className="relative aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_6px_20px_rgba(0,0,0,0.16)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018] group-active:scale-[0.985]">
-                                  {widescreenArt ? (
-                                    <img
-                                      src={widescreenArt}
-                                      alt={anime.title}
-                                      loading="lazy"
-                                      referrerPolicy="no-referrer"
-                                      data-art-kind="widescreen"
-                                      className="h-full w-full object-cover object-center"
-                                    />
-                                  ) : anime.coverUrl ? (
-                                    <img
-                                      src={anime.coverUrl}
-                                      alt={anime.title}
-                                      loading="lazy"
-                                      referrerPolicy="no-referrer"
-                                      data-art-kind="fallback-crop"
-                                      className="h-full w-full object-cover object-[center_22%] scale-[1.03]"
-                                    />
-                                  ) : null}
-
-                                  {/* Subtle cinema bottom scrim for progress bar legibility */}
-                                  <div
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-black/70 via-black/25 to-transparent"
-                                  />
-
-                                  {/* Sleek Apple TV+ bottom inner progress bar */}
-                                  {total && total > 0 && (
-                                    <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/25">
-                                      <div
-                                        className="h-full rounded-full bg-white transition-[width] duration-300"
-                                        style={{ width: `${Math.max(pct, watched > 0 ? 4 : 0)}%` }}
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="min-w-0 px-0.5 space-y-0.5">
-                                  <p className="truncate text-[13.5px] font-medium leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                                    {anime.title}
-                                  </p>
-                                  <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">
-                                    {total
-                                      ? isPt
-                                        ? `Episódio ${nextEp} · ${watched}/${total}`
-                                        : `Episode ${nextEp} · ${watched}/${total}`
-                                      : isPt
-                                        ? `Episódio ${nextEp}`
-                                        : `Episode ${nextEp}`}
-                                  </p>
-                                </div>
-                              </button>
+                                anime={anime}
+                                widescreenArt={widescreenArt}
+                                nextAiringLabel={nextAiringLabel}
+                                isPt={isPt}
+                                driveLinked={Boolean(driveEntry)}
+                                onSelect={handleSelectGame}
+                                onSetEpisodeProgress={handleSetEpisodeProgress}
+                                onWatchDrive={
+                                  driveEntry
+                                    ? (item) => handleManageDriveFolder(item, 'watch')
+                                    : undefined
+                                }
+                              />
                             );
                           })}
                         </div>
@@ -1834,6 +3003,46 @@ function ReplayShell() {
                             )}
                           </div>
                         </>
+                      ) : activeCustomCollection ? (
+                        <>
+                          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-surface)] text-[var(--text-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]">
+                            <ListPlus className="h-5 w-5" strokeWidth={1.85} />
+                          </div>
+                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
+                            {t.customLists.listEmptyTitle}
+                          </h2>
+                          <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
+                            {t.customLists.listEmptyDescription}
+                          </p>
+                          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                            <Button
+                              type="button"
+                              variant="primary"
+                              data-testid="custom-list-empty-pick-button"
+                              onClick={() =>
+                                setPickerCollectionId(activeCustomCollection.id)
+                              }
+                            >
+                              <ListPlus className="h-4 w-4" strokeWidth={2} />
+                              <span>{t.customLists.addTitlesButton}</span>
+                            </Button>
+                            {(searchQuery.trim() !== '' ||
+                              platformFilter !== 'all' ||
+                              genreFilter !== 'all') && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => {
+                                  setSearchQuery('');
+                                  setPlatformFilter('all');
+                                  setGenreFilter('all');
+                                }}
+                              >
+                                {t.library.contextClearFilters}
+                              </Button>
+                            )}
+                          </div>
+                        </>
                       ) : (
                         <>
                           <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
@@ -1880,13 +3089,15 @@ function ReplayShell() {
                             : t.library.gamesListAria
                         }
                         data-testid="game-list"
-                        className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]"
+                        className="space-y-1"
                       >
-                        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.6fr)_130px_115px_88px_76px_72px] items-center gap-4 px-2.5 py-2 text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-4 border-b border-[var(--border-hairline)] px-3 pb-2.5 mb-1.5 text-[11.5px] font-medium text-[var(--text-tertiary)]">
                           <span>{t.library.tableTitle}</span>
                           <span>
                             {isAnimeMedia
-                              ? t.media.serviceLabel
+                              ? isPt
+                                ? 'Gênero'
+                                : 'Genre'
                               : t.library.tablePlatform}
                           </span>
                           <span>{t.library.tableStatus}</span>
@@ -1898,6 +3109,7 @@ function ReplayShell() {
                           <span className="text-right">{t.library.tableRating}</span>
                           <span className="sr-only">{t.library.tableActions}</span>
                         </div>
+                        <div className="space-y-0.5">
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
                           const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
@@ -1920,6 +3132,8 @@ function ReplayShell() {
                               onToggleFavorite={handleToggleFavoriteItem}
                               onEdit={handleOpenEditGame}
                               onUpdate={updateGame}
+                              onQuickProgress={handleQuickProgressItem}
+                              onSetEpisodeProgress={handleSetEpisodeProgress}
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
@@ -1932,6 +3146,7 @@ function ReplayShell() {
                             />
                           );
                         })}
+                        </div>
                       </section>
 
                       {hasMoreGames && (
@@ -1999,6 +3214,8 @@ function ReplayShell() {
                               onToggleFavorite={handleToggleFavoriteItem}
                               onEdit={handleOpenEditGame}
                               onUpdate={updateGame}
+                              onQuickProgress={handleQuickProgressItem}
+                              onSetEpisodeProgress={handleSetEpisodeProgress}
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
@@ -2008,6 +3225,11 @@ function ReplayShell() {
                               onUnlinkDriveFolder={
                                 isAnimeMedia ? handleUnlinkDriveFolder : undefined
                               }
+                              selectionMode={selectionMode}
+                              isSelected={selectedIds.has(game.id)}
+                              onToggleSelect={handleToggleSelectItem}
+                              customCollections={mediaCustomCollections}
+                              onToggleCustomCollection={handleToggleItemInCustomCollection}
                             />
                           );
                         })}
@@ -2197,7 +3419,7 @@ function ReplayShell() {
                             ? t.sidebar.expandSidebar
                             : t.sidebar.collapseSidebar}
                         </span>
-                        <ContextMenuShortcut>⌘\</ContextMenuShortcut>
+                        <ContextMenuShortcut>{sidebarShortcut}</ContextMenuShortcut>
                       </ContextMenuItem>
                     </ContextMenuContent>
                   </ContextMenu>
@@ -2210,6 +3432,15 @@ function ReplayShell() {
           activeMediaType={activeMediaType}
           activeCollection={activeCollection}
           onSelectCollection={handleSelectCollection}
+        />
+
+        <TvRemoteHintBar
+          visible={tvModeActive && selectedIds.size === 0 && !aiCuratorOpen}
+          gamepadConnected={gamepadConnected}
+          canExitManualMode={activeProfile.tvNavigationEnabled && !autoDetectedTv}
+          onExitManualMode={() =>
+            handleUpdateProfile(activeProfile.id, { tvNavigationEnabled: false })
+          }
         />
 
         {/* Subtle Apple-style floating update pill on macOS Desktop (Linux/Windows show it in WindowTitlebar) */}
@@ -2313,7 +3544,75 @@ function ReplayShell() {
           onUpdateProfile={handleUpdateProfile}
           onDeleteProfile={handleDeleteProfile}
           onSaveDriveIndex={handleSaveDriveIndex}
+          onOpenOnboarding={() => setOnboardingOpen(true)}
           onApplyMalFavorites={handleApplyMalFavorites}
+        />
+
+        <OnboardingWizard
+          open={onboardingOpen}
+          activeProfile={activeProfile}
+          initialPlayerPrefs={loadPlayerPreferences(undefined, activeProfile.id)}
+          initialMediaHome={onboardingState.preferredMediaHome}
+          initialTasteProfile={onboardingState.tasteProfile}
+          theme={theme}
+          onSelectTheme={setTheme}
+          reduceTransparency={reduceTransparency}
+          onToggleReduceTransparency={toggleReduceTransparency}
+          onUpdateProfile={handleUpdateProfile}
+          onComplete={(draft: OnboardingDraft, options?: { openImport?: boolean }) => {
+            savePlayerPreferences(
+              buildPlayerPrefsPatchFromOnboarding(draft),
+              undefined,
+              activeProfile.id
+            );
+            const saved = markOnboardingCompleted(
+              {
+                preferredMediaHome: draft.preferredMediaHome,
+                tasteProfile: draft.tasteProfile,
+              },
+              undefined,
+              activeProfile.id
+            );
+            setOnboardingState(saved);
+            setActiveMediaType((prev) =>
+              resolvePreferredMediaType(draft.preferredMediaHome, prev)
+            );
+            setOnboardingOpen(false);
+            if (options?.openImport) {
+              setImportExportOpen(true);
+            } else {
+              showToast(
+                locale === 'pt-BR'
+                  ? 'Preferências iniciais salvas'
+                  : locale === 'ja'
+                    ? '初期設定を保存しました'
+                    : 'Welcome preferences saved'
+              );
+            }
+          }}
+          onSkip={() => {
+            const saved = markOnboardingCompleted(
+              {
+                preferredMediaHome: onboardingState.preferredMediaHome,
+                tasteProfile: onboardingState.tasteProfile,
+              },
+              undefined,
+              activeProfile.id
+            );
+            setOnboardingState(saved);
+            setOnboardingOpen(false);
+          }}
+        />
+
+        <ProfileVisualStudioDialog
+          open={visualStudioOpen}
+          initialTab={visualStudioTab}
+          onOpenChange={setVisualStudioOpen}
+          activeProfile={activeProfile}
+          allItems={games}
+          favoriteCharacters={favoriteCharacters}
+          googlePhotoUrl={user?.photoURL ?? null}
+          onUpdateProfile={handleUpdateProfile}
         />
 
         {quickDriveTarget && (
@@ -2330,6 +3629,21 @@ function ReplayShell() {
             })()}
             animeTitle={quickDriveTarget.game.title}
             coverUrl={quickDriveTarget.game.coverUrl}
+            backdropUrl={(() => {
+              const mid = extractMalIdFromExternalId(
+                quickDriveTarget.game.externalId
+              );
+              return (
+                (mid ? animeBannerMap[mid] : null) ??
+                quickDriveTarget.game.coverUrl ??
+                null
+              );
+            })()}
+            summary={quickDriveTarget.game.notes || null}
+            releaseYear={quickDriveTarget.game.releaseYear}
+            rating={quickDriveTarget.game.rating}
+            studio={quickDriveTarget.game.developer}
+            genre={quickDriveTarget.game.genre}
             episodesWatched={quickDriveTarget.game.episodesWatched ?? 0}
             totalEpisodes={quickDriveTarget.game.totalEpisodes ?? null}
             linkedSource={(() => {
@@ -2344,7 +3658,7 @@ function ReplayShell() {
             onLinkedSourceChange={(source: LinkedDriveSource | null) => {
               setDriveLinkVersion((v) => v + 1);
               if (source) {
-                setAppNotice(
+                showToast(
                   isPt
                     ? `Pasta "${source.name}" vinculada a ${quickDriveTarget.game.title}.`
                     : `Linked "${source.name}" to ${quickDriveTarget.game.title}.`
@@ -2361,6 +3675,46 @@ function ReplayShell() {
             initialBrowse={quickDriveTarget.mode === 'browse'}
           />
         )}
+
+        {/* Global macOS Spotlight Command Palette (⌘K) */}
+        <SpotlightPalette
+          open={spotlightOpen}
+          onOpenChange={setSpotlightOpen}
+          allItems={games}
+          activeMediaType={activeMediaType}
+          favoriteCharacters={favoriteCharacters}
+          driveIndexSnapshot={driveIndexSnapshot}
+          driveMatchesByItemId={driveMatchesByItemId}
+          theme={theme}
+          onSelectHit={handleSelectSearchHit}
+          onAddOnlineAnime={handleAddOnlineAnimeFromSpotlight}
+          onOpenSmartRecommendation={handleOpenSmartRecommendation}
+          onOpenProfile={handleOpenProfile}
+          onOpenVisualStudio={() => {
+            setVisualStudioTab('wallpaper');
+            setVisualStudioOpen(true);
+          }}
+          onOpenPreferences={() => {
+            setProfileHubMode('preferences');
+            setProfileHubOpen(true);
+          }}
+          onOpenProfileSwitcher={() => {
+            setProfileHubMode('switcher');
+            setProfileHubOpen(true);
+          }}
+          onOpenNewItem={(mediaType) => {
+            setActiveMediaType(mediaType);
+            handleOpenNewGameWithPreset({ mediaType });
+          }}
+          onOpenImportExport={() => setImportExportOpen(true)}
+          onToggleTheme={() => toggleTheme()}
+          onJumpToCollection={(mediaType, collection) => {
+            setActiveMediaType(mediaType);
+            setActiveCollection(collection);
+            setSelectedGameId(null);
+            setProfileOpen(false);
+          }}
+        />
 
         {/* Delete Confirmation Dialog */}
         <Dialog
@@ -2398,37 +3752,271 @@ function ReplayShell() {
             </div>
           </DialogContent>
         </Dialog>
-        {/* Floating Apple Liquid Glass Toast Notification (never overlaps top nav) */}
-        <AnimatePresence>
-          {appNotice && (
-            <motion.div
-              key="app-floating-toast"
-              role="status"
-              aria-live="polite"
-              data-testid="app-floating-toast"
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={{ duration: 0.22, ease: APPLE_EASE }}
-              className="fixed bottom-6 left-1/2 z-[120] -translate-x-1/2 pointer-events-auto max-w-[calc(100vw-2rem)]"
-            >
-              <div className="replay-glass-popover flex items-center gap-2.5 rounded-full px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
-                  <Check className="h-3 w-3" strokeWidth={2.75} />
-                </span>
-                <span className="truncate">{appNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setAppNotice(null)}
-                  aria-label={t.library.closeNotice}
-                  className="ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+
+        {/* Quick Sync (MyAnimeList OAuth + Public AniList/MAL Sync) Dialog */}
+        <Dialog
+          open={quickSyncOpen}
+          onOpenChange={(open) => {
+            if (!quickSyncBusy) setQuickSyncOpen(open);
+          }}
+        >
+          <DialogContent className="max-w-[448px]">
+            <DialogHeader>
+              <DialogTitle>{t.quickSync.title}</DialogTitle>
+              <DialogDescription>{t.quickSync.subtitle}</DialogDescription>
+            </DialogHeader>
+
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-1.5 rounded-[10px] bg-[var(--bg-subtle)] p-1">
+                {(['mal', 'anilist'] as const).map((prov) => (
+                  <button
+                    key={prov}
+                    type="button"
+                    onClick={() => {
+                      setQuickSyncProvider(prov);
+                      setQuickSyncError(null);
+                      malOAuth.clearError();
+                    }}
+                    className={`h-8 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
+                      quickSyncProvider === prov
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {prov === 'mal' ? 'MyAnimeList' : 'AniList'}
+                  </button>
+                ))}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+
+              {/* Official MyAnimeList OAuth 2.0 (PKCE) section for real completion dates */}
+              {quickSyncProvider === 'mal' && (
+                <div
+                  data-testid="mal-oauth-panel"
+                  className="rounded-xl bg-[var(--bg-subtle)]/70 p-3.5 space-y-3"
+                >
+                  {malOAuth.status.connected ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                          {format(t.quickSync.malConnectedAs, {
+                            username: malOAuth.status.username || 'MyAnimeList',
+                          })}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void malOAuth.disconnect()}
+                          disabled={quickSyncBusy}
+                          data-testid="mal-oauth-disconnect-button"
+                          className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] transition-colors cursor-pointer"
+                        >
+                          <LogOut className="h-3 w-3" strokeWidth={2} />
+                          <span>{t.quickSync.malDisconnect}</span>
+                        </button>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={quickSyncBusy}
+                        data-testid="mal-oauth-sync-button"
+                        onClick={() => void handleRunMalOAuthSync()}
+                        className="w-full justify-center"
+                      >
+                        {quickSyncBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {quickSyncBusy
+                            ? t.quickSync.syncing
+                            : t.quickSync.malSyncOAuthButton}
+                        </span>
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                        {t.quickSync.malOAuthDescription}
+                      </p>
+                      {malOAuth.status.configured ? (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          disabled={malOAuth.connecting || quickSyncBusy}
+                          data-testid="mal-oauth-connect-button"
+                          onClick={() => void handleConnectMalOAuth()}
+                          className="w-full justify-center"
+                        >
+                          {malOAuth.connecting && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                          <span>
+                            {malOAuth.connecting
+                              ? t.quickSync.malConnecting
+                              : t.quickSync.malConnectButton}
+                          </span>
+                        </Button>
+                      ) : (
+                        <div className="space-y-2">
+                          <p className="text-[12px] leading-relaxed text-[var(--text-tertiary)]">
+                            {t.quickSync.malSetupHint}
+                          </p>
+                          <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-[var(--border-hairline)]">
+                            <code className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-secondary)]">
+                              {malOAuth.status.redirectUri}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  ?.writeText(malOAuth.status.redirectUri)
+                                  .then(() => {
+                                    setCopiedMalRedirect(true);
+                                    window.setTimeout(
+                                      () => setCopiedMalRedirect(false),
+                                      1800
+                                    );
+                                  });
+                              }}
+                              aria-label="Copy callback URL"
+                              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                            >
+                              {copiedMalRedirect ? (
+                                <Check className="h-3 w-3" strokeWidth={2.2} />
+                              ) : (
+                                <Copy className="h-3 w-3" strokeWidth={2} />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Public username sync (always available for AniList, and fallback for MAL) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleRunQuickSync();
+                }}
+                className="space-y-3 pt-1 border-t border-[var(--border-hairline)]"
+              >
+                <input
+                  type="text"
+                  value={quickSyncUsername}
+                  onChange={(e) => setQuickSyncUsername(e.target.value)}
+                  placeholder={t.quickSync.usernamePlaceholder}
+                  data-testid="quick-sync-username-input"
+                  className="h-10 w-full rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
+                />
+
+                {(quickSyncError || malOAuth.error) && (
+                  <p role="alert" className="text-[12.5px] text-[var(--danger)]">
+                    {quickSyncError || malOAuth.error}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={quickSyncBusy}
+                    onClick={() => setQuickSyncOpen(false)}
+                  >
+                    {t.library.cancel}
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant={
+                      quickSyncProvider === 'mal' && malOAuth.status.configured
+                        ? 'secondary'
+                        : 'primary'
+                    }
+                    disabled={quickSyncBusy || !quickSyncUsername.trim()}
+                    data-testid="quick-sync-submit-button"
+                  >
+                    {quickSyncBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {quickSyncBusy ? t.quickSync.syncing : t.quickSync.syncNow}
+                    </span>
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Apple Music-style Library Picker for Custom Lists */}
+        <CustomCollectionPickerDialog
+          open={pickerCollectionId !== null}
+          onOpenChange={(open) => {
+            if (!open) setPickerCollectionId(null);
+          }}
+          collection={
+            pickerCollectionId
+              ? customCollections.find((c) => c.id === pickerCollectionId) ?? null
+              : null
+          }
+          libraryItems={games.filter((g) => {
+            const target = pickerCollectionId
+              ? customCollections.find((c) => c.id === pickerCollectionId)
+              : null;
+            return (
+              getItemMediaType(g) === (target?.mediaType ?? activeMediaType)
+            );
+          })}
+          onToggleItem={handleToggleItemInCustomCollection}
+        />
+
+        <RecommendationConciergeDialog
+          open={aiCuratorOpen}
+          onClose={() => setAiCuratorOpen(false)}
+          profileId={activeProfile.id}
+          library={games}
+          onboardingTaste={onboardingState.tasteProfile}
+          onAddAnimeToLibrary={async (input) => {
+            await addGame(input);
+            showToast(
+              isPt
+                ? `${input.title} adicionado em Quero assistir.`
+                : `${input.title} added to Plan to Watch.`
+            );
+          }}
+        />
+
+        {/* Floating Finder / Apple Photos Liquid Glass Batch Selection Bar */}
+        <BatchSelectionBar
+          selectedCount={selectedIds.size}
+          totalVisibleCount={pagedGames.length}
+          mediaType={activeMediaType}
+          customCollections={mediaCustomCollections}
+          onSelectAll={() =>
+            setSelectedIds(new Set(pagedGames.map((item) => item.id)))
+          }
+          onClearSelection={handleClearBatchSelection}
+          onBatchSetStatus={(status) => void handleBatchSetStatus(status)}
+          onBatchFavorite={(fav) => void handleBatchFavorite(fav)}
+          onBatchAddToCollection={handleBatchAddToCollection}
+          onBatchCreateCollectionAndAdd={handleBatchCreateCollectionAndAdd}
+          onBatchDelete={() => void handleBatchDelete()}
+        />
+
+        {/* Sonner-style macOS Liquid Glass Undoable Toast */}
+        <ActionToast
+          toast={appToast}
+          closeLabel={t.library.closeNotice}
+          onDismiss={dismissToast}
+          elevated={selectedIds.size > 0}
+        />
+
+        {/* Calm Offline Status Pill (shown only when navigator.onLine === false) */}
+        <OfflineIndicator />
       </div>
   );
 }
@@ -2436,11 +4024,13 @@ function ReplayShell() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <I18nProvider>
-        <AuthProvider>
-          <ReplayShell />
-        </AuthProvider>
-      </I18nProvider>
+      <TooltipProvider delayDuration={300} skipDelayDuration={120}>
+        <I18nProvider>
+          <AuthProvider>
+            <ReplayShell />
+          </AuthProvider>
+        </I18nProvider>
+      </TooltipProvider>
     </MotionConfig>
   );
 }

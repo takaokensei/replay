@@ -80,16 +80,84 @@ export function saveFavoriteCharacters(
   return capped;
 }
 
+function normalizeCharacterToken(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/g, ' ')
+    .trim();
+}
+
+export function buildCharacterNameVariants(name: string): Set<string> {
+  const variants = new Set<string>();
+  const trimmed = name.trim();
+  if (!trimmed) return variants;
+
+  const full = normalizeCharacterToken(trimmed);
+  if (full) variants.add(full);
+
+  if (trimmed.includes(',')) {
+    const commaIdx = trimmed.indexOf(',');
+    const left = normalizeCharacterToken(trimmed.slice(0, commaIdx));
+    const right = normalizeCharacterToken(trimmed.slice(commaIdx + 1));
+    if (left && right) {
+      variants.add(`${left} ${right}`);
+      variants.add(`${right} ${left}`);
+    }
+  } else {
+    const words = full.split(/\s+/).filter(Boolean);
+    if (words.length === 2) {
+      variants.add(`${words[1]} ${words[0]}`);
+    } else if (words.length >= 3) {
+      // Handle e.g. "Monkey D. Luffy" <-> "Monkey D., Luffy" and "Luffy Monkey D."
+      const last = words[words.length - 1];
+      const rest = words.slice(0, -1).join(' ');
+      variants.add(`${last} ${rest}`);
+      const first = words[0];
+      const tail = words.slice(1).join(' ');
+      variants.add(`${tail} ${first}`);
+    }
+  }
+
+  return variants;
+}
+
+function characterNamesMatch(a: string, b: string): boolean {
+  const variantsA = buildCharacterNameVariants(a);
+  if (variantsA.size === 0) return false;
+  const variantsB = buildCharacterNameVariants(b);
+  for (const token of variantsA) {
+    if (variantsB.has(token)) return true;
+  }
+  return false;
+}
+
+function extractNumericCharacterId(id?: string | null): number | null {
+  if (!id) return null;
+  const match = String(id).match(/(\d+)$/);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function matchesFavoriteCharacter(
+  item: FavoriteCharacterItem,
+  candidate: { id?: string; malId?: number | null; name: string }
+): boolean {
+  if (candidate.id && item.id === candidate.id) return true;
+  const itemMalId = item.malId ?? extractNumericCharacterId(item.id);
+  const candMalId = candidate.malId ?? null;
+  if (candMalId && itemMalId && candMalId === itemMalId) return true;
+  return characterNamesMatch(item.name, candidate.name);
+}
+
 export function toggleFavoriteCharacter(
   current: readonly FavoriteCharacterItem[],
   candidate: FavoriteCharacterItem
 ): { next: FavoriteCharacterItem[]; added: boolean; limitReached: boolean } {
-  const normalizedName = candidate.name.trim().toLowerCase();
-  const existingIdx = current.findIndex(
-    (item) =>
-      item.id === candidate.id ||
-      (candidate.malId && item.malId === candidate.malId) ||
-      item.name.trim().toLowerCase() === normalizedName
+  const existingIdx = current.findIndex((item) =>
+    matchesFavoriteCharacter(item, candidate)
   );
   if (existingIdx >= 0) {
     return {
@@ -116,13 +184,7 @@ export function isCharacterFavorited(
   current: readonly FavoriteCharacterItem[],
   candidate: { id?: string; malId?: number | null; name: string }
 ): boolean {
-  const normalizedName = candidate.name.trim().toLowerCase();
-  return current.some(
-    (item) =>
-      (candidate.id && item.id === candidate.id) ||
-      (candidate.malId && item.malId === candidate.malId) ||
-      item.name.trim().toLowerCase() === normalizedName
-  );
+  return current.some((item) => matchesFavoriteCharacter(item, candidate));
 }
 
 /**

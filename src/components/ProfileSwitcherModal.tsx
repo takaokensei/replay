@@ -3,11 +3,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   ChevronRight,
+  Compass,
   Folder,
   FolderOpen,
   Gamepad2,
   HardDrive,
   Heart,
+  Languages,
   Laptop,
   Loader2,
   Monitor,
@@ -36,7 +38,8 @@ import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { buildApiUrl } from '@/src/lib/api';
 import {
   buildDriveIndexSnapshot,
-  matchAnimeToIndexedDriveFolder,
+  loadAllLinkedDriveSourcesMap,
+  resolveDriveMatchesForLibrary,
   type DriveIndexSnapshot,
 } from '@/src/lib/drive-indexer';
 import { getItemMediaType, type GameItem } from '@/src/lib/games-logic';
@@ -112,6 +115,7 @@ interface ProfileSwitcherModalProps {
   onUpdateProfile: (profileId: string, patch: Partial<UserProfile>) => void;
   onDeleteProfile: (profileId: string) => void;
   onSaveDriveIndex: (snapshot: DriveIndexSnapshot | null) => void;
+  onOpenOnboarding?: () => void;
   onApplyMalFavorites: (
     payload: MalFavoritesSyncPayload,
     username: string
@@ -241,6 +245,7 @@ export function ProfileSwitcherModal({
   onUpdateProfile,
   onDeleteProfile,
   onSaveDriveIndex,
+  onOpenOnboarding,
   onApplyMalFavorites,
 }: ProfileSwitcherModalProps) {
   const { locale } = useI18n();
@@ -479,13 +484,12 @@ export function ProfileSwitcherModal({
 
   const matchedIndexedAnimeCount = useMemo(() => {
     if (!driveIndexSnapshot) return 0;
-    let count = 0;
-    for (const anime of animeItems) {
-      if (matchAnimeToIndexedDriveFolder(anime.title, driveIndexSnapshot)) {
-        count += 1;
-      }
-    }
-    return count;
+    const explicitLinks = loadAllLinkedDriveSourcesMap();
+    return resolveDriveMatchesForLibrary(
+      animeItems,
+      driveIndexSnapshot,
+      explicitLinks
+    ).size;
   }, [animeItems, driveIndexSnapshot]);
 
   const updatePlayerPref = useCallback(
@@ -781,38 +785,45 @@ export function ProfileSwitcherModal({
             duration: selectingProfileId ? 0.34 : 0.24,
             ease: EASE_OUT,
           }}
-          className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain bg-[#101114]"
+          className={cn(
+            'fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain transition-colors duration-200',
+            mode === 'switcher' || preferencesReturnTarget === 'switcher'
+              ? 'bg-[#101114]'
+              : 'bg-black/24 dark:bg-black/58 backdrop-blur-md'
+          )}
         >
-          {/* GPU Layered Crossfading Atmospheric Wallpaper Backdrop */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            <AnimatePresence mode="sync" initial={false}>
-              <motion.div
-                key={backdropKey}
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, scale: 1.035 }
-                }
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.45, ease: EASE_OUT }}
-                className="absolute inset-0 bg-cover bg-center will-change-[opacity,transform]"
+          {/* GPU Layered Crossfading Atmospheric Wallpaper Backdrop (Switcher / Switcher-origin Preferences only) */}
+          {(mode === 'switcher' || preferencesReturnTarget === 'switcher') && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+              <AnimatePresence mode="sync" initial={false}>
+                <motion.div
+                  key={backdropKey}
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, scale: 1.035 }
+                  }
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.28, ease: EASE_OUT }}
+                  className="absolute inset-0 bg-cover bg-center will-change-[opacity,transform]"
+                  style={{
+                    backgroundImage: previewProfile.wallpaperUrl
+                      ? `url("${previewProfile.wallpaperUrl}")`
+                      : getWallpaperPresetCss(previewProfile.wallpaperPreset),
+                  }}
+                />
+              </AnimatePresence>
+              {/* Persistent calm contrast scrim so text stays readable across every crossfade frame */}
+              <div
+                className="absolute inset-0"
                 style={{
-                  backgroundImage: previewProfile.wallpaperUrl
-                    ? `url("${previewProfile.wallpaperUrl}")`
-                    : getWallpaperPresetCss(previewProfile.wallpaperPreset),
+                  background:
+                    'linear-gradient(180deg, rgba(14,15,18,0.52) 0%, rgba(14,15,18,0.72) 52%, rgba(12,13,16,0.86) 100%)',
                 }}
               />
-            </AnimatePresence>
-            {/* Persistent calm contrast scrim so text stays readable across every crossfade frame */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'linear-gradient(180deg, rgba(14,15,18,0.52) 0%, rgba(14,15,18,0.72) 52%, rgba(12,13,16,0.86) 100%)',
-              }}
-            />
-          </div>
+            </div>
+          )}
 
           <AnimatePresence mode="wait" initial={false}>
             {mode === 'switcher' ? (
@@ -1161,18 +1172,40 @@ export function ProfileSwitcherModal({
                           onClick={() => setActiveTab(item.id)}
                           data-testid={`prefs-tab-${item.id}`}
                           className={cn(
-                            'flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer',
+                            'flex shrink-0 items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] transition-colors cursor-pointer',
                             active
-                              ? 'bg-[var(--accent)] text-white shadow-xs'
-                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                              ? 'bg-[var(--sidebar-item-active)] text-[var(--text-primary)] font-medium'
+                              : 'text-[var(--text-primary)]/85 hover:bg-[var(--sidebar-item-hover)] font-normal'
                           )}
                         >
-                          <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                          <Icon
+                            className="h-[15.5px] w-[15.5px] shrink-0 text-[var(--accent)]"
+                            strokeWidth={active ? 2 : 1.8}
+                          />
                           <span className="truncate">{item.label}</span>
                         </button>
                       );
                     })}
                   </nav>
+
+                  {onOpenOnboarding && (
+                    <div className="px-2.5 pb-2.5 md:mt-2">
+                      <button
+                        type="button"
+                        data-testid="prefs-run-onboarding"
+                        onClick={() => {
+                          onClose();
+                          onOpenOnboarding();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                      >
+                        <Compass className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.85} />
+                        <span className="truncate">
+                          {isPt ? 'Guia de boas-vindas…' : 'Run Welcome Guide…'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
                   {profiles.length > 1 && (
                     <div className="mt-auto hidden border-t border-[var(--border-hairline)] p-3 md:block">
@@ -1400,11 +1433,11 @@ export function ProfileSwitcherModal({
                                 <span>
                                   {editingProfile.driveRootFolderId
                                     ? isPt
-                                      ? 'Alterar pasta'
-                                      : 'Change folder'
+                                      ? 'Alterar pasta…'
+                                      : 'Change folder…'
                                     : isPt
-                                      ? 'Escolher pasta raiz'
-                                      : 'Select root folder'}
+                                      ? 'Escolher pasta raiz…'
+                                      : 'Select root folder…'}
                                 </span>
                               </Button>
                             </div>
@@ -1575,11 +1608,11 @@ export function ProfileSwitcherModal({
                                 onChange={(e) => setMalUsernameDraft(e.target.value)}
                                 placeholder="oneBlackI"
                                 data-testid="mal-favorites-username-input"
-                                className="h-8 min-w-[140px] max-w-[220px] flex-1 bg-transparent text-right text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
+                                className="h-8 min-w-[140px] max-w-[220px] flex-1 rounded-lg bg-transparent px-2 text-right text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50"
                               />
                               <Button
                                 type="submit"
-                                variant="primary"
+                                variant="secondary"
                                 size="sm"
                                 disabled={syncingMal || !malUsernameDraft.trim()}
                                 data-testid="sync-mal-favorites-button"
@@ -2167,6 +2200,115 @@ export function ProfileSwitcherModal({
                           </div>
                         </div>
                       </section>
+                      {/* Preferred Audio, Subtitle Language & Live Auto-Translate */}
+                      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                              {isPt ? 'Idioma de áudio preferido' : 'Preferred audio language'}
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(
+                                [
+                                  { id: 'jpn', label: isPt ? 'Japonês' : 'Japanese' },
+                                  { id: 'por', label: 'Português' },
+                                  { id: 'eng', label: 'English' },
+                                  { id: 'auto', label: isPt ? 'Auto' : 'Auto' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => updatePlayerPref('preferredAudioLang', opt.id)}
+                                  className={cn(
+                                    'rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer',
+                                    playerPrefs.preferredAudioLang === opt.id
+                                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                                      : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)]'
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                              {isPt ? 'Idioma de legenda preferido' : 'Preferred subtitle language'}
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(
+                                [
+                                  { id: 'por', label: 'Português (BR)' },
+                                  { id: 'eng', label: 'English' },
+                                  { id: 'jpn', label: '日本語' },
+                                  { id: 'off', label: isPt ? 'Desativada' : 'Off' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => updatePlayerPref('preferredSubtitleLang', opt.id)}
+                                  className={cn(
+                                    'rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer',
+                                    playerPrefs.preferredSubtitleLang === opt.id
+                                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                                      : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)]'
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)]">
+                              <Languages className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                              <span>
+                                {isPt
+                                  ? 'Tradução simultânea quando faltar meu idioma'
+                                  : 'Auto-translate subtitles when my language is missing'}
+                              </span>
+                            </p>
+                            <p className="text-[11.5px] text-[var(--text-tertiary)]">
+                              {isPt
+                                ? 'Prioriza tradução automática caso o arquivo só tenha legendas em inglês ou japonês.'
+                                : 'Prioritizes automatic live translation when only English or Japanese captions are available.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={playerPrefs.autoTranslateSubtitles}
+                            onClick={() =>
+                              updatePlayerPref(
+                                'autoTranslateSubtitles',
+                                !playerPrefs.autoTranslateSubtitles
+                              )
+                            }
+                            data-testid="prefs-autotranslate-toggle"
+                            className={cn(
+                              'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+                              playerPrefs.autoTranslateSubtitles
+                                ? 'bg-[var(--accent)]'
+                                : 'bg-[var(--separator)]'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                                playerPrefs.autoTranslateSubtitles
+                                  ? 'translate-x-5.5'
+                                  : 'translate-x-0.5'
+                              )}
+                            />
+                          </button>
+                        </div>
+                      </section>
                     </div>
                   )}
 
@@ -2244,13 +2386,13 @@ export function ProfileSwitcherModal({
                         <div className="space-y-0.5">
                           <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
                             {isPt
-                              ? 'Modo de foco D-Pad / Controle (Android TV)'
-                              : 'TV D-Pad / Gamepad Focus Mode'}
+                              ? 'Modo TV 10-Foot · D-Pad e Controle (Android TV)'
+                              : '10-Foot TV Mode · D-Pad & Gamepad (Android TV)'}
                           </p>
-                          <p className="text-[12px] text-[var(--text-secondary)]">
+                          <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
                             {isPt
-                              ? 'Destaca o foco de teclado e controle nos cards da biblioteca e menus.'
-                              : 'Enhances keyboard and D-Pad focus rings across library cards and menus.'}
+                              ? 'Ativa navegação espacial 2D (↑↓←→, OK, Voltar e controles Bluetooth/USB), escala de TV e foco luminoso nos posters. Detectado automaticamente no Android TV.'
+                              : 'Enables 2D spatial navigation (D-Pad, Select, Back, and Bluetooth/USB gamepads), 10-foot TV scaling, and elevated poster focus. Auto-enabled on Android TV.'}
                           </p>
                         </div>
                         <button

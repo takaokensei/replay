@@ -4,10 +4,49 @@ import {
   buildDrivePreviewUrl,
   buildDriveWebViewUrl,
   formatDriveFileSize,
+  isDriveVideoItem,
   parseEpisodeNumberFromFilename,
   sortDriveEpisodes,
   type GoogleDriveItem,
 } from './google-drive';
+
+test('isDriveVideoItem recognizes MKV/TS/MP4 episodes even when Drive reports application/octet-stream', () => {
+  assert.equal(
+    isDriveVideoItem({
+      name: '[SubsPlease] Black Clover - 02 (1080p).mkv',
+      mimeType: 'application/octet-stream',
+    }),
+    true
+  );
+  assert.equal(
+    isDriveVideoItem({
+      name: 'Episode 09.mkv',
+      mimeType: 'application/x-matroska',
+    }),
+    true
+  );
+  assert.equal(
+    isDriveVideoItem({
+      name: 'Episode 01.mp4',
+      mimeType: 'video/mp4',
+    }),
+    true
+  );
+  assert.equal(
+    isDriveVideoItem({
+      name: 'Episode 01.pt-BR.ass',
+      mimeType: 'application/octet-stream',
+    }),
+    false
+  );
+  assert.equal(
+    isDriveVideoItem({
+      name: 'Season 2',
+      mimeType: 'application/vnd.google-apps.folder',
+    }),
+    false
+  );
+});
 
 test('parseEpisodeNumberFromFilename extracts episode numbers from common anime naming conventions', () => {
   assert.equal(
