@@ -282,8 +282,7 @@ jobs:
           merge-multiple: true
       - name: Verify release assets
         run: |
-          shopt -s nullglob
-          assets=(release-assets/*)
+          mapfile -d '' assets < <(find release-assets -type f -print0)
           if (( ${#assets[@]} != 6 )); then
             echo "Expected six verified installer/APK assets; found ${#assets[@]}." >&2
             printf '%s\n' "${assets[@]}" >&2
@@ -303,7 +302,12 @@ jobs:
             echo "Release $tag already exists; refusing to overwrite it." >&2
             exit 1
           fi
-          gh release create "$tag" release-assets/* \
+          mapfile -d '' assets < <(find release-assets -type f -print0)
+          if (( ${#assets[@]} != 6 )); then
+            echo "Expected six release files; found ${#assets[@]}." >&2
+            exit 1
+          fi
+          gh release create "$tag" "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "REPLAY $tag" \
