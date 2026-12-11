@@ -15,6 +15,7 @@ import {
 import type { User } from 'firebase/auth';
 import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
+import { GenreHoursChart } from '@/src/components/GenreHoursChart';
 import { MilestoneMedallion } from '@/src/components/MilestoneMedallion';
 import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
 import { fetchAnimeCharacterDetailsCached } from '@/src/lib/anime-details-cache';
@@ -1409,6 +1410,9 @@ export function ProfileView({
             </section>
           </div>
 
+          {/* 4.5. Game Hours by Genre — Apple Health / Screen Time Recharts Breakdown */}
+          <GenreHoursChart allItems={allItems} />
+
           {/* 5. Annual Goals & 12-Month Completion Timeline (Apple Health / Screen Time calm aesthetic) */}
           <section
             aria-label={format(t.annualGoals.title, { year: selectedGoalYear })}
@@ -1416,7 +1420,7 @@ export function ProfileView({
             className="border-t border-[var(--border-hairline)] pt-10 space-y-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-baseline gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="apple-display text-[20px] font-bold tracking-[-0.022em] text-[var(--text-primary)]">
                   {format(t.annualGoals.title, { year: selectedGoalYear })}
                 </h2>
@@ -1425,14 +1429,14 @@ export function ProfileView({
                   {t.profile.completedLabel.toLowerCase()}
                 </span>
                 {annualStats.availableYears.length > 1 && (
-                  <label className="inline-flex items-center">
+                  <label className="relative inline-flex items-center">
                     <span className="sr-only">{t.annualGoals.yearLabel}</span>
                     <select
                       aria-label={t.annualGoals.yearLabel}
                       data-testid="annual-goal-year-select"
                       value={selectedGoalYear}
                       onChange={(e) => setSelectedGoalYear(Number(e.target.value))}
-                      className="h-7 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-2.5 text-[12px] font-medium text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                      className="h-7 appearance-none rounded-[8px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-2.5 pr-6.5 text-[12px] font-medium text-[var(--text-primary)] tabular-nums transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
                     >
                       {annualStats.availableYears.map((yr) => (
                         <option key={yr} value={yr}>
@@ -1440,6 +1444,11 @@ export function ProfileView({
                         </option>
                       ))}
                     </select>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--text-tertiary)]"
+                      strokeWidth={2.2}
+                    />
                   </label>
                 )}
               </div>
@@ -1450,9 +1459,14 @@ export function ProfileView({
                     e.preventDefault();
                     handleSaveAnnualGoals();
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setEditingGoals(false);
+                    }
+                  }}
                   className="flex flex-wrap items-center gap-2"
                 >
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                  <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
                     <span>{t.annualGoals.animeGoalLabel}</span>
                     <input
                       type="number"
@@ -1461,10 +1475,10 @@ export function ProfileView({
                       value={draftAnimeTarget}
                       onChange={(e) => setDraftAnimeTarget(e.target.value)}
                       data-testid="annual-goal-anime-input"
-                      className="h-7 w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none"
                     />
                   </label>
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                  <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
                     <span>{t.annualGoals.gamesGoalLabel}</span>
                     <input
                       type="number"
@@ -1473,13 +1487,20 @@ export function ProfileView({
                       value={draftGamesTarget}
                       onChange={(e) => setDraftGamesTarget(e.target.value)}
                       data-testid="annual-goal-games-input"
-                      className="h-7 w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none"
                     />
                   </label>
                   <button
+                    type="button"
+                    onClick={() => setEditingGoals(false)}
+                    className="inline-flex h-7.5 items-center rounded-full px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  >
+                    {t.library.cancel}
+                  </button>
+                  <button
                     type="submit"
                     data-testid="annual-goal-save-button"
-                    className="inline-flex h-7 items-center rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+                    className="replay-primary-pill inline-flex h-7.5 items-center rounded-full px-3.5 text-[12px] font-semibold active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
                   >
                     {t.annualGoals.saveGoal}
                   </button>
@@ -1489,7 +1510,7 @@ export function ProfileView({
                   type="button"
                   data-testid="annual-goal-edit-button"
                   onClick={() => setEditingGoals(true)}
-                  className="text-[13px] font-medium text-[var(--accent)] hover:opacity-80 transition-opacity cursor-pointer"
+                  className="rounded-full px-2.5 py-1 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-active)]/60 active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
                 >
                   {t.annualGoals.editGoal}
                 </button>
@@ -1512,10 +1533,10 @@ export function ProfileView({
                       · <strong className="font-semibold text-[var(--accent)]">{annualStats.animePct}%</strong>
                     </span>
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
                     <div
                       style={{ width: `${annualStats.animePct}%` }}
-                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
                     />
                   </div>
                 </div>
@@ -1533,10 +1554,10 @@ export function ProfileView({
                       · <strong className="font-semibold text-[var(--text-primary)]">{annualStats.gamesPct}%</strong>
                     </span>
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
                     <div
                       style={{ width: `${annualStats.gamesPct}%` }}
-                      className="h-full rounded-full bg-[var(--text-primary)]/80 transition-[width] duration-300"
+                      className="h-full rounded-full bg-[var(--text-primary)]/80 transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
                     />
                   </div>
                 </div>
@@ -1583,26 +1604,28 @@ export function ProfileView({
                         onFocus={() => setHoveredMonthIndex(pt.monthIndex)}
                         onBlur={() => setHoveredMonthIndex(null)}
                         aria-label={`${monthShortLabels[pt.monthIndex]?.short}: ${pt.total}`}
-                        className="group flex h-full flex-col items-center justify-end gap-1.5 focus-visible:outline-none cursor-pointer"
+                        className="group flex h-full flex-col items-center justify-end gap-1.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                       >
                         <div className="flex w-full flex-1 items-end justify-center">
                           <span
                             style={{ height: `${heightPct}%` }}
                             className={cn(
-                              'w-full max-w-[18px] rounded-full transition-[background-color,transform] duration-150',
+                              'w-full max-w-[18px] origin-bottom rounded-full transition-[height,background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
                               pt.total > 0
                                 ? isHovered
                                   ? 'bg-[var(--accent)] scale-y-105'
                                   : 'bg-[var(--accent)]/80 group-hover:bg-[var(--accent)]'
-                                : 'bg-[var(--bg-subtle)]'
+                                : isHovered
+                                  ? 'bg-[var(--border-strong)]'
+                                  : 'bg-black/[0.07] dark:bg-white/[0.09]'
                             )}
                           />
                         </div>
                         <span
                           className={cn(
-                            'text-[10.5px] font-medium tabular-nums transition-colors',
+                            'text-[10.5px] font-medium tabular-nums transition-colors duration-150',
                             isHovered
-                              ? 'text-[var(--text-primary)]'
+                              ? 'text-[var(--text-primary)] font-semibold'
                               : 'text-[var(--text-tertiary)]'
                           )}
                         >
@@ -1619,7 +1642,7 @@ export function ProfileView({
               (onConnectMalOAuth || onSyncMalOAuth) && (
                 <div
                   data-testid="annual-goals-undated-banner"
-                  className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl bg-[var(--bg-subtle)]/65 px-4 py-3"
+                  className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-4 py-3"
                 >
                   <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
                     {format(t.annualGoals.undatedNotice, {
@@ -1632,7 +1655,7 @@ export function ProfileView({
                       disabled={malOAuthBusy}
                       data-testid="annual-goals-sync-mal-button"
                       onClick={onSyncMalOAuth}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full bg-[var(--accent)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer"
+                      className="replay-primary-pill inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full px-3.5 text-[12.5px] font-semibold disabled:opacity-50 active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
                     >
                       {malOAuthBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1647,7 +1670,7 @@ export function ProfileView({
                       disabled={malOAuthBusy}
                       data-testid="annual-goals-connect-mal-button"
                       onClick={onConnectMalOAuth}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full px-3 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:opacity-50 transition-colors cursor-pointer"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-full px-3 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface)] active:scale-[0.97] disabled:opacity-50 transition-[background-color,transform] duration-150 cursor-pointer"
                     >
                       {malOAuthBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{t.annualGoals.connectMalForDates}</span>

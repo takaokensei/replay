@@ -875,25 +875,6 @@ export function GameDetailView({
               'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg-canvas) 54%, transparent) 52%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
           }}
         />
-        {/* Quiet Liquid Glass Wallpaper Gallery trigger aligned to the 1060px editorial grid */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-[148px] sm:bottom-[198px] z-20">
-          <div className="mx-auto flex w-full max-w-[1060px] justify-end px-4 sm:px-8">
-            <button
-              type="button"
-              onClick={() => setWallpaperGalleryOpen(true)}
-              data-testid="open-wallpaper-gallery-button"
-              aria-label={
-                locale === 'pt-BR'
-                  ? 'Abrir galeria de wallpapers'
-                  : 'Open wallpaper gallery'
-              }
-              className="replay-glass-pill-interactive pointer-events-auto inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer"
-            >
-              <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-              <span>Wallpapers</span>
-            </button>
-          </div>
-        </div>
       </div>
 
       {/* Main Content Container overlapping the hero dissolve cleanly */}
@@ -1126,13 +1107,13 @@ export function GameDetailView({
             )}
 
             {isAnime ? (
-              <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
                 <Button
                   type="button"
                   variant="primary"
                   onClick={() => setWatchModalOpen(true)}
                   data-testid="anime-watch-button"
-                  className="h-10 px-5 text-[14px] font-medium"
+                  className="h-11 sm:h-10 rounded-full px-5 text-[14px] font-medium"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>
@@ -1145,6 +1126,22 @@ export function GameDetailView({
                         })
                       : t.driveWatch.watchButton}
                   </span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setWallpaperGalleryOpen(true)}
+                  data-testid="open-wallpaper-gallery-button"
+                  aria-label={
+                    locale === 'pt-BR'
+                      ? 'Abrir galeria de wallpapers'
+                      : 'Open wallpaper gallery'
+                  }
+                  className="h-11 sm:h-10 rounded-full px-3.5 text-[13px] font-medium"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                  <span>Wallpapers</span>
                 </Button>
 
                 {effectiveDriveSource && (
@@ -1163,7 +1160,7 @@ export function GameDetailView({
                     variant="primary"
                     onClick={handleLaunchGame}
                     data-testid="game-play-button"
-                    className="h-10 px-5 text-[14px] font-medium"
+                    className="h-11 sm:h-10 rounded-full px-6 text-[14px] font-medium"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>{locale === 'pt-BR' ? 'Jogar' : 'Play'}</span>
@@ -1175,7 +1172,7 @@ export function GameDetailView({
                     onClick={() => setLauncherPanelOpen((prev) => !prev)}
                     data-testid="game-launcher-config-button"
                     aria-expanded={launcherPanelOpen}
-                    className="h-10 px-3.5 text-[13px] font-medium"
+                    className="h-11 sm:h-10 rounded-full px-4 text-[13px] font-medium"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span>
@@ -1183,6 +1180,22 @@ export function GameDetailView({
                         ? LAUNCHER_PROVIDER_LABELS[launchConfig.provider]
                         : 'Launcher'}
                     </span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setWallpaperGalleryOpen(true)}
+                    data-testid="open-wallpaper-gallery-button"
+                    aria-label={
+                      locale === 'pt-BR'
+                        ? 'Abrir galeria de wallpapers'
+                        : 'Open wallpaper gallery'
+                    }
+                    className="h-11 sm:h-10 rounded-full px-3.5 text-[13px] font-medium"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                    <span>Wallpapers</span>
                   </Button>
 
                   {launchFeedback && (

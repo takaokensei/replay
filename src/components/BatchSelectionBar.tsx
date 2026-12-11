@@ -21,7 +21,7 @@ import {
   type MediaType,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_EASE } from '@/src/lib/motion';
+import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 
 interface BatchSelectionBarProps {
   selectedCount: number;
@@ -75,16 +75,29 @@ export function BatchSelectionBar({
           role="toolbar"
           aria-label={t.batch.barAria}
           data-testid="batch-selection-bar"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.985 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.985 }}
-          transition={{ duration: prefersReducedMotion ? 0.1 : 0.2, ease: APPLE_EASE }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.98 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            scale: 1,
+            transition: prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING_SNAPPY,
+          }}
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0.01 } }
+              : {
+                  opacity: 0,
+                  y: 10,
+                  scale: 0.985,
+                  transition: { duration: 0.14, ease: APPLE_EASE },
+                }
+          }
           className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-24px)]"
         >
-          <div className="liquid-glass-elevated flex items-center gap-1 rounded-full px-3 py-1.5">
+          <div className="liquid-glass-elevated flex items-center gap-0.5 sm:gap-1 rounded-full px-2.5 sm:px-3 py-1.5">
             <span
               data-testid="batch-selected-count"
-              className="pl-2 pr-1 text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap tabular-nums"
+              className="pl-2 pr-1 text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] whitespace-nowrap tabular-nums"
             >
               {selectedCountLabel}
             </span>
@@ -94,7 +107,7 @@ export function BatchSelectionBar({
                 type="button"
                 onClick={onSelectAll}
                 data-testid="batch-select-all-button"
-                className="inline-flex h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
               >
                 {t.batch.selectAll}
               </button>
@@ -107,7 +120,7 @@ export function BatchSelectionBar({
                 <button
                   type="button"
                   data-testid="batch-status-button"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.9} />
                   <span>{t.batch.status}</span>
@@ -129,7 +142,9 @@ export function BatchSelectionBar({
               type="button"
               onClick={() => onBatchFavorite(true)}
               data-testid="batch-favorite-button"
-              className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+              aria-label={t.batch.favorite}
+              title={t.batch.favorite}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
             >
               <Heart className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.9} />
               <span className="hidden sm:inline">{t.batch.favorite}</span>
@@ -147,7 +162,9 @@ export function BatchSelectionBar({
                 <button
                   type="button"
                   data-testid="batch-add-to-list-button"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+                  aria-label={t.batch.addToList}
+                  title={t.batch.addToList}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
                 >
                   <ListPlus className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.9} />
                   <span className="hidden sm:inline">{t.batch.addToList}</span>
@@ -191,7 +208,7 @@ export function BatchSelectionBar({
                       <button
                         type="submit"
                         disabled={!draftListName.trim()}
-                        className="inline-flex h-7 shrink-0 items-center rounded-md bg-[var(--accent)] px-2.5 text-[12px] font-medium text-white disabled:opacity-40 cursor-pointer"
+                        className="inline-flex h-7 shrink-0 items-center rounded-md bg-[var(--accent)] px-2.5 text-[12px] font-medium text-white disabled:opacity-40 active:scale-[0.97] transition-transform duration-150 cursor-pointer"
                       >
                         {t.customLists.create}
                       </button>
@@ -218,7 +235,7 @@ export function BatchSelectionBar({
               data-testid="batch-delete-button"
               aria-label={t.batch.delete}
               title={t.batch.delete}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] transition-colors cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--danger)]/12 hover:text-[var(--danger)] active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
             </button>
@@ -229,7 +246,7 @@ export function BatchSelectionBar({
               type="button"
               onClick={onClearSelection}
               data-testid="batch-clear-button"
-              className="inline-flex h-8 items-center rounded-full bg-[var(--accent)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer whitespace-nowrap"
+              className="replay-primary-pill inline-flex h-8 items-center rounded-full px-3.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
             >
               {t.batch.done}
             </button>

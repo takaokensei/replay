@@ -19,8 +19,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'],
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
         manifest: {
           id: '/',
@@ -61,7 +60,7 @@ export default defineConfig(() => {
           globIgnores: ['**/assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/installer\.html/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/(cdn\.myanimelist\.net|s4\.anilist\.co|media\.kitsu\.app|shared\.fastly\.steamstatic\.com)\/.*/i,
@@ -99,6 +98,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      sourcemap: false,
+    },
     optimizeDeps: {
       include: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
     },

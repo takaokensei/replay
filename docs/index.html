@@ -6,58 +6,87 @@
     <title>REPLAY — Sua biblioteca pessoal de jogos e animes</title>
     <meta
       name="description"
-      content="REPLAY reúne sua biblioteca de jogos e lista de animes em um app rápido e elegante para Linux, Android e Web — com integração Steam, Tenrai/MyAnimeList e AniList."
+      content="REPLAY reúne sua biblioteca de jogos e lista de animes em uma experiência calma e precisa estilo Apple para Windows, macOS, Linux, Android e Web."
     />
     <meta property="og:title" content="REPLAY — Biblioteca pessoal de jogos e animes" />
     <meta
       property="og:description"
-      content="Organize jogos e animes, importe listas da Steam, MyAnimeList e AniList, acompanhe horas e episódios e explore a demo interativa."
+      content="Explore a demo interativa, conheça a interface Liquid Glass, a curadoria IA, o player cinema e instale o REPLAY no seu sistema."
     />
     <style>
       :root {
         --bg: #ffffff;
         --bg-subtle: #f5f5f7;
         --bg-elevated: #ffffff;
-        --bg-sidebar: rgba(245, 245, 247, 0.86);
-        --bg-glass: rgba(255, 255, 255, 0.78);
+        --bg-surface-2: #efeff2;
+        --bg-sidebar: rgba(245, 245, 247, 0.84);
+        --bg-glass: rgba(255, 255, 255, 0.76);
+        --bg-glass-strong: rgba(255, 255, 255, 0.88);
         --bg-hover: rgba(0, 0, 0, 0.045);
-        --border: rgba(0, 0, 0, 0.09);
-        --border-strong: rgba(0, 0, 0, 0.16);
+        --bg-active: rgba(0, 0, 0, 0.08);
+        --border: rgba(0, 0, 0, 0.085);
+        --border-strong: rgba(0, 0, 0, 0.15);
         --text: #1d1d1f;
         --text-secondary: #515154;
-        --text-tertiary: #86868b;
+        --text-tertiary: #6e6e73;
         --accent: #0071e3;
         --accent-hover: #0077ed;
         --accent-soft: rgba(0, 113, 227, 0.11);
-        --green: #248a3d;
-        --amber: #b25000;
-        --indigo: #5856d6;
+        --accent-ring: rgba(0, 113, 227, 0.32);
+        --green: #1f7a35;
+        --green-soft: rgba(31, 122, 53, 0.11);
         --red: #d70015;
-        --shadow-window: 0 28px 80px rgba(0, 0, 0, 0.12), 0 2px 10px rgba(0, 0, 0, 0.05);
-        --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.04);
+        --shadow-window: 0 32px 84px rgba(0, 0, 0, 0.11), 0 4px 16px rgba(0, 0, 0, 0.05);
+        --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.045);
+        --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.12), 0 0.5px 1px rgba(0, 0, 0, 0.08);
+        --glass-blur: 22px;
+        --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+        --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+        --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
       }
 
       html[data-theme='dark'] {
-        --bg: #0d0d0f;
-        --bg-subtle: #161619;
-        --bg-elevated: #1c1c20;
-        --bg-sidebar: rgba(26, 26, 30, 0.86);
-        --bg-glass: rgba(24, 24, 28, 0.80);
+        --bg: #111113;
+        --bg-subtle: #1c1c1e;
+        --bg-elevated: #242427;
+        --bg-surface-2: #2c2c30;
+        --bg-sidebar: rgba(28, 28, 30, 0.84);
+        --bg-glass: rgba(28, 28, 30, 0.76);
+        --bg-glass-strong: rgba(32, 32, 36, 0.9);
         --bg-hover: rgba(255, 255, 255, 0.065);
-        --border: rgba(255, 255, 255, 0.10);
+        --bg-active: rgba(255, 255, 255, 0.11);
+        --border: rgba(255, 255, 255, 0.1);
         --border-strong: rgba(255, 255, 255, 0.18);
         --text: #f5f5f7;
         --text-secondary: #a1a1a6;
-        --text-tertiary: #6e6e73;
+        --text-tertiary: #8e8e93;
         --accent: #0a84ff;
         --accent-hover: #2997ff;
         --accent-soft: rgba(10, 132, 255, 0.18);
+        --accent-ring: rgba(10, 132, 255, 0.42);
         --green: #30d158;
-        --amber: #ff9f0a;
-        --indigo: #7d7aff;
+        --green-soft: rgba(48, 209, 88, 0.16);
         --red: #ff453a;
-        --shadow-window: 0 32px 96px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
-        --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.35);
+        --shadow-window: 0 36px 96px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.07);
+        --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.34);
+        --shadow-thumb: 0 2px 6px rgba(0, 0, 0, 0.45);
+      }
+
+      html[data-reduce-transparency='true'] {
+        --bg-sidebar: var(--bg-subtle);
+        --bg-glass: var(--bg-elevated);
+        --bg-glass-strong: var(--bg-elevated);
+        --glass-blur: 0px;
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :root,
+        html[data-theme='dark'] {
+          --bg-sidebar: var(--bg-subtle);
+          --bg-glass: var(--bg-elevated);
+          --bg-glass-strong: var(--bg-elevated);
+          --glass-blur: 0px;
+        }
       }
 
       * {
@@ -72,11 +101,13 @@
 
       body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
-          Helvetica, Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI',
+          Roboto, Helvetica, Arial, sans-serif;
         background: var(--bg);
         color: var(--text);
         line-height: 1.5;
+        overflow-x: hidden;
+        transition: background-color 0.28s var(--ease-apple), color 0.28s var(--ease-apple);
       }
 
       a {
@@ -89,6 +120,11 @@
         color: inherit;
       }
 
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
       .container {
         width: 100%;
         max-width: 1120px;
@@ -96,16 +132,39 @@
         padding: 0 24px;
       }
 
-      /* 3-Zone Sticky Glass Topbar */
+      /* 3-Zone Floating Liquid Glass Topbar */
       .topbar {
         position: sticky;
         top: 0;
-        z-index: 40;
+        z-index: 50;
         height: 60px;
         background: var(--bg-glass);
-        backdrop-filter: saturate(180%) blur(20px);
-        -webkit-backdrop-filter: saturate(180%) blur(20px);
-        border-bottom: 1px solid var(--border);
+        backdrop-filter: saturate(180%) blur(var(--glass-blur));
+        -webkit-backdrop-filter: saturate(180%) blur(var(--glass-blur));
+        border-bottom: 1px solid transparent;
+        transition: border-color 0.24s ease, background-color 0.24s ease, box-shadow 0.24s ease;
+      }
+
+      .topbar.scrolled {
+        border-bottom-color: var(--border);
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.04);
+      }
+
+      html[data-theme='dark'] .topbar.scrolled {
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+      }
+
+      .scroll-progress {
+        position: absolute;
+        left: 0;
+        bottom: -1px;
+        height: 2px;
+        width: 100%;
+        background: var(--accent);
+        transform-origin: left center;
+        transform: scaleX(0);
+        opacity: 0.9;
+        pointer-events: none;
       }
 
       .topbar-inner {
@@ -123,29 +182,63 @@
         font-weight: 700;
         font-size: 16px;
         letter-spacing: -0.025em;
+        white-space: nowrap;
       }
 
       .brand-mark {
         width: 28px;
         height: 28px;
         border-radius: 8px;
-        background: linear-gradient(180deg, #2997ff 0%, #0066cc 100%);
+        background: var(--accent);
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 3px 10px rgba(0, 113, 227, 0.28);
+        box-shadow: 0 2px 8px rgba(0, 113, 227, 0.26);
+        transition: transform 0.28s var(--ease-bounce);
+      }
+
+      .brand:hover .brand-mark {
+        transform: scale(1.06);
       }
 
       .nav-links {
         display: flex;
         align-items: center;
-        gap: 24px;
+        gap: 28px;
         font-size: 13.5px;
+        font-weight: 500;
         color: var(--text-secondary);
       }
 
-      .nav-links a:hover {
+      .nav-links a {
+        position: relative;
+        padding: 4px 0;
+        white-space: nowrap;
+        transition: color 0.18s ease;
+      }
+
+      .nav-links a::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -2px;
+        height: 1.5px;
+        border-radius: 2px;
+        background: var(--accent);
+        transform: scaleX(0);
+        transform-origin: center;
+        transition: transform 0.24s var(--ease-apple);
+      }
+
+      .nav-links a:hover,
+      .nav-links a.active {
         color: var(--text);
+      }
+
+      .nav-links a:hover::after,
+      .nav-links a.active::after {
+        transform: scaleX(1);
       }
 
       .topbar-actions {
@@ -156,7 +249,7 @@
 
       .icon-btn {
         height: 32px;
-        padding: 0 10px;
+        padding: 0 11px;
         border-radius: 999px;
         border: 1px solid var(--border);
         background: transparent;
@@ -168,12 +261,19 @@
         align-items: center;
         justify-content: center;
         gap: 5px;
-        transition: background 0.15s ease, color 0.15s ease;
+        white-space: nowrap;
+        transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease,
+          transform 0.14s var(--ease-spring);
       }
 
       .icon-btn:hover {
         background: var(--bg-hover);
         color: var(--text);
+        border-color: var(--border-strong);
+      }
+
+      .icon-btn:active {
+        transform: scale(0.96);
       }
 
       .btn-primary {
@@ -190,15 +290,18 @@
         font-size: 13.5px;
         font-weight: 600;
         cursor: pointer;
-        transition: background 0.15s ease, transform 0.12s ease;
+        white-space: nowrap;
+        transition: background-color 0.18s ease, transform 0.16s var(--ease-spring),
+          box-shadow 0.2s ease;
       }
 
       .btn-primary:hover {
         background: var(--accent-hover);
+        box-shadow: 0 6px 20px rgba(0, 113, 227, 0.26);
       }
 
       .btn-primary:active {
-        transform: scale(0.98);
+        transform: scale(0.97);
       }
 
       .btn-secondary {
@@ -206,8 +309,8 @@
         align-items: center;
         justify-content: center;
         gap: 8px;
-        height: 42px;
-        padding: 0 20px;
+        height: 44px;
+        padding: 0 22px;
         border-radius: 999px;
         border: 1px solid var(--border-strong);
         background: var(--bg-elevated);
@@ -215,56 +318,106 @@
         font-size: 14.5px;
         font-weight: 500;
         cursor: pointer;
-        transition: background 0.15s ease;
+        white-space: nowrap;
+        transition: background-color 0.18s ease, border-color 0.18s ease,
+          transform 0.16s var(--ease-spring);
       }
 
       .btn-secondary:hover {
         background: var(--bg-subtle);
       }
 
+      .btn-secondary:active {
+        transform: scale(0.97);
+      }
+
       .btn-lg {
-        height: 42px;
-        padding: 0 22px;
+        height: 44px;
+        padding: 0 24px;
         font-size: 14.5px;
       }
 
-      /* Hero */
+      /* Staged Hero Entrance */
+      @keyframes fadeUp {
+        from {
+          opacity: 0;
+          transform: translateY(16px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes cardEnter {
+        from {
+          opacity: 0;
+          transform: translateY(10px) scale(0.985);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @keyframes heartPop {
+        0% { transform: scale(1); }
+        35% { transform: scale(1.3); }
+        70% { transform: scale(0.9); }
+        100% { transform: scale(1); }
+      }
+
+      @keyframes syncPulse {
+        0% { transform: scale(1); }
+        40% { transform: scale(1.06); }
+        100% { transform: scale(1); }
+      }
+
       .hero {
-        padding: 56px 0 36px;
+        padding: 64px 0 38px;
         text-align: center;
       }
 
+      .hero-stagger > * {
+        opacity: 0;
+        animation: fadeUp 0.72s var(--ease-apple) forwards;
+      }
+
+      .hero-stagger > *:nth-child(1) { animation-delay: 0.04s; }
+      .hero-stagger > *:nth-child(2) { animation-delay: 0.12s; }
+      .hero-stagger > *:nth-child(3) { animation-delay: 0.2s; }
+      .hero-stagger > *:nth-child(4) { animation-delay: 0.28s; }
+      .hero-stagger > *:nth-child(5) { animation-delay: 0.36s; }
+
       .eyebrow {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 12.5px;
+        font-size: 13px;
         font-weight: 600;
         color: var(--accent);
-        letter-spacing: 0.01em;
+        letter-spacing: -0.005em;
         margin-bottom: 14px;
       }
 
       .hero h1 {
         margin: 0 auto;
-        max-width: 18ch;
+        max-width: 20ch;
+        text-wrap: balance;
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
-        font-size: clamp(34px, 5vw, 56px);
+        font-size: clamp(36px, 5.2vw, 60px);
         font-weight: 700;
-        letter-spacing: -0.032em;
-        line-height: 1.07;
+        letter-spacing: -0.036em;
+        line-height: 1.06;
       }
 
-      .hero p {
-        margin: 18px auto 0;
-        max-width: 58ch;
-        font-size: 17px;
+      .hero p.hero-subtitle {
+        margin: 20px auto 0;
+        max-width: 56ch;
+        font-size: 17.5px;
         color: var(--text-secondary);
-        line-height: 1.55;
+        line-height: 1.56;
       }
 
       .hero-cta {
-        margin-top: 26px;
+        margin-top: 28px;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -273,14 +426,35 @@
       }
 
       .hero-meta {
-        margin-top: 16px;
-        font-size: 12.5px;
+        margin-top: 18px;
+        font-size: 13px;
         color: var(--text-tertiary);
       }
 
-      /* Interactive Demo Window */
+      /* Scroll Reveal System */
+      .reveal {
+        opacity: 0;
+        transform: translateY(20px);
+        transition: opacity 0.68s var(--ease-apple), transform 0.68s var(--ease-apple);
+      }
+
+      .reveal.in-view {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .reveal-delay-1 { transition-delay: 0.06s; }
+      .reveal-delay-2 { transition-delay: 0.12s; }
+      .reveal-delay-3 { transition-delay: 0.18s; }
+      .reveal-delay-4 { transition-delay: 0.24s; }
+
+      /* Interactive Demo Stage */
+      section[id] {
+        scroll-margin-top: 76px;
+      }
+
       .demo-section {
-        padding: 12px 0 72px;
+        padding: 10px 0 84px;
       }
 
       .demo-caption-row {
@@ -297,62 +471,104 @@
         color: var(--text-secondary);
       }
 
+      .demo-stage-wrap {
+        will-change: transform;
+        transition: transform 0.18s ease-out;
+      }
+
       .demo-window {
         position: relative;
-        border-radius: 22px;
+        border-radius: 24px;
         border: 1px solid var(--border);
         background: var(--bg);
         box-shadow: var(--shadow-window);
         overflow: hidden;
       }
 
-      .window-titlebar {
-        height: 40px;
-        padding: 0 16px;
+      /* Minimal Tahoe Stage Bar (no fake macOS traffic lights) */
+      .stage-bar {
+        height: 44px;
+        padding: 0 18px;
         background: var(--bg-subtle);
         border-bottom: 1px solid var(--border);
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 12px;
       }
 
-      .traffic-lights {
+      .stage-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text);
+        letter-spacing: -0.01em;
+      }
+
+      .stage-sub {
+        color: var(--text-tertiary);
+        font-weight: 500;
+      }
+
+      .stage-controls {
         display: flex;
         align-items: center;
         gap: 8px;
       }
 
-      .dot {
-        width: 12px;
-        height: 12px;
+      .sync-badge {
+        height: 26px;
+        padding: 0 10px;
         border-radius: 999px;
-      }
-      .dot-red { background: #ff5f57; }
-      .dot-yellow { background: #febc2e; }
-      .dot-green { background: #28c840; }
-
-      .window-title {
-        font-size: 12px;
-        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
         color: var(--text-secondary);
-        letter-spacing: -0.01em;
+        font-size: 11.5px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease,
+          transform 0.22s var(--ease-bounce);
       }
 
-      .window-spacer {
-        width: 52px;
+      .sync-badge:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .sync-badge.pop {
+        animation: syncPulse 0.34s var(--ease-bounce);
+      }
+
+      .sync-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--green);
+        transition: background-color 0.22s ease;
+      }
+
+      .sync-badge.queued .sync-dot {
+        background: var(--accent);
       }
 
       .demo-shell {
         position: relative;
         display: grid;
-        grid-template-columns: 236px 1fr;
-        min-height: 610px;
-        max-height: 670px;
+        grid-template-columns: 244px 1fr;
+        min-height: 620px;
+        max-height: 680px;
       }
 
       /* Demo Sidebar */
       .demo-sidebar {
         background: var(--bg-sidebar);
+        backdrop-filter: saturate(180%) blur(var(--glass-blur));
+        -webkit-backdrop-filter: saturate(180%) blur(var(--glass-blur));
         border-right: 1px solid var(--border);
         padding: 16px 12px;
         display: flex;
@@ -360,7 +576,9 @@
         gap: 16px;
       }
 
+      /* Animated Sliding Segmented Control */
       .segmented {
+        position: relative;
         display: grid;
         grid-template-columns: 1fr 1fr;
         padding: 3px;
@@ -369,7 +587,26 @@
         border: 1px solid var(--border);
       }
 
+      .segmented-thumb {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: calc(50% - 3px);
+        height: calc(100% - 6px);
+        border-radius: 9px;
+        background: var(--bg-elevated);
+        box-shadow: var(--shadow-thumb);
+        transition: transform 0.32s var(--ease-spring);
+        pointer-events: none;
+      }
+
+      .segmented[data-active='anime'] .segmented-thumb {
+        transform: translateX(100%);
+      }
+
       .segmented button {
+        position: relative;
+        z-index: 1;
         height: 30px;
         border: none;
         border-radius: 9px;
@@ -378,13 +615,11 @@
         font-weight: 600;
         color: var(--text-secondary);
         cursor: pointer;
-        transition: all 0.16s ease;
+        transition: color 0.2s ease;
       }
 
       .segmented button.active {
-        background: var(--bg-elevated);
         color: var(--text);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.10);
       }
 
       .sidebar-label {
@@ -415,12 +650,16 @@
         font-weight: 500;
         color: var(--text-secondary);
         cursor: pointer;
-        transition: background 0.12s ease, color 0.12s ease;
+        transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
       }
 
       .sidebar-item:hover {
         background: var(--bg-hover);
         color: var(--text);
+      }
+
+      .sidebar-item:active {
+        transform: scale(0.985);
       }
 
       .sidebar-item.active {
@@ -435,6 +674,12 @@
         opacity: 0.78;
       }
 
+      .sidebar-divider {
+        height: 1px;
+        background: var(--border);
+        margin: 2px 6px;
+      }
+
       .sidebar-footer {
         margin-top: auto;
         padding: 12px 10px 4px;
@@ -444,7 +689,7 @@
         font-variant-numeric: tabular-nums;
       }
 
-      /* Demo Main */
+      /* Demo Main Area */
       .demo-main {
         display: flex;
         flex-direction: column;
@@ -474,6 +719,9 @@
         font-size: 20px;
         font-weight: 700;
         letter-spacing: -0.025em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .demo-count {
@@ -486,27 +734,30 @@
         display: flex;
         align-items: center;
         gap: 10px;
+        flex-shrink: 0;
       }
 
       .demo-search {
         height: 34px;
-        width: 220px;
-        padding: 0 12px;
+        width: 210px;
+        padding: 0 13px;
         border-radius: 999px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
         color: var(--text);
         font-size: 13px;
-        outline: none;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease, width 0.24s var(--ease-apple);
       }
 
       .demo-search:focus {
+        outline: none;
         border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-ring);
       }
 
       .profile-trigger {
         height: 34px;
-        padding: 0 12px;
+        padding: 0 12px 0 8px;
         border-radius: 999px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
@@ -517,11 +768,17 @@
         align-items: center;
         gap: 7px;
         cursor: pointer;
-        transition: background 0.15s ease;
+        transition: background-color 0.16s ease, border-color 0.16s ease,
+          transform 0.14s var(--ease-spring);
       }
 
       .profile-trigger:hover {
         background: var(--bg-hover);
+        border-color: var(--border-strong);
+      }
+
+      .profile-trigger:active {
+        transform: scale(0.97);
       }
 
       .avatar-mini {
@@ -529,7 +786,7 @@
         height: 20px;
         border-radius: 999px;
         background: var(--accent);
-        color: #fff;
+        color: #ffffff;
         font-size: 10.5px;
         font-weight: 700;
         display: inline-flex;
@@ -540,25 +797,27 @@
       .demo-content {
         flex: 1;
         overflow-y: auto;
-        padding: 20px 22px 24px;
+        padding: 20px 22px 26px;
       }
 
       .demo-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
-        gap: 18px 16px;
+        gap: 20px 16px;
       }
 
       .media-card {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
         text-align: left;
         background: transparent;
         border: none;
         padding: 0;
         cursor: pointer;
         position: relative;
+        opacity: 0;
+        animation: cardEnter 0.42s var(--ease-apple) forwards;
       }
 
       .media-poster-wrap {
@@ -570,12 +829,12 @@
         background: var(--bg-subtle);
         border: 1px solid var(--border);
         box-shadow: var(--shadow-card);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        transition: transform 0.28s var(--ease-apple), box-shadow 0.28s var(--ease-apple);
       }
 
       .media-card:hover .media-poster-wrap {
-        transform: translateY(-2px);
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+        transform: translateY(-3px) scale(1.012);
+        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.16);
       }
 
       .media-poster {
@@ -593,18 +852,29 @@
         height: 28px;
         border-radius: 999px;
         border: 1px solid rgba(255, 255, 255, 0.24);
-        background: rgba(20, 20, 24, 0.56);
+        background: rgba(20, 20, 24, 0.58);
         backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         color: #ffffff;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
         font-size: 13px;
+        transition: transform 0.18s var(--ease-bounce), background-color 0.16s ease;
+      }
+
+      .fav-btn:hover {
+        background: rgba(20, 20, 24, 0.78);
+        transform: scale(1.08);
       }
 
       .fav-btn.is-fav {
         color: #ff453a;
+      }
+
+      .fav-btn.pop {
+        animation: heartPop 0.42s var(--ease-bounce);
       }
 
       .card-title {
@@ -642,13 +912,17 @@
         vertical-align: middle;
       }
 
-      /* Detail View inside Demo */
+      /* Detail & AI Curator Views inside Demo */
+      .detail-view {
+        animation: cardEnter 0.34s var(--ease-apple) forwards;
+      }
+
       .detail-back {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         height: 30px;
-        padding: 0 11px;
+        padding: 0 12px;
         border-radius: 999px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
@@ -656,6 +930,11 @@
         font-weight: 600;
         cursor: pointer;
         margin-bottom: 18px;
+        transition: background-color 0.16s ease, transform 0.14s ease;
+      }
+
+      .detail-back:hover {
+        background: var(--bg-hover);
       }
 
       .detail-grid {
@@ -671,7 +950,7 @@
         border-radius: 14px;
         object-fit: cover;
         border: 1px solid var(--border);
-        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.16);
       }
 
       .detail-title {
@@ -679,13 +958,14 @@
         font-size: 26px;
         font-weight: 700;
         letter-spacing: -0.025em;
+        line-height: 1.15;
       }
 
       .detail-summary {
         margin: 10px 0 16px;
         font-size: 13.5px;
         color: var(--text-secondary);
-        line-height: 1.55;
+        line-height: 1.56;
       }
 
       .detail-controls {
@@ -709,6 +989,11 @@
         background: var(--bg-subtle);
         font-size: 12.5px;
         font-weight: 600;
+        transition: background-color 0.16s ease, transform 0.14s var(--ease-spring);
+      }
+
+      button.control-chip:hover {
+        background: var(--bg-hover);
       }
 
       .stepper-btn {
@@ -719,6 +1004,15 @@
         background: var(--bg-hover);
         cursor: pointer;
         font-weight: 700;
+        transition: background-color 0.14s ease, transform 0.12s ease;
+      }
+
+      .stepper-btn:hover {
+        background: var(--bg-active);
+      }
+
+      .stepper-btn:active {
+        transform: scale(0.92);
       }
 
       .detail-panels {
@@ -743,7 +1037,7 @@
 
       .bar-row {
         display: grid;
-        grid-template-columns: 78px 1fr 44px;
+        grid-template-columns: 82px 1fr 44px;
         align-items: center;
         gap: 8px;
         margin-bottom: 7px;
@@ -761,6 +1055,7 @@
         height: 100%;
         border-radius: 999px;
         background: var(--text-tertiary);
+        transition: width 0.55s var(--ease-apple);
       }
 
       .bar-fill.active {
@@ -775,9 +1070,61 @@
         border-bottom: 1px solid var(--border);
         font-size: 12.5px;
       }
-      .trophy-row:last-child { border-bottom: none; }
+      .trophy-row:last-child {
+        border-bottom: none;
+      }
 
-      /* Right-Side Blurred Glass Profile Drawer inside Demo */
+      /* AI Curator Cards inside Demo */
+      .curator-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+        gap: 16px;
+      }
+
+      .curator-card {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        text-align: left;
+        cursor: pointer;
+        opacity: 0;
+        animation: cardEnter 0.42s var(--ease-apple) forwards;
+        transition: border-color 0.2s ease, transform 0.22s var(--ease-apple),
+          background-color 0.2s ease;
+      }
+
+      .curator-card:hover {
+        border-color: var(--border-strong);
+        background: var(--bg-elevated);
+        transform: translateY(-2px);
+      }
+
+      .curator-head {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+
+      .curator-thumb {
+        width: 48px;
+        height: 68px;
+        border-radius: 9px;
+        object-fit: cover;
+        flex-shrink: 0;
+        border: 1px solid var(--border);
+      }
+
+      .curator-foot {
+        font-size: 11.5px;
+        color: var(--text-tertiary);
+        margin-top: 14px;
+      }
+
+      /* Right-Side Glass Profile Drawer */
       .profile-backdrop {
         position: absolute;
         inset: 0;
@@ -787,7 +1134,7 @@
         -webkit-backdrop-filter: blur(6px);
         opacity: 0;
         pointer-events: none;
-        transition: opacity 0.2s ease;
+        transition: opacity 0.24s ease;
       }
 
       .profile-backdrop.open {
@@ -801,20 +1148,20 @@
         right: 10px;
         bottom: 10px;
         z-index: 25;
-        width: min(356px, calc(100% - 20px));
-        border-radius: 18px;
+        width: min(364px, calc(100% - 20px));
+        border-radius: 20px;
         border: 1px solid var(--border-strong);
-        background: var(--bg-glass);
-        backdrop-filter: saturate(190%) blur(28px);
-        -webkit-backdrop-filter: saturate(190%) blur(28px);
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.26);
+        background: var(--bg-glass-strong);
+        backdrop-filter: saturate(190%) blur(var(--glass-blur));
+        -webkit-backdrop-filter: saturate(190%) blur(var(--glass-blur));
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.26);
         padding: 18px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
         overflow-y: auto;
         transform: translateX(108%);
-        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 0.34s var(--ease-spring);
       }
 
       .profile-drawer.open {
@@ -847,7 +1194,7 @@
       }
 
       .stat-val {
-        margin-top: 4px;
+        margin-top: 3px;
         font-size: 20px;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
@@ -864,6 +1211,7 @@
         background: transparent;
         text-align: left;
         cursor: pointer;
+        transition: background-color 0.15s ease;
       }
 
       .pinned-item:hover {
@@ -880,69 +1228,201 @@
 
       /* Sections */
       .section {
-        padding: 68px 0;
+        padding: 84px 0;
         border-top: 1px solid var(--border);
       }
 
       .section-header {
         max-width: 60ch;
-        margin-bottom: 36px;
+        margin-bottom: 40px;
+      }
+
+      .section-kicker {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--accent);
+        margin-bottom: 8px;
       }
 
       .section-header h2 {
-        margin: 0 0 10px;
+        margin: 0 0 12px;
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
-        font-size: clamp(26px, 3.2vw, 36px);
+        font-size: clamp(28px, 3.6vw, 40px);
         font-weight: 700;
-        letter-spacing: -0.025em;
+        letter-spacing: -0.028em;
+        line-height: 1.1;
       }
 
       .section-header p {
         margin: 0;
-        font-size: 16px;
-        color: var(--text-secondary);
-      }
-
-      .bento-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 18px;
-      }
-
-      .bento-card {
-        border-radius: 20px;
-        border: 1px solid var(--border);
-        background: var(--bg-subtle);
-        padding: 24px;
-      }
-
-      .bento-card h3 {
-        margin: 0 0 8px;
-        font-size: 17px;
-        font-weight: 600;
-        letter-spacing: -0.015em;
-      }
-
-      .bento-card p {
-        margin: 0;
-        font-size: 14px;
+        font-size: 16.5px;
         color: var(--text-secondary);
         line-height: 1.55;
       }
 
-      /* Install Tabs */
-      .install-tabs {
+      /* Asymmetric Apple Bento Grid */
+      .bento-grid {
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: 18px;
+      }
+
+      .bento-card {
+        border-radius: 22px;
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+        padding: 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 20px;
+        transition: transform 0.3s var(--ease-apple), border-color 0.24s ease,
+          box-shadow 0.3s var(--ease-apple);
+      }
+
+      .bento-card:hover {
+        transform: translateY(-3px);
+        border-color: var(--border-strong);
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.06);
+      }
+
+      html[data-theme='dark'] .bento-card:hover {
+        box-shadow: 0 22px 48px rgba(0, 0, 0, 0.34);
+      }
+
+      .span-7 { grid-column: span 7; }
+      .span-5 { grid-column: span 5; }
+      .span-6 { grid-column: span 6; }
+      .span-4 { grid-column: span 4; }
+
+      .bento-num {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-tertiary);
+        font-variant-numeric: tabular-nums;
+        margin-bottom: 6px;
+      }
+
+      .bento-card h3 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        line-height: 1.22;
+      }
+
+      .bento-card p {
+        margin: 0;
+        font-size: 14.5px;
+        color: var(--text-secondary);
+        line-height: 1.56;
+      }
+
+      /* Mini Product Vignettes inside Marquee Bento Cards */
+      .vignette {
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .vignette-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12.5px;
+      }
+
+      .vignette-bar-track {
+        flex: 1;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--bg-hover);
+        overflow: hidden;
+      }
+
+      .vignette > .vignette-bar-track {
+        flex: none;
+        width: 100%;
+      }
+
+      .vignette-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+        transform-origin: left center;
+        transform: scaleX(0);
+        transition: transform 0.9s var(--ease-apple);
+      }
+
+      .bento-card.in-view .vignette-bar-fill {
+        transform: scaleX(1);
+      }
+
+      .capsule-preview {
         display: inline-flex;
-        flex-wrap: wrap;
+        align-items: center;
         gap: 6px;
+        padding: 5px 7px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-glass);
+        backdrop-filter: saturate(180%) blur(16px);
+        -webkit-backdrop-filter: saturate(180%) blur(16px);
+        width: fit-content;
+      }
+
+      .capsule-tab {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .capsule-tab.active {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      /* Animated Platform Installer Showcase */
+      .install-tabs-wrap {
+        position: relative;
+        display: inline-flex;
+        flex-wrap: nowrap;
+        max-width: 100%;
+        overflow-x: auto;
         padding: 4px;
         border-radius: 14px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
-        margin-bottom: 20px;
+        margin-bottom: 22px;
+        scrollbar-width: none;
+      }
+
+      .install-tabs-wrap::-webkit-scrollbar {
+        display: none;
+      }
+
+      .install-slider {
+        position: absolute;
+        top: 4px;
+        left: 0;
+        height: calc(100% - 8px);
+        border-radius: 10px;
+        background: var(--bg-elevated);
+        box-shadow: var(--shadow-thumb);
+        transition: transform 0.34s var(--ease-spring), width 0.34s var(--ease-spring);
+        pointer-events: none;
       }
 
       .install-tab {
+        position: relative;
+        z-index: 1;
         height: 36px;
         padding: 0 16px;
         border-radius: 10px;
@@ -952,24 +1432,64 @@
         font-weight: 600;
         color: var(--text-secondary);
         cursor: pointer;
+        white-space: nowrap;
+        transition: color 0.18s ease;
       }
 
       .install-tab.active {
-        background: var(--bg-elevated);
         color: var(--text);
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
       }
 
       .install-panel {
-        border-radius: 20px;
+        border-radius: 22px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
-        padding: 28px;
+        padding: 32px;
+        display: grid;
+        grid-template-columns: 1.35fr 0.9fr;
+        gap: 28px;
+        align-items: start;
+      }
+
+      .install-panel-inner {
+        animation: cardEnter 0.34s var(--ease-apple) forwards;
+      }
+
+      .install-steps {
+        margin: 18px 0 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .install-steps li {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: 14px;
+        color: var(--text-secondary);
+      }
+
+      .step-num {
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 11.5px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 1px;
       }
 
       .code-block {
-        margin: 14px 0 0;
-        padding: 14px 16px;
+        margin: 18px 0 0;
+        padding: 13px 15px;
         border-radius: 12px;
         border: 1px solid var(--border);
         background: var(--bg-elevated);
@@ -978,29 +1498,66 @@
         justify-content: space-between;
         gap: 12px;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 13px;
+        font-size: 12.5px;
         overflow-x: auto;
       }
 
       .copy-btn {
         flex-shrink: 0;
         height: 28px;
-        padding: 0 10px;
+        padding: 0 11px;
         border-radius: 8px;
         border: 1px solid var(--border);
         background: var(--bg-subtle);
+        color: var(--text);
+        font-family: inherit;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        transition: background-color 0.16s ease, border-color 0.16s ease,
+          color 0.16s ease, transform 0.14s var(--ease-bounce);
       }
 
       .copy-btn:hover {
         background: var(--bg-hover);
       }
 
+      .copy-btn.copied {
+        border-color: var(--green);
+        color: var(--green);
+        background: var(--green-soft);
+        transform: scale(1.04);
+      }
+
+      .installer-card-preview {
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        box-shadow: var(--shadow-card);
+      }
+
+      .installer-progress-track {
+        height: 6px;
+        border-radius: 999px;
+        background: var(--bg-hover);
+        overflow: hidden;
+      }
+
+      .installer-progress-fill {
+        height: 100%;
+        width: 78%;
+        border-radius: 999px;
+        background: var(--accent);
+        transition: width 0.6s var(--ease-apple);
+      }
+
       footer {
         border-top: 1px solid var(--border);
-        padding: 36px 0 48px;
+        padding: 40px 0 52px;
         font-size: 13px;
         color: var(--text-tertiary);
       }
@@ -1015,6 +1572,7 @@
 
       .footer-links {
         display: flex;
+        flex-wrap: wrap;
         gap: 20px;
       }
 
@@ -1022,25 +1580,116 @@
         color: var(--text);
       }
 
-      @media (max-width: 900px) {
-        .nav-links { display: none; }
-        .demo-shell { grid-template-columns: 1fr; max-height: none; }
-        .demo-sidebar { border-right: none; border-bottom: 1px solid var(--border); }
-        .bento-grid { grid-template-columns: 1fr; }
-        .detail-grid { grid-template-columns: 1fr; }
-        .detail-panels { grid-template-columns: 1fr; }
-        .demo-search { width: 150px; }
+      @media (max-width: 960px) {
+        .nav-links {
+          display: none;
+        }
+        .demo-shell {
+          grid-template-columns: 1fr;
+          max-height: none;
+        }
+        .demo-sidebar {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+        .span-7,
+        .span-5,
+        .span-6,
+        .span-4 {
+          grid-column: span 12;
+        }
+        .install-panel {
+          grid-template-columns: 1fr;
+          padding: 22px;
+        }
+        .detail-grid {
+          grid-template-columns: 1fr;
+        }
+        .detail-panels {
+          grid-template-columns: 1fr;
+        }
+        .demo-toolbar {
+          flex-wrap: wrap;
+        }
+        .demo-search {
+          width: 155px;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .container {
+          padding: 0 16px;
+        }
+        .hero {
+          padding: 44px 0 28px;
+        }
+        .section {
+          padding: 60px 0;
+        }
+        .topbar-actions .btn-primary {
+          padding: 0 13px;
+          font-size: 12.5px;
+        }
+        .stage-bar {
+          padding: 0 12px;
+        }
+        .stage-sub {
+          display: none;
+        }
+        .demo-toolbar {
+          padding: 12px 14px;
+        }
+        .demo-content {
+          padding: 16px 14px 20px;
+        }
+        .demo-search {
+          width: 132px;
+        }
+        .bento-card {
+          padding: 22px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+        .hero-stagger > *,
+        .reveal,
+        .media-card,
+        .curator-card,
+        .detail-view,
+        .install-panel-inner {
+          animation: none !important;
+          opacity: 1 !important;
+          transform: none !important;
+          transition: none !important;
+        }
+        .vignette-bar-fill {
+          transform: scaleX(1) !important;
+          transition: none !important;
+        }
+        .segmented-thumb,
+        .install-slider,
+        .profile-drawer,
+        .bento-card,
+        .media-poster-wrap {
+          transition: none !important;
+        }
       }
     </style>
   </head>
   <body>
-    <!-- 3-Zone Top Bar -->
-    <header class="topbar">
+    <!-- 3-Zone Floating Liquid Glass Topbar -->
+    <header class="topbar" id="topbar">
       <div class="container topbar-inner">
         <a href="#" class="brand" aria-label="REPLAY">
           <span class="brand-mark" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path d="M4.5 2.8C4.5 1.95 5.45 1.44 6.17 1.89L13.1 6.23C13.78 6.66 13.78 7.64 13.1 8.07L6.17 12.41C5.45 12.86 4.5 12.35 4.5 11.5V2.8Z" fill="white" />
+              <path
+                d="M4.5 2.8C4.5 1.95 5.45 1.44 6.17 1.89L13.1 6.23C13.78 6.66 13.78 7.64 13.1 8.07L6.17 12.41C5.45 12.86 4.5 12.35 4.5 11.5V2.8Z"
+                fill="white"
+              />
             </svg>
           </span>
           <span>REPLAY</span>
@@ -1056,27 +1705,20 @@
         <div class="topbar-actions">
           <button type="button" id="lang-toggle" class="icon-btn" aria-label="Alternar idioma">PT-BR</button>
           <button type="button" id="theme-toggle" class="icon-btn" aria-label="Alternar tema">Claro</button>
-          <a
-            href="https://github.com/takaokensei/replay/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn-primary"
-            data-i18n="navDownload"
-          >
-            Baixar
-          </a>
+          <a href="#instalar" class="btn-primary" data-i18n="navDownload">Baixar</a>
         </div>
       </div>
+      <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
     </header>
 
     <main>
       <!-- Hero -->
       <section class="hero">
-        <div class="container">
-          <div class="eyebrow">Tauri 2.0 &middot; Linux &middot; Android &middot; Web</div>
+        <div class="container hero-stagger">
+          <div class="eyebrow" data-i18n="heroEyebrow">Windows &middot; macOS &middot; Linux &middot; Android &middot; Web</div>
           <h1 data-i18n="heroTitle">Sua biblioteca pessoal, no seu ritmo.</h1>
-          <p data-i18n="heroSubtitle">
-            Reúna seus jogos e animes em uma interface limpa e veloz. Busque capas na Steam e Tenrai/MyAnimeList, importe listas do AniList e acompanhe horas, episódios e conquistas.
+          <p class="hero-subtitle" data-i18n="heroSubtitle">
+            Reúna seus jogos e animes em uma interface calma e nativa inspirada no macOS Tahoe e iOS 26. Importe da Steam, MyAnimeList e AniList, explore a curadoria IA e instale com o instalador próprio do REPLAY.
           </p>
           <div class="hero-cta">
             <a
@@ -1086,14 +1728,14 @@
               class="btn-primary btn-lg"
               data-i18n="heroDownload"
             >
-              Baixar a versão mais recente
+              Baixar REPLAY v1.2.0
             </a>
             <a href="#demo" class="btn-secondary" data-i18n="heroTryDemo">
               Explorar demo interativa
             </a>
           </div>
           <p class="hero-meta" data-i18n="heroMeta">
-            Linux (.deb) &amp; Android (.apk) disponíveis nos Releases &middot; Sem anúncios &middot; EN, JA e PT-BR
+            Instalador nativo no Windows &middot; DMG Apple Silicon &middot; Debian&nbsp;.deb &middot; EN, JA e PT-BR
           </p>
         </div>
       </section>
@@ -1101,134 +1743,246 @@
       <!-- Interactive Demo Showcase -->
       <section id="demo" class="demo-section">
         <div class="container">
-          <div class="demo-caption-row">
+          <div class="demo-caption-row reveal">
             <span class="demo-caption" data-i18n="demoHint">
-              Interaja diretamente abaixo: alterne entre Jogos e Animes, clique em um título ou abra o painel lateral de Perfil.
+              Interaja abaixo: alterne entre Jogos e Animes, abra a Curadoria IA, teste o indicador de fila offline ou abra o Perfil.
             </span>
           </div>
 
-          <div class="demo-window" role="region" aria-label="Demo interativa do REPLAY">
-            <div class="window-titlebar">
-              <div class="traffic-lights" aria-hidden="true">
-                <span class="dot dot-red"></span>
-                <span class="dot dot-yellow"></span>
-                <span class="dot dot-green"></span>
-              </div>
-              <span class="window-title">REPLAY — Interactive Demo</span>
-              <span class="window-spacer"></span>
-            </div>
-
-            <div class="demo-shell">
-              <!-- Sidebar -->
-              <aside class="demo-sidebar" aria-label="Menu da demo">
-                <div class="segmented" role="tablist" aria-label="Categoria">
-                  <button type="button" id="demo-tab-game" role="tab" aria-selected="true" class="active">Jogos</button>
-                  <button type="button" id="demo-tab-anime" role="tab" aria-selected="false">Animes</button>
+          <div class="demo-stage-wrap" id="demo-stage-wrap">
+            <div class="demo-window" role="region" aria-label="Demo interativa do REPLAY">
+              <div class="stage-bar">
+                <div class="stage-brand">
+                  <span>REPLAY</span>
+                  <span class="stage-sub" data-i18n="stageSubtitle">&middot; Demo interativa</span>
                 </div>
-
-                <div>
-                  <div class="sidebar-label" data-i18n="demoLibrary">Biblioteca</div>
-                  <div class="sidebar-list" id="demo-collections"></div>
+                <div class="stage-controls">
+                  <button
+                    type="button"
+                    id="demo-sync-badge"
+                    class="sync-badge"
+                    aria-label="Alternar estado de sincronização PostgreSQL"
+                  >
+                    <span class="sync-dot" aria-hidden="true"></span>
+                    <span id="demo-sync-label">PostgreSQL sincronizado</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="reduce-glass-toggle"
+                    class="icon-btn"
+                    aria-pressed="false"
+                    data-i18n="reduceTransparency"
+                  >
+                    Opaco
+                  </button>
                 </div>
-
-                <div class="sidebar-footer" id="demo-sidebar-footer"></div>
-              </aside>
-
-              <!-- Main Area -->
-              <div class="demo-main">
-                <div class="demo-toolbar">
-                  <div class="demo-heading-group">
-                    <h2 class="demo-heading" id="demo-view-title">Todos os jogos</h2>
-                    <span class="demo-count" id="demo-view-count">6</span>
-                  </div>
-                  <div class="demo-toolbar-right">
-                    <input
-                      type="search"
-                      id="demo-search"
-                      class="demo-search"
-                      placeholder="Buscar títulos ou estúdios..."
-                      aria-label="Buscar na demo"
-                    />
-                    <button type="button" id="demo-profile-btn" class="profile-trigger">
-                      <span class="avatar-mini" aria-hidden="true">R</span>
-                      <span data-i18n="demoViewProfile">Ver perfil</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="demo-content" id="demo-content"></div>
               </div>
 
-              <!-- Blurred Backdrop + Right Glass Profile Drawer -->
-              <div id="demo-profile-backdrop" class="profile-backdrop" aria-hidden="true"></div>
-              <aside
-                id="demo-profile-drawer"
-                class="profile-drawer"
-                aria-label="Perfil do colecionador"
-                aria-hidden="true"
-              >
-                <div class="drawer-header">
+              <div class="demo-shell">
+                <!-- Sidebar -->
+                <aside class="demo-sidebar" aria-label="Menu da demo">
+                  <div class="segmented" id="demo-segmented" data-active="game" role="tablist" aria-label="Categoria">
+                    <span class="segmented-thumb" aria-hidden="true"></span>
+                    <button type="button" id="demo-tab-game" role="tab" aria-selected="true" class="active">Jogos</button>
+                    <button type="button" id="demo-tab-anime" role="tab" aria-selected="false">Animes</button>
+                  </div>
+
                   <div>
-                    <strong style="font-size: 16px" data-i18n="profileTitle">Perfil</strong>
-                    <div style="font-size: 12px; color: var(--text-tertiary)" data-i18n="profileSubtitle">
-                      Coleção local · Demo interativa
+                    <div class="sidebar-label" data-i18n="demoLibrary">Biblioteca</div>
+                    <div class="sidebar-list" id="demo-collections"></div>
+                  </div>
+
+                  <div class="sidebar-divider"></div>
+
+                  <div>
+                    <div class="sidebar-label" data-i18n="demoDiscover">Descobrir</div>
+                    <div class="sidebar-list">
+                      <button type="button" class="sidebar-item" id="demo-curator-btn">
+                        <span data-i18n="demoCurator">Curadoria IA</span>
+                        <span class="sidebar-count">3</span>
+                      </button>
                     </div>
                   </div>
-                  <button type="button" id="demo-profile-close" class="icon-btn" aria-label="Fechar perfil">✕</button>
+
+                  <div class="sidebar-footer" id="demo-sidebar-footer"></div>
+                </aside>
+
+                <!-- Main Area -->
+                <div class="demo-main">
+                  <div class="demo-toolbar">
+                    <div class="demo-heading-group">
+                      <h2 class="demo-heading" id="demo-view-title">Todos os jogos</h2>
+                      <span class="demo-count" id="demo-view-count">6</span>
+                    </div>
+                    <div class="demo-toolbar-right">
+                      <input
+                        type="search"
+                        id="demo-search"
+                        class="demo-search"
+                        placeholder="Buscar títulos ou estúdios..."
+                        aria-label="Buscar na demo"
+                      />
+                      <button type="button" id="demo-profile-btn" class="profile-trigger">
+                        <span class="avatar-mini" aria-hidden="true">R</span>
+                        <span data-i18n="demoViewProfile">Perfil</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="demo-content" id="demo-content"></div>
                 </div>
-                <div id="demo-profile-body"></div>
-              </aside>
+
+                <!-- Blurred Backdrop + Right Glass Profile Drawer -->
+                <div id="demo-profile-backdrop" class="profile-backdrop" aria-hidden="true"></div>
+                <aside
+                  id="demo-profile-drawer"
+                  class="profile-drawer"
+                  aria-label="Perfil do colecionador"
+                  aria-hidden="true"
+                >
+                  <div class="drawer-header">
+                    <div>
+                      <strong style="font-size: 16px" data-i18n="profileTitle">Perfil</strong>
+                      <div style="font-size: 12px; color: var(--text-tertiary)" data-i18n="profileSubtitle">
+                        Coleção local &middot; Demo interativa
+                      </div>
+                    </div>
+                    <button type="button" id="demo-profile-close" class="icon-btn" aria-label="Fechar perfil">✕</button>
+                  </div>
+                  <div id="demo-profile-body"></div>
+                </aside>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Features Grid -->
+      <!-- Asymmetric Apple Bento Features -->
       <section id="recursos" class="section">
         <div class="container">
-          <div class="section-header">
+          <div class="section-header reveal">
+            <div class="section-kicker" data-i18n="featuresKicker">Experiência refinada</div>
             <h2 data-i18n="featuresTitle">Feito para deixar suas obras em primeiro plano.</h2>
             <p data-i18n="featuresSub">
-              Cada recurso foi pensado para manter o visual silencioso, rápido e nativo — seja organizando RPGs de 100 horas ou sua temporada atual de animes.
+              Superfícies neutras, navegação Liquid Glass apenas onde ajuda e micro-interações táteis em cada tela — no desktop, no celular e na TV.
             </p>
           </div>
 
           <div class="bento-grid">
-            <article class="bento-card">
-              <h3 data-i18n="f1Title">Jogos e Animes separados</h3>
-              <p data-i18n="f1Desc">
-                Alterne entre Jogos e Animes com um clique na barra lateral, mantendo status, filtros e contagem de horas ou episódios dedicados para cada catálogo.
-              </p>
+            <!-- Card 1 (7 cols): Liquid Glass & Unified Catalog -->
+            <article class="bento-card span-7 reveal">
+              <div>
+                <div class="bento-num">01</div>
+                <h3 data-i18n="f1Title">Liquid Glass inspirado no macOS Tahoe e iOS 26</h3>
+                <p data-i18n="f1Desc">
+                  Barra de navegação flutuante em cápsula, alternância instantânea entre Jogos e Animes, busca rápida estilo Spotlight e modo Reduzir transparência nativo.
+                </p>
+              </div>
+              <div class="vignette" aria-hidden="true">
+                <div class="capsule-preview">
+                  <span class="capsule-tab active" data-i18n="gamesTab">Jogos</span>
+                  <span class="capsule-tab" data-i18n="animeTab">Animes</span>
+                  <span class="capsule-tab" data-i18n="demoCurator">Curadoria IA</span>
+                  <span class="capsule-tab" data-i18n="demoViewProfile">Perfil</span>
+                </div>
+                <div class="vignette-row" style="color: var(--text-tertiary); font-size: 12px">
+                  <span data-i18n="v1FootLeft">Steam &middot; Playnite &middot; MyAnimeList &middot; AniList</span>
+                  <span>⌘K</span>
+                </div>
+              </div>
             </article>
-            <article class="bento-card">
-              <h3 data-i18n="f2Title">Steam, Tenrai/MAL &amp; AniList</h3>
-              <p data-i18n="f2Desc">
-                Busque capas oficiais e sinopses automaticamente pela Steam e pela Tenrai API, e importe sua conta pública do MyAnimeList ou AniList em segundos.
-              </p>
+
+            <!-- Card 2 (5 cols): AI Anime Curator -->
+            <article class="bento-card span-5 reveal reveal-delay-1">
+              <div>
+                <div class="bento-num">02</div>
+                <h3 data-i18n="f2Title">Curadoria IA com ficha completa no app</h3>
+                <p data-i18n="f2Desc">
+                  Receba recomendações personalizadas com base na sua biblioteca e clique em qualquer sugestão para abrir sinopse, galeria e detalhes do MyAnimeList e AniList sem sair do app.
+                </p>
+              </div>
+              <div class="vignette" aria-hidden="true">
+                <div class="vignette-row">
+                  <strong>Monster</strong>
+                  <span style="color: var(--accent); font-weight: 600">96%</span>
+                </div>
+                <div class="vignette-bar-track">
+                  <div class="vignette-bar-fill" style="width: 96%"></div>
+                </div>
+                <div style="font-size: 12px; color: var(--text-tertiary)" data-i18n="v2Foot">
+                  Baseado em Steins;Gate e Vinland Saga
+                </div>
+              </div>
             </article>
-            <article class="bento-card">
-              <h3 data-i18n="f3Title">Perfil lateral com glass blur</h3>
-              <p data-i18n="f3Desc">
-                Abra seu painel de perfil à direita com desfoque sutil no fundo para ver horas jogadas, episódios vistos, conquistas obtidas e favoritos fixados.
-              </p>
+
+            <!-- Card 3 (5 cols): PostgreSQL Sync + Offline Queue -->
+            <article class="bento-card span-5 reveal reveal-delay-1">
+              <div>
+                <div class="bento-num">03</div>
+                <h3 data-i18n="f3Title">Sincronização PostgreSQL com fila offline</h3>
+                <p data-i18n="f3Desc">
+                  Continue editando avaliações, horas e favoritos mesmo sem conexão. O indicador na barra superior anima com física de mola e envia as alterações assim que a rede volta.
+                </p>
+              </div>
+              <div class="vignette" aria-hidden="true">
+                <div class="vignette-row">
+                  <span style="display: inline-flex; align-items: center; gap: 7px; font-weight: 600">
+                    <span class="sync-dot"></span>
+                    <span data-i18n="v3SyncLabel">Cloud SQL PostgreSQL</span>
+                  </span>
+                  <span style="color: var(--green); font-weight: 600" data-i18n="v3SyncState">Ativo</span>
+                </div>
+              </div>
             </article>
-            <article class="bento-card">
-              <h3 data-i18n="f4Title">Conquistas e gráficos reais</h3>
-              <p data-i18n="f4Desc">
-                Visualize troféus importados da Steam, PSN ou Xbox e compare o total de horas por plataforma diretamente no painel de detalhes de cada jogo.
-              </p>
+
+            <!-- Card 4 (7 cols): Genre Playtime Charts & Achievements -->
+            <article class="bento-card span-7 reveal reveal-delay-2">
+              <div>
+                <div class="bento-num">04</div>
+                <h3 data-i18n="f4Title">Horas por gênero, conquistas e diário de sessões</h3>
+                <p data-i18n="f4Desc">
+                  Acompanhe no Perfil o total de horas agrupado por gênero com gráficos interativos, compare tempo entre plataformas e visualize troféus importados da Steam, PSN e Xbox.
+                </p>
+              </div>
+              <div class="vignette" aria-hidden="true">
+                <div class="vignette-row">
+                  <span style="width: 72px; color: var(--text-secondary)">RPG</span>
+                  <div class="vignette-bar-track"><div class="vignette-bar-fill" style="width: 92%"></div></div>
+                  <span style="font-variant-numeric: tabular-nums; font-weight: 600">154 h</span>
+                </div>
+                <div class="vignette-row">
+                  <span style="width: 72px; color: var(--text-secondary)">Estratégia</span>
+                  <div class="vignette-bar-track"><div class="vignette-bar-fill" style="width: 56%"></div></div>
+                  <span style="font-variant-numeric: tabular-nums; font-weight: 600">51 h</span>
+                </div>
+                <div class="vignette-row">
+                  <span style="width: 72px; color: var(--text-secondary)">Roguelike</span>
+                  <div class="vignette-bar-track"><div class="vignette-bar-fill" style="width: 44%"></div></div>
+                  <span style="font-variant-numeric: tabular-nums; font-weight: 600">42 h</span>
+                </div>
+              </div>
             </article>
-            <article class="bento-card">
-              <h3 data-i18n="f5Title">App nativo com Tauri 2.0</h3>
-              <p data-i18n="f5Desc">
-                Binário leve para Linux e Android, barra de título personalizada no desktop e verificador de atualizações automáticas exclusivo da versão instalada.
-              </p>
+
+            <!-- Card 5 (6 cols): Native Custom Installer -->
+            <article class="bento-card span-6 reveal reveal-delay-2">
+              <div>
+                <div class="bento-num">05</div>
+                <h3 data-i18n="f5Title">Instalador nativo feito para o REPLAY</h3>
+                <p data-i18n="f5Desc">
+                  No Windows, dispense assistentes MSI genéricos: o instalador próprio do REPLAY oferece uma instalação guiada, limpa e rápida, acompanhada de pacotes nativos para macOS e Linux.
+                </p>
+              </div>
             </article>
-            <article class="bento-card">
-              <h3 data-i18n="f6Title">English, 日本語 e Português</h3>
-              <p data-i18n="f6Desc">
-                Troque o idioma instantaneamente no menu de preferências, alterne entre modo claro ou escuro e ative Reduzir transparência quando preferir.
-              </p>
+
+            <!-- Card 6 (6 cols): Drive Cinema & Android TV -->
+            <article class="bento-card span-6 reveal reveal-delay-3">
+              <div>
+                <div class="bento-num">06</div>
+                <h3 data-i18n="f6Title">Modo Cinema, Android TV e três idiomas</h3>
+                <p data-i18n="f6Desc">
+                  Reproduza vídeos do Google Drive com legendas em tela cheia, navegue pelo controle na Android TV e alterne instantaneamente entre English, 日本語 e Português (Brasil).
+                </p>
+              </div>
             </article>
           </div>
         </div>
@@ -1237,37 +1991,47 @@
       <!-- Installation Guide -->
       <section id="instalar" class="section">
         <div class="container">
-          <div class="section-header">
-            <h2 data-i18n="installTitle">Instalação rápida</h2>
+          <div class="section-header reveal">
+            <div class="section-kicker" data-i18n="installKicker">Comece em segundos</div>
+            <h2 data-i18n="installTitle">Como instalar o REPLAY</h2>
             <p data-i18n="installSub">
-              Baixe o pacote pronto para sua plataforma nos GitHub Releases ou compile localmente com Bun, Node.js 24+ e Rust.
+              Escolha seu sistema operacional para baixar o instalador nativo oficial nos GitHub Releases ou compilar localmente.
             </p>
           </div>
 
-          <div class="install-tabs" role="tablist" aria-label="Plataforma de instalação">
-            <button type="button" class="install-tab active" data-install-tab="linux">Linux (.deb)</button>
-            <button type="button" class="install-tab" data-install-tab="android">Android (.apk)</button>
-            <button type="button" class="install-tab" data-install-tab="dev">Desenvolvimento</button>
+          <div class="install-tabs-wrap reveal" id="install-tabs" role="tablist" aria-label="Plataforma de instalação">
+            <span class="install-slider" id="install-slider" aria-hidden="true"></span>
+            <button type="button" class="install-tab active" role="tab" aria-selected="true" data-install-tab="windows">Windows</button>
+            <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-tab="macos">macOS</button>
+            <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-tab="linux">Linux</button>
+            <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-tab="android">Android / TV</button>
+            <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-tab="dev" data-i18n="tabDev">Código-fonte</button>
           </div>
 
-          <div class="install-panel" id="install-panel"></div>
+          <div class="install-panel reveal" id="install-panel" role="tabpanel"></div>
         </div>
       </section>
     </main>
 
     <footer>
       <div class="container footer-inner">
-        <span>REPLAY &middot; Todos os direitos reservados</span>
+        <span data-i18n="footerCopy">REPLAY &middot; Todos os direitos reservados</span>
         <div class="footer-links">
-          <a href="https://github.com/takaokensei/replay" target="_blank" rel="noopener noreferrer">Repositório</a>
-          <a href="https://github.com/takaokensei/replay/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
-          <a href="https://github.com/takaokensei/replay/issues" target="_blank" rel="noopener noreferrer">Reportar problema</a>
+          <a href="https://github.com/takaokensei/replay" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Repositório</a>
+          <a href="https://github.com/takaokensei/replay/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Lançamentos</a>
+          <a href="https://github.com/takaokensei/replay/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">Reportar problema</a>
         </div>
       </div>
     </footer>
 
     <script>
       (function () {
+        const FALLBACK_POSTER =
+          'data:image/svg+xml;charset=UTF-8,' +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450"><rect width="300" height="450" fill="#242427"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#8e8e93" font-family="-apple-system,sans-serif" font-size="22" font-weight="600">REPLAY</text></svg>'
+          );
+
         const ITEMS = [
           {
             id: 1,
@@ -1282,11 +2046,15 @@
             hours: 118,
             favorite: true,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1245620/library_600x900_2x.jpg',
-            summary: 'Exploração livre pelas Terras Intermédias com direção de arte monumental e combate preciso.',
+            summary: {
+              'pt-BR': 'Exploração livre pelas Terras Intermédias com direção de arte monumental e combate preciso.',
+              en: 'Open exploration across the Lands Between with monumental art direction and deliberate combat.',
+              ja: '狭間の地を自由に探索し、壮大なアートと緻密な戦闘を楽しめるアクションRPG。',
+            },
             achievements: [
-              { title: 'Elden Ring', tier: 'Platina · PSN', rarity: '9.8%' },
-              { title: 'Shardbearer Malenia', tier: 'Ouro · PSN', rarity: '34.6%' },
-              { title: 'Shardbearer Morgott', tier: 'Prata · PSN', rarity: '52.1%' },
+              { title: 'Elden Ring', tier: 'Platinum · PSN', rarity: '9.8%' },
+              { title: 'Shardbearer Malenia', tier: 'Gold · PSN', rarity: '34.6%' },
+              { title: 'Shardbearer Morgott', tier: 'Silver · PSN', rarity: '52.1%' },
             ],
           },
           {
@@ -1302,10 +2070,14 @@
             hours: 42,
             favorite: true,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145350/library_600x900_2x.jpg',
-            summary: 'Ação ágil no submundo com Melinoë, feitiçaria tática e diálogos inéditos a cada tentativa.',
+            summary: {
+              'pt-BR': 'Ação ágil no submundo com Melinoë, feitiçaria tática e diálogos inéditos a cada tentativa.',
+              en: 'Swift underworld combat with Melinoë, tactical magick, and fresh dialogue on every run.',
+              ja: 'メリノエとともに冥界を駆け抜け、魔術と戦術で挑む高速ローグライク。',
+            },
             achievements: [
-              { title: 'Death to Chronos', tier: 'Ouro · Steam', rarity: '18.4%' },
-              { title: 'Master of Arcana', tier: 'Prata · Steam', rarity: '27.2%' },
+              { title: 'Death to Chronos', tier: 'Gold · Steam', rarity: '18.4%' },
+              { title: 'Master of Arcana', tier: 'Silver · Steam', rarity: '27.2%' },
             ],
           },
           {
@@ -1314,14 +2086,18 @@
             title: 'Hollow Knight: Silksong',
             developer: 'Team Cherry',
             platform: 'Nintendo Switch',
-            genre: 'Ação',
+            genre: 'Action',
             year: 2025,
             status: 'playing',
             rating: 5,
             hours: 19,
             favorite: true,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1030300/library_600x900_2x.jpg',
-            summary: 'Ascensão acrobática por Pharloom com movimentação fluida e chefes precisos.',
+            summary: {
+              'pt-BR': 'Ascensão acrobática por Pharloom com movimentação fluida e chefes precisos.',
+              en: 'Acrobatic ascent through Pharloom with fluid movement and razor-sharp boss encounters.',
+              ja: 'ファールームを舞台に、軽快なアクションと緻密なボス戦を描く続編。',
+            },
             achievements: [],
           },
           {
@@ -1330,14 +2106,18 @@
             title: 'Celeste',
             developer: 'Maddy Makes Games',
             platform: 'Steam Deck',
-            genre: 'Plataforma',
+            genre: 'Platformer',
             year: 2018,
             status: 'completed',
             rating: 5,
             hours: 28,
             favorite: true,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/504230/library_600x900_2x.jpg',
-            summary: 'Plataforma de precisão com narrativa acolhedora e trilha memorável.',
+            summary: {
+              'pt-BR': 'Plataforma de precisão com narrativa acolhedora e trilha inesquecível.',
+              en: 'Precision platforming paired with a heartfelt story and an unforgettable soundtrack.',
+              ja: '緻密な操作感と心温まる物語、印象的な音楽が調和するプラットフォームゲーム。',
+            },
             achievements: [],
           },
           {
@@ -1346,14 +2126,18 @@
             title: 'Balatro',
             developer: 'LocalThunk',
             platform: 'Steam Deck',
-            genre: 'Estratégia',
+            genre: 'Strategy',
             year: 2024,
             status: 'playing',
             rating: 4,
             hours: 51,
             favorite: false,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2379780/library_600x900_2x.jpg',
-            summary: 'Deckbuilder roguelike hipnótico baseado em combinações de cartas e curingas sinérgicos.',
+            summary: {
+              'pt-BR': 'Deckbuilder roguelike hipnótico baseado em combinações de cartas e curingas sinérgicos.',
+              en: 'Hypnotic poker-inspired roguelike deckbuilder powered by synergistic jokers.',
+              ja: 'ジョーカーのシナジーで爆発的なスコアを狙う中毒性の高いデッキ構築ローグライク。',
+            },
             achievements: [],
           },
           {
@@ -1369,7 +2153,11 @@
             hours: 36,
             favorite: true,
             cover: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/632470/library_600x900_2x.jpg',
-            summary: 'RPG narrativo investigativo com diálogos brilhantes e pintura impressionista.',
+            summary: {
+              'pt-BR': 'RPG narrativo investigativo com diálogos brilhantes e pintura impressionista.',
+              en: 'Investigative narrative RPG with extraordinary writing and painterly art direction.',
+              ja: '圧巻のテキスト量と絵画的なビジュアルで描かれる推理ナラティブRPG。',
+            },
             achievements: [],
           },
           {
@@ -1378,7 +2166,7 @@
             title: 'Sousou no Frieren',
             developer: 'Madhouse',
             platform: 'Crunchyroll',
-            genre: 'Fantasia',
+            genre: 'Fantasy',
             year: 2023,
             status: 'completed',
             rating: 5,
@@ -1387,7 +2175,11 @@
             totalEpisodes: 28,
             favorite: true,
             cover: 'https://cdn.myanimelist.net/images/anime/1015/138006l.jpg',
-            summary: 'Após a derrota do Rei Demônio, a maga elfa Frieren embarca em uma jornada serena para compreender o tempo e os laços humanos.',
+            summary: {
+              'pt-BR': 'Após a derrota do Rei Demônio, a maga elfa Frieren embarca em uma jornada serena para compreender o tempo e os laços humanos.',
+              en: 'After defeating the Demon King, elven mage Frieren sets out on a quiet journey to understand time and human bonds.',
+              ja: '魔王討伐後の世界を旅しながら、時間と人との絆を見つめ直すエルフの魔法使いフリーレンの物語。',
+            },
             achievements: [],
           },
           {
@@ -1396,7 +2188,7 @@
             title: 'Steins;Gate',
             developer: 'White Fox',
             platform: 'Crunchyroll',
-            genre: 'Ficção Científica',
+            genre: 'Sci-Fi',
             year: 2011,
             status: 'completed',
             rating: 5,
@@ -1405,7 +2197,11 @@
             totalEpisodes: 24,
             favorite: true,
             cover: 'https://cdn.myanimelist.net/images/anime/1935/127974l.jpg',
-            summary: 'Um cientista excêntrico descobre como enviar mensagens ao passado e precisa lidar com o peso das linhas do tempo.',
+            summary: {
+              'pt-BR': 'Um cientista excêntrico descobre como enviar mensagens ao passado e precisa lidar com o peso das linhas do tempo.',
+              en: 'An eccentric scientist discovers how to send messages into the past and confronts the cost of altering timelines.',
+              ja: '過去へメールを送る装置を偶然発明した青年が、世界線の選択と向き合うSFサスペンス。',
+            },
             achievements: [],
           },
           {
@@ -1414,7 +2210,7 @@
             title: 'Vinland Saga',
             developer: 'Wit Studio',
             platform: 'Netflix',
-            genre: 'Ação',
+            genre: 'Action',
             year: 2019,
             status: 'playing',
             rating: 5,
@@ -1423,7 +2219,11 @@
             totalEpisodes: 24,
             favorite: true,
             cover: 'https://cdn.myanimelist.net/images/anime/1500/103005l.jpg',
-            summary: 'Criado sob o código guerreiro viking, o jovem Thorfinn busca vingança em uma jornada brutal pela Europa medieval.',
+            summary: {
+              'pt-BR': 'Criado sob o código guerreiro viking, o jovem Thorfinn busca sentido em uma jornada pela Europa medieval.',
+              en: 'Raised in the Viking age, young Thorfinn seeks purpose across a brutal medieval Europe.',
+              ja: 'ヴァイキングの時代に生きる少年トルフィンが、復讐と真の戦士の姿を追い求める物語。',
+            },
             achievements: [],
           },
           {
@@ -1432,7 +2232,7 @@
             title: 'Dungeon Meshi',
             developer: 'Trigger',
             platform: 'Netflix',
-            genre: 'Aventura',
+            genre: 'Adventure',
             year: 2024,
             status: 'wishlist',
             rating: null,
@@ -1441,8 +2241,60 @@
             totalEpisodes: 24,
             favorite: false,
             cover: 'https://cdn.myanimelist.net/images/anime/1711/142478l.jpg',
-            summary: 'Para resgatar sua irmã nas profundezas de uma masmorra, Laios e seu grupo decidem sobreviver cozinhando os monstros do caminho.',
+            summary: {
+              'pt-BR': 'Para resgatar sua irmã nas profundezas de uma masmorra, Laios e seu grupo decidem sobreviver cozinhando os monstros do caminho.',
+              en: 'To rescue his sister deep inside a dungeon, Laios and his party survive by cooking the monsters along the way.',
+              ja: '妹を救うため迷宮に挑むライオス一行が、魔物を料理しながら踏破を目指すファンタジー。',
+            },
             achievements: [],
+          },
+        ];
+
+        const CURATOR_PICKS = [
+          {
+            id: 901,
+            title: 'Monster',
+            studio: 'Madhouse',
+            year: 2004,
+            episodes: 74,
+            score: '8.89',
+            match: '96%',
+            cover: 'https://cdn.myanimelist.net/images/anime/10/18793l.jpg',
+            reason: {
+              'pt-BR': 'Combina com o ritmo investigativo de Disco Elysium e a tensão narrativa de Steins;Gate.',
+              en: 'Matches Disco Elysium’s investigative pacing and Steins;Gate’s psychological tension.',
+              ja: '『Disco Elysium』の推理性と『Steins;Gate』の緊張感に通じる重厚な物語。',
+            },
+          },
+          {
+            id: 902,
+            title: 'Mushishi',
+            studio: 'Artland',
+            year: 2005,
+            episodes: 26,
+            score: '8.66',
+            match: '94%',
+            cover: 'https://cdn.myanimelist.net/images/anime/2/73862l.jpg',
+            reason: {
+              'pt-BR': 'Atmosfera contemplativa e episódios autocontidos na mesma linha serena de Sousou no Frieren.',
+              en: 'Contemplative pacing and quiet wonder echoing Sousou no Frieren.',
+              ja: '『葬送のフリーレン』のような静謐な余韻と旅情を味わえる名作。',
+            },
+          },
+          {
+            id: 903,
+            title: 'Pluto',
+            studio: 'Studio M2',
+            year: 2023,
+            episodes: 8,
+            score: '8.47',
+            match: '91%',
+            cover: 'https://cdn.myanimelist.net/images/anime/1640/138800l.jpg',
+            reason: {
+              'pt-BR': 'Mistério sci-fi adulto com produção cinematográfica em 8 episódios longos.',
+              en: 'Mature sci-fi mystery told across eight cinematic feature-length episodes.',
+              ja: '映画的な演出で描かれる重厚なSFミステリー（全8話）。',
+            },
           },
         ];
 
@@ -1455,28 +2307,172 @@
             navFeatures: 'Recursos',
             navInstall: 'Instalar',
             navDownload: 'Baixar',
+            heroEyebrow: 'Windows · macOS · Linux · Android · Web',
             heroTitle: 'Sua biblioteca pessoal, no seu ritmo.',
-            heroSubtitle: 'Reúna seus jogos e animes em uma interface limpa e veloz. Busque capas na Steam e Tenrai/MyAnimeList, importe listas do AniList e acompanhe horas, episódios e conquistas.',
-            heroDownload: 'Baixar a versão mais recente',
+            heroSubtitle:
+              'Reúna seus jogos e animes em uma interface calma e nativa inspirada no macOS Tahoe e iOS 26. Importe da Steam, MyAnimeList e AniList, explore a curadoria IA e instale com o instalador próprio do REPLAY.',
+            heroDownload: 'Baixar REPLAY v1.2.0',
             heroTryDemo: 'Explorar demo interativa',
-            heroMeta: 'Linux (.deb) & Android (.apk) disponíveis nos Releases · Sem anúncios · EN, JA e PT-BR',
-            demoHint: 'Interaja diretamente abaixo: alterne entre Jogos e Animes, clique em um título ou abra o painel lateral de Perfil.',
+            heroMeta: 'Instalador nativo no Windows · DMG Apple Silicon · Debian\u00A0.deb · EN, JA e PT-BR',
+            demoHint:
+              'Interaja abaixo: alterne entre Jogos e Animes, abra a Curadoria IA, teste o indicador de fila offline ou abra o Perfil.',
+            stageSubtitle: '· Demo interativa',
+            reduceTransparency: 'Opaco',
+            reduceTransparencyOn: 'Opaco ativo',
+            syncSynced: 'PostgreSQL sincronizado',
+            syncQueued: 'Fila offline · 2 pendentes',
             demoLibrary: 'Biblioteca',
-            demoViewProfile: 'Ver perfil',
+            demoDiscover: 'Descobrir',
+            demoCurator: 'Curadoria IA',
+            demoViewProfile: 'Perfil',
             profileTitle: 'Perfil',
             profileSubtitle: 'Coleção local · Demo interativa',
             gamesTab: 'Jogos',
             animeTab: 'Animes',
             searchPlaceholder: 'Buscar títulos ou estúdios...',
             back: 'Voltar para biblioteca',
+            emptySearch: 'Nenhum título encontrado para esse filtro.',
+            curatorTitle: 'Curadoria IA',
+            curatorNote:
+              'Sugestões geradas por IA com base na sua biblioteca e nos catálogos do MyAnimeList e AniList · Podem conter imprecisões.',
+            curatorInspect: 'Ver detalhes',
+            curatorMatch: 'compatibilidade',
+            episodesLabel: 'Episódios',
+            hoursLabel: 'Horas',
+            ratingLabel: 'Nota',
+            favActive: '♥ Favorito',
+            favInactive: '♡ Favoritar',
+            timeByPlatform: 'Tempo por plataforma',
+            timeByGenre: 'Horas por gênero',
+            achievementsTitle: 'Conquistas & Troféus',
+            infoTitle: 'Informações do catálogo',
+            studioLabel: 'Estúdio',
+            devLabel: 'Desenvolvedora',
+            serviceLabel: 'Serviço',
+            platformLabel: 'Plataforma',
+            genreLabel: 'Gênero',
+            statGames: 'Jogos',
+            statAnime: 'Animes',
+            statHours: 'Horas jogadas',
+            statEpisodes: 'Episódios vistos',
+            statTrophies: 'Conquistas importadas',
+            statFavorites: 'Favoritos',
+            pinnedTitle: 'Favoritos em destaque',
+            featuresKicker: 'Experiência refinada',
             featuresTitle: 'Feito para deixar suas obras em primeiro plano.',
-            featuresSub: 'Cada recurso foi pensado para manter o visual silencioso, rápido e nativo — seja organizando RPGs de 100 horas ou sua temporada atual de animes.',
-            installTitle: 'Instalação rápida',
-            installSub: 'Baixe o pacote pronto para sua plataforma nos GitHub Releases ou compile localmente com Bun, Node.js 24+ e Rust.',
+            featuresSub:
+              'Superfícies neutras, navegação Liquid Glass apenas onde ajuda e micro-interações táteis em cada tela — no desktop, no celular e na TV.',
+            f1Title: 'Liquid Glass inspirado no macOS Tahoe e iOS 26',
+            f1Desc:
+              'Barra de navegação flutuante em cápsula, alternância instantânea entre Jogos e Animes, busca rápida estilo Spotlight e modo Reduzir transparência nativo.',
+            v1FootLeft: 'Steam · Playnite · MyAnimeList · AniList',
+            f2Title: 'Curadoria IA com ficha completa no app',
+            f2Desc:
+              'Receba recomendações personalizadas com base na sua biblioteca e clique em qualquer sugestão para abrir sinopse, galeria e detalhes do MyAnimeList e AniList sem sair do app.',
+            v2Foot: 'Baseado em Steins;Gate e Vinland Saga',
+            f3Title: 'Sincronização PostgreSQL com fila offline',
+            f3Desc:
+              'Continue editando avaliações, horas e favoritos mesmo sem conexão. O indicador na barra superior anima com física de mola e envia as alterações assim que a rede volta.',
+            v3SyncLabel: 'Cloud SQL PostgreSQL',
+            v3SyncState: 'Ativo',
+            f4Title: 'Horas por gênero, conquistas e diário de sessões',
+            f4Desc:
+              'Acompanhe no Perfil o total de horas agrupado por gênero com gráficos interativos, compare tempo entre plataformas e visualize troféus importados da Steam, PSN e Xbox.',
+            f5Title: 'Instalador nativo feito para o REPLAY',
+            f5Desc:
+              'No Windows, dispense assistentes MSI genéricos: o instalador próprio do REPLAY oferece uma instalação guiada, limpa e rápida, acompanhada de pacotes nativos para macOS e Linux.',
+            f6Title: 'Modo Cinema, Android TV e três idiomas',
+            f6Desc:
+              'Reproduza vídeos do Google Drive com legendas em tela cheia, navegue pelo controle na Android TV e alterne instantaneamente entre English, 日本語 e Português (Brasil).',
+            installKicker: 'Comece em segundos',
+            installTitle: 'Como instalar o REPLAY',
+            installSub:
+              'Escolha seu sistema operacional para baixar o instalador nativo oficial nos GitHub Releases ou compilar localmente.',
+            tabDev: 'Código-fonte',
+            copyLabel: 'Copiar',
+            copiedLabel: 'Copiado ✓',
+            openReleases: 'Abrir GitHub Releases',
+            footerCopy: 'REPLAY · Todos os direitos reservados',
+            footerRepo: 'Repositório',
+            footerReleases: 'Lançamentos',
+            footerIssues: 'Reportar problema',
             collectionsGame: { all: 'Todos os jogos', favorites: 'Favoritos', playing: 'Jogando', completed: 'Zerado', wishlist: 'Quero jogar' },
             collectionsAnime: { all: 'Todos os animes', favorites: 'Favoritos', playing: 'Assistindo', completed: 'Concluído', wishlist: 'Quero assistir' },
             statusGame: { playing: 'Jogando', completed: 'Zerado', wishlist: 'Na fila' },
             statusAnime: { playing: 'Assistindo', completed: 'Concluído', wishlist: 'Na lista' },
+            genres: { RPG: 'RPG', Roguelike: 'Roguelike', Action: 'Ação', Platformer: 'Plataforma', Strategy: 'Estratégia', Fantasy: 'Fantasia', 'Sci-Fi': 'Ficção Científica', Adventure: 'Aventura' },
+            install: {
+              windows: {
+                title: 'Instalador Nativo REPLAY (Windows x64)',
+                desc: 'Instalador próprio construído em Tauri + Rust com visual nativo do REPLAY — sem assistentes MSI genéricos.',
+                steps: [
+                  'Baixe REPLAY_1.2.0_x64-installer.exe na página de Releases.',
+                  'Abra o instalador e escolha atalho na Área de Trabalho e Menu Iniciar.',
+                  'Clique em Instalar e abra o REPLAY diretamente ao concluir.',
+                ],
+                cmd: 'Start-Process .\\REPLAY_1.2.0_x64-installer.exe',
+                note: 'Também inclui o atualizador NSIS oficial para atualizações automáticas dentro do app.',
+                previewTitle: 'REPLAY Installer',
+                previewSub: 'Instalando REPLAY v1.2.0 em AppData\\Local\\REPLAY',
+                previewMeta: 'Instalação silenciosa · Sem privilégios de administrador',
+              },
+              macos: {
+                title: 'macOS Apple Silicon (.dmg)',
+                desc: 'Imagem de disco ARM64 otimizada para Macs com chip Apple Silicon.',
+                steps: [
+                  'Baixe o arquivo .dmg ARM64 nos GitHub Releases.',
+                  'Arraste REPLAY.app para a pasta Aplicativos.',
+                  'No primeiro acesso, clique com o botão direito e escolha Abrir se o Gatekeeper solicitar.',
+                ],
+                cmd: 'xattr -dr com.apple.quarantine /Applications/REPLAY.app',
+                note: 'O build atual não possui assinatura/notarização da Apple; execute o comando acima apenas se confiar no pacote oficial do repositório.',
+                previewTitle: 'REPLAY.dmg · ARM64',
+                previewSub: 'Pronto para macOS Tahoe e Sonoma+',
+                previewMeta: 'Liquid Glass · Atalhos nativos ⌘K',
+              },
+              linux: {
+                title: 'Linux x86_64 (.deb ou script sem sudo)',
+                desc: 'Instale via pacote Debian oficial ou use o script local para AppImage/binário em ~/.local.',
+                steps: [
+                  'Baixe REPLAY_1.2.0_amd64.deb na página de Releases.',
+                  'Execute o comando apt abaixo para instalar dependências e o ícone do sistema.',
+                  'Opcional: use ./scripts/install-linux.sh para instalar sem sudo em ~/.local.',
+                ],
+                cmd: 'sudo apt install ./REPLAY_1.2.0_amd64.deb',
+                note: 'Inclui atualizador desktop integrado e suporte completo a WebKitGTK.',
+                previewTitle: 'Debian & AppImage',
+                previewSub: 'REPLAY_1.2.0_amd64.deb · x86_64',
+                previewMeta: 'Atalho FreeDesktop · Zero anúncios',
+              },
+              android: {
+                title: 'Android & Android TV ARM64 (.apk)',
+                desc: 'APKs ARM64 dedicados para celular (interface iOS/mobile touch) e TV (Leanback com controle remoto e gamepad).',
+                steps: [
+                  'Baixe replay-android-arm64-debug.apk ou replay-android-tv-arm64-debug.apk.',
+                  'Permita instalação de fontes desconhecidas ou envie via ADB.',
+                  'Na Android TV, o banner Leanback aparece automaticamente no launcher.',
+                ],
+                cmd: 'adb install replay-android-arm64-debug.apk',
+                note: 'Os APKs distribuídos nos Releases são builds debug para sideload e testes (não assinados para Google Play).',
+                previewTitle: 'Mobile & Leanback TV',
+                previewSub: 'ARM64 · Navegação touch e D-pad',
+                previewMeta: 'Barra flutuante · Modo Cinema',
+              },
+              dev: {
+                title: 'Compilar localmente (Bun + Tauri 2 + Rust)',
+                desc: 'Requisitos: Node.js 24+, Bun 1.4.5+ e Rust/Cargo para o app desktop e o instalador nativo.',
+                steps: [
+                  'Clone o repositório e instale as dependências travadas com Bun.',
+                  'Execute npm run dev para web/API ou npm run tauri:dev para desktop.',
+                  'Use npm run build:installer para compilar a interface do instalador próprio.',
+                ],
+                cmd: 'git clone https://github.com/takaokensei/replay.git && cd replay && bun install --frozen-lockfile && npm run tauri:dev',
+                note: 'Para empacotar no Linux: CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb',
+                previewTitle: 'Ambiente de desenvolvimento',
+                previewSub: 'React 19 · TypeScript · Tailwind v4 · Tauri 2',
+                previewMeta: '150+ testes unitários automatizados',
+              },
+            },
           },
           en: {
             code: 'EN',
@@ -1486,28 +2482,172 @@
             navFeatures: 'Features',
             navInstall: 'Install',
             navDownload: 'Download',
+            heroEyebrow: 'Windows · macOS · Linux · Android · Web',
             heroTitle: 'Your personal library, at your own pace.',
-            heroSubtitle: 'Bring your games and anime together in a fast, quiet native interface. Search Steam and Tenrai/MyAnimeList covers, import AniList accounts, and track hours, episodes, and trophies.',
-            heroDownload: 'Download latest release',
-            heroTryDemo: 'Try interactive demo',
-            heroMeta: 'Linux (.deb) & Android (.apk) on GitHub Releases · No ads · EN, JA & PT-BR',
-            demoHint: 'Try it live below: switch between Games and Anime, open any title, or open the blurred Profile drawer.',
+            heroSubtitle:
+              'Bring your games and anime together in a calm native experience inspired by macOS Tahoe and iOS 26. Import from Steam, MyAnimeList, and AniList, explore the AI Curator, and install with REPLAY’s native installer.',
+            heroDownload: 'Download REPLAY v1.2.0',
+            heroTryDemo: 'Explore interactive demo',
+            heroMeta: 'Native Windows installer · Apple Silicon DMG · Debian .deb · EN, JA & PT-BR',
+            demoHint:
+              'Try it live below: switch between Games and Anime, open AI Curator, toggle the offline sync queue badge, or open Profile.',
+            stageSubtitle: '· Interactive Demo',
+            reduceTransparency: 'Opaque',
+            reduceTransparencyOn: 'Opaque on',
+            syncSynced: 'PostgreSQL synced',
+            syncQueued: 'Offline queue · 2 pending',
             demoLibrary: 'Library',
-            demoViewProfile: 'View Profile',
+            demoDiscover: 'Discover',
+            demoCurator: 'AI Curator',
+            demoViewProfile: 'Profile',
             profileTitle: 'Profile',
-            profileSubtitle: 'Local collector · Interactive demo',
+            profileSubtitle: 'Local collection · Interactive demo',
             gamesTab: 'Games',
             animeTab: 'Anime',
             searchPlaceholder: 'Search titles or studios...',
             back: 'Back to library',
+            emptySearch: 'No titles match this filter.',
+            curatorTitle: 'AI Curator',
+            curatorNote:
+              'AI suggestions tailored to your library using MyAnimeList and AniList catalogs · May contain inaccuracies.',
+            curatorInspect: 'View details',
+            curatorMatch: 'match',
+            episodesLabel: 'Episodes',
+            hoursLabel: 'Hours',
+            ratingLabel: 'Rating',
+            favActive: '♥ Favorited',
+            favInactive: '♡ Favorite',
+            timeByPlatform: 'Time by platform',
+            timeByGenre: 'Hours by genre',
+            achievementsTitle: 'Achievements & Trophies',
+            infoTitle: 'Catalog details',
+            studioLabel: 'Studio',
+            devLabel: 'Developer',
+            serviceLabel: 'Service',
+            platformLabel: 'Platform',
+            genreLabel: 'Genre',
+            statGames: 'Games',
+            statAnime: 'Anime',
+            statHours: 'Hours played',
+            statEpisodes: 'Episodes watched',
+            statTrophies: 'Imported trophies',
+            statFavorites: 'Favorites',
+            pinnedTitle: 'Pinned favorites',
+            featuresKicker: 'Refined craft',
             featuresTitle: 'Designed to put your collection first.',
-            featuresSub: 'Every detail stays quiet, fast, and native—whether tracking 100-hour RPGs or your seasonal anime watchlist.',
-            installTitle: 'Quick installation',
-            installSub: 'Download a ready-to-run build from GitHub Releases or build from source with Bun, Node.js 24+, and Rust.',
+            featuresSub:
+              'Calm neutral surfaces, Liquid Glass strictly where navigation benefits from depth, and tactile micro-interactions across desktop, mobile, and TV.',
+            f1Title: 'Liquid Glass inspired by macOS Tahoe & iOS 26',
+            f1Desc:
+              'Floating capsule navigation, instant Games & Anime switching, Spotlight-style quick search, and built-in Reduce Transparency support.',
+            v1FootLeft: 'Steam · Playnite · MyAnimeList · AniList',
+            f2Title: 'AI Curator with in-app detail & gallery view',
+            f2Desc:
+              'Get tailored anime recommendations from your collection and click any pick to browse synopses, metadata, and artwork from MyAnimeList and AniList right inside REPLAY.',
+            v2Foot: 'Based on Steins;Gate and Vinland Saga',
+            f3Title: 'PostgreSQL sync with offline queue',
+            f3Desc:
+              'Keep logging hours, ratings, and favorites offline. The topbar indicator animates with spring physics and flushes pending edits automatically once back online.',
+            v3SyncLabel: 'Cloud SQL PostgreSQL',
+            v3SyncState: 'Synced',
+            f4Title: 'Genre playtime charts, trophies & journal',
+            f4Desc:
+              'Explore total hours grouped by genre directly inside Profile, compare playtime across platforms, and review imported Steam, PSN, and Xbox trophies.',
+            f5Title: 'Custom native installer built for REPLAY',
+            f5Desc:
+              'Skip generic MSI wizards on Windows: REPLAY ships its own guided native installer alongside clean packages for macOS Apple Silicon and Linux.',
+            f6Title: 'Cinema Mode, Android TV & three languages',
+            f6Desc:
+              'Stream Google Drive videos with subtitles in full-screen cinema mode, navigate with a controller on Android TV, and switch cleanly between English, 日本語, and Português.',
+            installKicker: 'Get started fast',
+            installTitle: 'How to install REPLAY',
+            installSub:
+              'Pick your platform to grab the official native build from GitHub Releases or build directly from source.',
+            tabDev: 'From source',
+            copyLabel: 'Copy',
+            copiedLabel: 'Copied ✓',
+            openReleases: 'Open GitHub Releases',
+            footerCopy: 'REPLAY · All rights reserved',
+            footerRepo: 'Repository',
+            footerReleases: 'Releases',
+            footerIssues: 'Report an issue',
             collectionsGame: { all: 'All Games', favorites: 'Favorites', playing: 'Playing', completed: 'Completed', wishlist: 'Want to Play' },
             collectionsAnime: { all: 'All Anime', favorites: 'Favorites', playing: 'Watching', completed: 'Completed', wishlist: 'Plan to Watch' },
             statusGame: { playing: 'Playing', completed: 'Completed', wishlist: 'Backlog' },
             statusAnime: { playing: 'Watching', completed: 'Completed', wishlist: 'Planned' },
+            genres: { RPG: 'RPG', Roguelike: 'Roguelike', Action: 'Action', Platformer: 'Platformer', Strategy: 'Strategy', Fantasy: 'Fantasy', 'Sci-Fi': 'Sci-Fi', Adventure: 'Adventure' },
+            install: {
+              windows: {
+                title: 'REPLAY Native Installer (Windows x64)',
+                desc: 'Custom Tauri + Rust installer designed specifically for REPLAY—no generic MSI wizard.',
+                steps: [
+                  'Download REPLAY_1.2.0_x64-installer.exe from GitHub Releases.',
+                  'Launch the installer and pick Desktop or Start Menu shortcut options.',
+                  'Click Install and open REPLAY right away upon completion.',
+                ],
+                cmd: 'Start-Process .\\REPLAY_1.2.0_x64-installer.exe',
+                note: 'A branded NSIS updater build is also included for seamless in-app desktop updates.',
+                previewTitle: 'REPLAY Installer',
+                previewSub: 'Installing REPLAY v1.2.0 to AppData\\Local\\REPLAY',
+                previewMeta: 'Clean per-user install · No admin prompt needed',
+              },
+              macos: {
+                title: 'macOS Apple Silicon (.dmg)',
+                desc: 'ARM64 disk image tuned for Apple Silicon Macs.',
+                steps: [
+                  'Download the ARM64 .dmg file from GitHub Releases.',
+                  'Drag REPLAY.app into your Applications folder.',
+                  'On first launch, right-click and choose Open if Gatekeeper prompts.',
+                ],
+                cmd: 'xattr -dr com.apple.quarantine /Applications/REPLAY.app',
+                note: 'Current releases are unsigned and not notarized by Apple; only bypass Gatekeeper if you trust the official release.',
+                previewTitle: 'REPLAY.dmg · ARM64',
+                previewSub: 'Ready for macOS Tahoe & Sonoma+',
+                previewMeta: 'Liquid Glass · Native ⌘K shortcuts',
+              },
+              linux: {
+                title: 'Linux x86_64 (.deb or zero-sudo script)',
+                desc: 'Install via the official Debian package or use the local script for AppImage/binaries in ~/.local.',
+                steps: [
+                  'Download REPLAY_1.2.0_amd64.deb from GitHub Releases.',
+                  'Run the apt command below to install dependencies and menu entry.',
+                  'Optional: run ./scripts/install-linux.sh for a zero-sudo ~/.local install.',
+                ],
+                cmd: 'sudo apt install ./REPLAY_1.2.0_amd64.deb',
+                note: 'Includes desktop update checking and full WebKitGTK integration.',
+                previewTitle: 'Debian & AppImage',
+                previewSub: 'REPLAY_1.2.0_amd64.deb · x86_64',
+                previewMeta: 'FreeDesktop entry · Zero ads',
+              },
+              android: {
+                title: 'Android & Android TV ARM64 (.apk)',
+                desc: 'Dedicated ARM64 APKs for phones (touch capsule navigation) and Android TV (Leanback D-pad & gamepad).',
+                steps: [
+                  'Download replay-android-arm64-debug.apk or replay-android-tv-arm64-debug.apk.',
+                  'Enable sideloading on your device or install via ADB.',
+                  'On Android TV, the Leanback banner appears directly on your home screen.',
+                ],
+                cmd: 'adb install replay-android-arm64-debug.apk',
+                note: 'Release APKs are debug builds intended for testing and sideloading (not signed for Google Play).',
+                previewTitle: 'Mobile & Leanback TV',
+                previewSub: 'ARM64 · Touch & D-pad navigation',
+                previewMeta: 'Floating tab bar · Cinema Mode',
+              },
+              dev: {
+                title: 'Build from source (Bun + Tauri 2 + Rust)',
+                desc: 'Requirements: Node.js 24+, Bun 1.4.5+, and Rust/Cargo for the desktop app and custom installer.',
+                steps: [
+                  'Clone the repository and install locked dependencies with Bun.',
+                  'Run npm run dev for web/API or npm run tauri:dev for desktop.',
+                  'Run npm run build:installer to build the custom installer frontend.',
+                ],
+                cmd: 'git clone https://github.com/takaokensei/replay.git && cd replay && bun install --frozen-lockfile && npm run tauri:dev',
+                note: 'To bundle a Linux .deb package: CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb',
+                previewTitle: 'Developer Workspace',
+                previewSub: 'React 19 · TypeScript · Tailwind v4 · Tauri 2',
+                previewMeta: '150+ automated unit tests',
+              },
+            },
           },
           ja: {
             code: 'JA',
@@ -1517,13 +2657,23 @@
             navFeatures: '機能',
             navInstall: 'インストール',
             navDownload: 'ダウンロード',
+            heroEyebrow: 'Windows · macOS · Linux · Android · Web',
             heroTitle: '自分のペースで楽しむ、パーソナルライブラリ。',
-            heroSubtitle: 'ゲームとアニメを一つの静かで高速なインターフェースに統合。Steam・Tenrai/MyAnimeList検索、AniListインポート、プレイ時間・視聴話数・実績管理に対応。',
-            heroDownload: '最新リリースをダウンロード',
+            heroSubtitle:
+              'macOS Tahoe と iOS 26 に着想を得た静かで高速なインターフェースで、ゲームとアニメを一元管理。Steam・MyAnimeList・AniList連携、AIキュレーション、専用ネイティブインストーラーに対応。',
+            heroDownload: 'REPLAY v1.2.0 をダウンロード',
             heroTryDemo: 'インタラクティブデモを試す',
-            heroMeta: 'Linux (.deb) ・ Android (.apk) 対応 · 広告なし · EN / JA / PT-BR',
-            demoHint: '下で実際に操作できます：ゲームとアニメの切替、詳細ビュー、右側のぼかしプロフィールパネル。',
+            heroMeta: 'Windows専用インストーラー · Apple Silicon DMG · Debian .deb · EN / JA / PT-BR',
+            demoHint:
+              '下で実際に操作できます：ゲームとアニメの切替、AIキュレーション、オフライン同期バッジ、プロフィールパネル。',
+            stageSubtitle: '· インタラクティブデモ',
+            reduceTransparency: '透明度を下げる',
+            reduceTransparencyOn: '不透明モード',
+            syncSynced: 'PostgreSQL 同期済み',
+            syncQueued: 'オフライン待機 · 2件',
             demoLibrary: 'ライブラリ',
+            demoDiscover: '発見',
+            demoCurator: 'AIキュレーション',
             demoViewProfile: 'プロフィール',
             profileTitle: 'プロフィール',
             profileSubtitle: 'ローカルコレクション · インタラクティブデモ',
@@ -1531,54 +2681,178 @@
             animeTab: 'アニメ',
             searchPlaceholder: 'タイトル・制作会社を検索...',
             back: 'ライブラリに戻る',
+            emptySearch: '条件に一致するタイトルが見つかりません。',
+            curatorTitle: 'AIキュレーション',
+            curatorNote:
+              'あなたのライブラリと MyAnimeList / AniList のカタログに基づくAI提案です · 内容に誤差が含まれる場合があります。',
+            curatorInspect: '詳細を見る',
+            curatorMatch: '一致度',
+            episodesLabel: 'エピソード',
+            hoursLabel: 'プレイ時間',
+            ratingLabel: '評価',
+            favActive: '♥ お気に入り済み',
+            favInactive: '♡ お気に入り',
+            timeByPlatform: 'プラットフォーム別時間',
+            timeByGenre: 'ジャンル別プレイ時間',
+            achievementsTitle: '実績・トロフィー',
+            infoTitle: 'カタログ情報',
+            studioLabel: '制作会社',
+            devLabel: '開発元',
+            serviceLabel: '配信サービス',
+            platformLabel: 'プラットフォーム',
+            genreLabel: 'ジャンル',
+            statGames: 'ゲーム',
+            statAnime: 'アニメ',
+            statHours: '合計プレイ時間',
+            statEpisodes: '視聴済み話数',
+            statTrophies: 'インポート済み実績',
+            statFavorites: 'お気に入り',
+            pinnedTitle: 'ピン留めしたお気に入り',
+            featuresKicker: '洗練された体験',
             featuresTitle: '作品を主役にする、静かな設計。',
-            featuresSub: '100時間超えのRPGから今期アニメの視聴リストまで、ネイティブアプリのような心地よさで整理できます。',
-            installTitle: 'インストール方法',
-            installSub: 'GitHub Releases からパッケージを入手するか、Bun・Node.js 24+・Rust でビルドできます。',
+            featuresSub:
+              'ニュートラルな画面構成、必要なナビゲーションだけに配した Liquid Glass、そして心地よいマイクロインタラクションをデスクトップ・モバイル・TVで。',
+            f1Title: 'macOS Tahoe & iOS 26 着想の Liquid Glass',
+            f1Desc:
+              'フローティングカプセル型のナビゲーション、ゲームとアニメの瞬時切替、Spotlight風の検索、透明度を下げるアクセシビリティ設定を搭載。',
+            v1FootLeft: 'Steam · Playnite · MyAnimeList · AniList',
+            f2Title: 'アプリ内で完結する AIキュレーション詳細',
+            f2Desc:
+              'ライブラリ傾向から好みに合うアニメを提案。カードをクリックすると MyAnimeList・AniList 準拠のあらすじや詳細をアプリ内でそのまま閲覧できます。',
+            v2Foot: 'Steins;Gate・Vinland Saga に基づく提案',
+            f3Title: 'オフラインキュー対応 PostgreSQL 同期',
+            f3Desc:
+              'オフライン中でも評価やプレイ時間を編集可能。トップバーの同期バッジがスプリング演出とともに状態を知らせ、復帰後に自動反映します。',
+            v3SyncLabel: 'Cloud SQL PostgreSQL',
+            v3SyncState: '同期済み',
+            f4Title: 'ジャンル別プレイ時間グラフと実績',
+            f4Desc:
+              'プロフィール画面でジャンル別の総プレイ時間をグラフで把握。プラットフォーム比較や Steam・PSN・Xbox の実績確認にも対応します。',
+            f5Title: 'REPLAY専用のネイティブインストーラー',
+            f5Desc:
+              'Windowsでは汎用MSIウィザードではなく、REPLAY専用デザインの軽量インストーラーを採用。macOSとLinux向け公式パッケージも用意しています。',
+            f6Title: 'シネマモード・Android TV・3言語対応',
+            f6Desc:
+              'Google Drive動画の字幕付きフルスクリーン再生、Android TVでのリモコン・ゲームパッド操作、日本語・英語・ポルトガル語の即時切替に対応。',
+            installKicker: 'すぐに始める',
+            installTitle: 'REPLAY のインストール方法',
+            installSub:
+              'お使いのOSを選んで GitHub Releases から公式パッケージを入手するか、ソースからビルドしてください。',
+            tabDev: 'ソースビルド',
+            copyLabel: 'コピー',
+            copiedLabel: 'コピー完了 ✓',
+            openReleases: 'GitHub Releases を開く',
+            footerCopy: 'REPLAY · All rights reserved',
+            footerRepo: 'リポジトリ',
+            footerReleases: 'リリース',
+            footerIssues: '問題を報告',
             collectionsGame: { all: 'すべてのゲーム', favorites: 'お気に入り', playing: 'プレイ中', completed: 'クリア済み', wishlist: '遊びたい' },
             collectionsAnime: { all: 'すべてのアニメ', favorites: 'お気に入り', playing: '視聴中', completed: '視聴完了', wishlist: '見たい' },
             statusGame: { playing: 'プレイ中', completed: 'クリア済み', wishlist: '積みゲー' },
             statusAnime: { playing: '視聴中', completed: '視聴完了', wishlist: '見たい' },
+            genres: { RPG: 'RPG', Roguelike: 'ローグライク', Action: 'アクション', Platformer: 'プラットフォーム', Strategy: 'ストラテジー', Fantasy: 'ファンタジー', 'Sci-Fi': 'SF', Adventure: 'アドベンチャー' },
+            install: {
+              windows: {
+                title: 'REPLAY 専用インストーラー (Windows x64)',
+                desc: '汎用MSIウィザードを使わず、Tauri + Rust で構築した REPLAY 専用の美しいネイティブインストーラーです。',
+                steps: [
+                  'GitHub Releases から REPLAY_1.2.0_x64-installer.exe をダウンロードします。',
+                  'インストーラーを起動し、デスクトップやスタートメニューのショートカットを選びます。',
+                  'インストール完了後、そのまま REPLAY を起動できます。',
+                ],
+                cmd: 'Start-Process .\\REPLAY_1.2.0_x64-installer.exe',
+                note: 'アプリ内自動アップデート向けの公式NSISアップデーターも同梱されています。',
+                previewTitle: 'REPLAY Installer',
+                previewSub: 'AppData\\Local\\REPLAY へ v1.2.0 を配置中',
+                previewMeta: 'ユーザー領域インストール · 管理者権限不要',
+              },
+              macos: {
+                title: 'macOS Apple Silicon (.dmg)',
+                desc: 'Apple Silicon 搭載 Mac 向けの ARM64 ディスクイメージです。',
+                steps: [
+                  'GitHub Releases から ARM64 版 .dmg をダウンロードします。',
+                  'REPLAY.app を Applications フォルダへドラッグします。',
+                  '初回起動時に警告が出た場合は、右クリックから「開く」を選択してください。',
+                ],
+                cmd: 'xattr -dr com.apple.quarantine /Applications/REPLAY.app',
+                note: '現在のビルドはAppleの署名・公証がありません。公式リリースを信頼できる場合のみ実行してください。',
+                previewTitle: 'REPLAY.dmg · ARM64',
+                previewSub: 'macOS Tahoe / Sonoma 以降に対応',
+                previewMeta: 'Liquid Glass · ネイティブ ⌘K 検索',
+              },
+              linux: {
+                title: 'Linux x86_64 (.deb / sudo不要スクリプト)',
+                desc: '公式 Debian パッケージ、または ~/.local へ配置するローカルスクリプトで導入できます。',
+                steps: [
+                  'GitHub Releases から REPLAY_1.2.0_amd64.deb をダウンロードします。',
+                  '下の apt コマンドで依存関係とメニュー項目をまとめて導入します。',
+                  '任意：./scripts/install-linux.sh を使えば sudo なしで ~/.local に導入可能です。',
+                ],
+                cmd: 'sudo apt install ./REPLAY_1.2.0_amd64.deb',
+                note: 'デスクトップ向け自動更新確認と WebKitGTK 統合を含みます。',
+                previewTitle: 'Debian & AppImage',
+                previewSub: 'REPLAY_1.2.0_amd64.deb · x86_64',
+                previewMeta: 'FreeDesktop 登録 · 広告なし',
+              },
+              android: {
+                title: 'Android / Android TV ARM64 (.apk)',
+                desc: 'スマートフォン用（タッチ操作）と Android TV 用（Leanback・リモコン対応）の2種類のAPKを用意。',
+                steps: [
+                  'replay-android-arm64-debug.apk または replay-android-tv-arm64-debug.apk を入手します。',
+                  '端末で提供元不明アプリを許可するか、ADB 経由でインストールします。',
+                  'Android TV では Leanback バナーがホーム画面に自動表示されます。',
+                ],
+                cmd: 'adb install replay-android-arm64-debug.apk',
+                note: '配布APKはテスト・サイドロード用のdebugビルドであり、Google Play向けの署名はありません。',
+                previewTitle: 'Mobile & Leanback TV',
+                previewSub: 'ARM64 · タッチ＆D-pad 操作',
+                previewMeta: 'フローティングタブバー · シネマモード',
+              },
+              dev: {
+                title: 'ソースからビルド (Bun + Tauri 2 + Rust)',
+                desc: '必要環境：Node.js 24+、Bun 1.4.5+、および Rust/Cargo。',
+                steps: [
+                  'リポジトリをクローンし、Bun でロック済み依存関係をインストールします。',
+                  'Web/API は npm run dev、デスクトップは npm run tauri:dev で起動します。',
+                  'npm run build:installer で専用インストーラーUIをビルドできます。',
+                ],
+                cmd: 'git clone https://github.com/takaokensei/replay.git && cd replay && bun install --frozen-lockfile && npm run tauri:dev',
+                note: 'Linux .deb パッケージ作成：CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb',
+                previewTitle: '開発ワークスペース',
+                previewSub: 'React 19 · TypeScript · Tailwind v4 · Tauri 2',
+                previewMeta: '150件以上の自動ユニットテスト',
+              },
+            },
           },
         };
 
-        const INSTALL_CONTENT = {
-          linux: {
-            title: 'Linux x86_64 (.deb)',
-            desc: 'Baixe o pacote Debian da versão mais recente no GitHub Releases e instale via apt:',
-            cmd: 'sudo apt install ./REPLAY_1.0.0_amd64.deb',
-            note: 'Inclui barra de título personalizada no estilo macOS e verificador automático de atualizações via GitHub Releases.',
-          },
-          android: {
-            title: 'Android ARM64 (.apk)',
-            desc: 'Baixe app-universal-debug.apk na página de Releases e abra o arquivo no seu aparelho Android ARM64.',
-            cmd: 'adb install app-universal-debug.apk',
-            note: 'O APK atual é assinado com chave de debug para testes (sideload). Talvez seja necessário permitir instalação de fontes desconhecidas.',
-          },
-          dev: {
-            title: 'Rodar localmente (Bun + Tauri 2)',
-            desc: 'Requisitos: Node.js 24+, Bun 1.4.5+ e Rust/Cargo (para o shell desktop Tauri).',
-            cmd: 'git clone https://github.com/takaokensei/replay.git && cd replay && bun install --frozen-lockfile && npm run tauri:dev',
-            note: 'Use npm run dev para rodar apenas a interface web + API local, ou CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb para empacotar.',
-          },
-        };
+        const urlParams = new URLSearchParams(window.location.search);
+        const paramLang = urlParams.get('lang');
+        const initialLocale = paramLang && I18N[paramLang] ? paramLang : 'pt-BR';
 
         const state = {
-          locale: 'pt-BR',
-          theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+          locale: initialLocale,
+          theme:
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light',
+          reduceTransparency: false,
           mediaType: 'game',
           collection: 'all',
+          curatorMode: false,
+          selectedCuratorId: null,
           query: '',
           selectedId: null,
           profileOpen: false,
-          installTab: 'linux',
+          syncQueued: false,
+          installTab: 'windows',
         };
 
         const $ = (id) => document.getElementById(id);
 
         function statusColor(status) {
           if (status === 'completed') return 'var(--green)';
-          if (status === 'wishlist') return 'var(--indigo)';
+          if (status === 'wishlist') return 'var(--text-tertiary)';
           return 'var(--accent)';
         }
 
@@ -1590,14 +2864,55 @@
             .replace(/"/g, '&quot;');
         }
 
+        function formatGenre(genre) {
+          const map = I18N[state.locale].genres || {};
+          return map[genre] || genre;
+        }
+
+        function updateSyncBadge(animate) {
+          const dict = I18N[state.locale];
+          const badge = $('demo-sync-badge');
+          const label = $('demo-sync-label');
+          badge.classList.toggle('queued', state.syncQueued);
+          label.textContent = state.syncQueued ? dict.syncQueued : dict.syncSynced;
+          if (animate) {
+            badge.classList.remove('pop');
+            void badge.offsetWidth;
+            badge.classList.add('pop');
+          }
+        }
+
         function applyTheme() {
           document.documentElement.setAttribute('data-theme', state.theme);
           const dict = I18N[state.locale];
           $('theme-toggle').textContent = state.theme === 'dark' ? dict.themeDark : dict.themeLight;
         }
 
+        function applyReduceTransparency() {
+          document.documentElement.setAttribute(
+            'data-reduce-transparency',
+            String(state.reduceTransparency)
+          );
+          const dict = I18N[state.locale];
+          const btn = $('reduce-glass-toggle');
+          btn.setAttribute('aria-pressed', String(state.reduceTransparency));
+          btn.textContent = state.reduceTransparency
+            ? dict.reduceTransparencyOn
+            : dict.reduceTransparency;
+        }
+
+        function updateInstallSlider() {
+          const wrap = $('install-tabs');
+          const slider = $('install-slider');
+          const active = wrap.querySelector('.install-tab.active');
+          if (!active || !slider) return;
+          slider.style.width = `${active.offsetWidth}px`;
+          slider.style.transform = `translateX(${active.offsetLeft}px)`;
+        }
+
         function applyLocale() {
           const dict = I18N[state.locale];
+          document.documentElement.lang = state.locale;
           $('lang-toggle').textContent = dict.code;
           document.querySelectorAll('[data-i18n]').forEach((el) => {
             const key = el.getAttribute('data-i18n');
@@ -1607,7 +2922,12 @@
           $('demo-tab-anime').textContent = dict.animeTab;
           $('demo-search').placeholder = dict.searchPlaceholder;
           applyTheme();
+          applyReduceTransparency();
+          updateSyncBadge(false);
           renderDemo();
+          renderInstallPanel();
+          if (state.profileOpen) renderProfile();
+          requestAnimationFrame(updateInstallSlider);
         }
 
         function getMediaItems() {
@@ -1620,10 +2940,12 @@
           const labels = state.mediaType === 'anime' ? dict.collectionsAnime : dict.collectionsGame;
           const keys = ['all', 'favorites', 'playing', 'completed', 'wishlist'];
 
+          $('demo-segmented').setAttribute('data-active', state.mediaType);
           $('demo-tab-game').classList.toggle('active', state.mediaType === 'game');
           $('demo-tab-game').setAttribute('aria-selected', String(state.mediaType === 'game'));
           $('demo-tab-anime').classList.toggle('active', state.mediaType === 'anime');
           $('demo-tab-anime').setAttribute('aria-selected', String(state.mediaType === 'anime'));
+          $('demo-curator-btn').classList.toggle('active', state.curatorMode);
 
           $('demo-collections').innerHTML = keys
             .map((key) => {
@@ -1633,7 +2955,8 @@
                   : key === 'favorites'
                     ? items.filter((i) => i.favorite).length
                     : items.filter((i) => i.status === key).length;
-              return `<button type="button" class="sidebar-item ${state.collection === key && !state.selectedId ? 'active' : ''}" data-col="${key}">
+              const isActive = !state.curatorMode && state.collection === key && !state.selectedId;
+              return `<button type="button" class="sidebar-item ${isActive ? 'active' : ''}" data-col="${key}">
                 <span>${escapeHtml(labels[key])}</span>
                 <span class="sidebar-count">${count}</span>
               </button>`;
@@ -1642,6 +2965,8 @@
 
           $('demo-collections').querySelectorAll('[data-col]').forEach((btn) => {
             btn.addEventListener('click', () => {
+              state.curatorMode = false;
+              state.selectedCuratorId = null;
               state.collection = btn.getAttribute('data-col');
               state.selectedId = null;
               renderDemo();
@@ -1650,15 +2975,87 @@
 
           if (state.mediaType === 'anime') {
             const totalEp = items.reduce((s, i) => s + (i.episodesWatched || 0), 0);
-            $('demo-sidebar-footer').textContent = `${items.length} animes · ${totalEp} ep`;
+            $('demo-sidebar-footer').textContent = `${items.length} ${dict.animeTab.toLowerCase()} · ${totalEp} ep`;
           } else {
             const totalHours = items.reduce((s, i) => s + i.hours, 0);
-            $('demo-sidebar-footer').textContent = `${items.length} jogos · ${totalHours} h`;
+            $('demo-sidebar-footer').textContent = `${items.length} ${dict.gamesTab.toLowerCase()} · ${totalHours} h`;
           }
+        }
+
+        function renderCuratorView() {
+          const dict = I18N[state.locale];
+          $('demo-view-title').textContent = dict.curatorTitle;
+          $('demo-view-count').textContent = String(CURATOR_PICKS.length);
+
+          const picked = state.selectedCuratorId
+            ? CURATOR_PICKS.find((c) => c.id === state.selectedCuratorId)
+            : null;
+
+          if (picked) {
+            $('demo-content').innerHTML = `
+              <div class="detail-view">
+                <button type="button" class="detail-back" id="curator-back-btn">← ${escapeHtml(dict.curatorTitle)}</button>
+                <div class="detail-grid">
+                  <img class="detail-poster" src="${escapeHtml(picked.cover)}" alt="${escapeHtml(picked.title)}" onerror="this.src='${FALLBACK_POSTER}'" />
+                  <div>
+                    <div style="font-size:12.5px;color:var(--text-tertiary)">${escapeHtml(picked.studio)} · ${picked.year} · MAL ★ ${escapeHtml(picked.score)}</div>
+                    <h3 class="detail-title">${escapeHtml(picked.title)}</h3>
+                    <div style="font-size:13px;color:var(--accent);font-weight:600">${escapeHtml(picked.match)} ${escapeHtml(dict.curatorMatch)} · ${picked.episodes} ep</div>
+                    <p class="detail-summary">${escapeHtml(picked.reason[state.locale])}</p>
+                    <div class="mini-panel">
+                      <h4>${escapeHtml(dict.infoTitle)}</h4>
+                      <div class="trophy-row"><span>${escapeHtml(dict.studioLabel)}</span><strong>${escapeHtml(picked.studio)}</strong></div>
+                      <div class="trophy-row"><span>${escapeHtml(dict.episodesLabel)}</span><strong>${picked.episodes} ep</strong></div>
+                      <div class="trophy-row"><span>MyAnimeList</span><strong>★ ${escapeHtml(picked.score)}</strong></div>
+                    </div>
+                  </div>
+                </div>
+                <p class="curator-foot">${escapeHtml(dict.curatorNote)}</p>
+              </div>
+            `;
+            $('curator-back-btn').addEventListener('click', () => {
+              state.selectedCuratorId = null;
+              renderDemo();
+            });
+            return;
+          }
+
+          $('demo-content').innerHTML = `
+            <div class="curator-grid">
+              ${CURATOR_PICKS.map(
+                (pick, idx) => `
+                <button type="button" class="curator-card" style="animation-delay:${idx * 55}ms" data-curator-id="${pick.id}">
+                  <div class="curator-head">
+                    <img class="curator-thumb" src="${escapeHtml(pick.cover)}" alt="${escapeHtml(pick.title)}" onerror="this.src='${FALLBACK_POSTER}'" />
+                    <div style="min-width:0">
+                      <div style="font-size:14.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(pick.title)}</div>
+                      <div style="font-size:12px;color:var(--text-tertiary)">${escapeHtml(pick.studio)} · ${pick.year}</div>
+                      <div style="font-size:12px;color:var(--accent);font-weight:600;margin-top:3px">${escapeHtml(pick.match)} · ★ ${escapeHtml(pick.score)}</div>
+                    </div>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.48">${escapeHtml(pick.reason[state.locale])}</div>
+                  <div style="font-size:12px;font-weight:600;color:var(--accent)">${escapeHtml(dict.curatorInspect)} →</div>
+                </button>`
+              ).join('')}
+            </div>
+            <p class="curator-foot">${escapeHtml(dict.curatorNote)}</p>
+          `;
+
+          $('demo-content').querySelectorAll('[data-curator-id]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.selectedCuratorId = Number(btn.getAttribute('data-curator-id'));
+              renderDemo();
+            });
+          });
         }
 
         function renderDemo() {
           renderSidebar();
+          if (state.curatorMode) {
+            renderCuratorView();
+            return;
+          }
+
           const dict = I18N[state.locale];
           const items = getMediaItems();
           const labels = state.mediaType === 'anime' ? dict.collectionsAnime : dict.collectionsGame;
@@ -1684,7 +3081,7 @@
             const achievementsHtml =
               !isAnime && selected.achievements.length
                 ? `<div class="mini-panel">
-                    <h4>Conquistas &amp; Troféus (${selected.achievements.length})</h4>
+                    <h4>${escapeHtml(dict.achievementsTitle)} (${selected.achievements.length})</h4>
                     ${selected.achievements
                       .map(
                         (a) => `<div class="trophy-row">
@@ -1695,52 +3092,54 @@
                       .join('')}
                   </div>`
                 : `<div class="mini-panel">
-                    <h4>${isAnime ? 'Integração Tenrai / MAL' : 'Informações'}</h4>
-                    <div class="trophy-row"><span>${isAnime ? 'Estúdio' : 'Desenvolvedora'}</span><strong>${escapeHtml(selected.developer)}</strong></div>
-                    <div class="trophy-row"><span>${isAnime ? 'Serviço' : 'Plataforma'}</span><strong>${escapeHtml(selected.platform)}</strong></div>
-                    <div class="trophy-row"><span>Gênero</span><strong>${escapeHtml(selected.genre)}</strong></div>
-                    ${isAnime ? `<div class="trophy-row"><span>Episódios</span><strong>${selected.episodesWatched} / ${selected.totalEpisodes} ep</strong></div>` : ''}
+                    <h4>${escapeHtml(dict.infoTitle)}</h4>
+                    <div class="trophy-row"><span>${escapeHtml(isAnime ? dict.studioLabel : dict.devLabel)}</span><strong>${escapeHtml(selected.developer)}</strong></div>
+                    <div class="trophy-row"><span>${escapeHtml(isAnime ? dict.serviceLabel : dict.platformLabel)}</span><strong>${escapeHtml(selected.platform)}</strong></div>
+                    <div class="trophy-row"><span>${escapeHtml(dict.genreLabel)}</span><strong>${escapeHtml(formatGenre(selected.genre))}</strong></div>
+                    ${isAnime ? `<div class="trophy-row"><span>${escapeHtml(dict.episodesLabel)}</span><strong>${selected.episodesWatched} / ${selected.totalEpisodes} ep</strong></div>` : ''}
                   </div>`;
 
             $('demo-content').innerHTML = `
-              <button type="button" class="detail-back" id="demo-back-btn">← ${escapeHtml(dict.back)}</button>
-              <div class="detail-grid">
-                <img class="detail-poster" src="${escapeHtml(selected.cover)}" alt="${escapeHtml(selected.title)}" />
-                <div>
-                  <div style="font-size:12.5px;color:var(--text-tertiary)">${escapeHtml(selected.developer)} · ${selected.year}</div>
-                  <h3 class="detail-title">${escapeHtml(selected.title)}</h3>
-                  <div style="font-size:13px;color:var(--text-secondary)">${escapeHtml(selected.platform)} · ${escapeHtml(selected.genre)} · <span style="color:${statusColor(selected.status)};font-weight:600">${escapeHtml(statusMap[selected.status] || selected.status)}</span></div>
-                  <p class="detail-summary">${escapeHtml(selected.summary)}</p>
+              <div class="detail-view">
+                <button type="button" class="detail-back" id="demo-back-btn">← ${escapeHtml(dict.back)}</button>
+                <div class="detail-grid">
+                  <img class="detail-poster" src="${escapeHtml(selected.cover)}" alt="${escapeHtml(selected.title)}" onerror="this.src='${FALLBACK_POSTER}'" />
+                  <div>
+                    <div style="font-size:12.5px;color:var(--text-tertiary)">${escapeHtml(selected.developer)} · ${selected.year}</div>
+                    <h3 class="detail-title">${escapeHtml(selected.title)}</h3>
+                    <div style="font-size:13px;color:var(--text-secondary)">${escapeHtml(selected.platform)} · ${escapeHtml(formatGenre(selected.genre))} · <span style="color:${statusColor(selected.status)};font-weight:600">${escapeHtml(statusMap[selected.status] || selected.status)}</span></div>
+                    <p class="detail-summary">${escapeHtml(selected.summary[state.locale])}</p>
 
-                  <div class="detail-controls">
-                    <div class="control-chip">
-                      <span>${isAnime ? 'Episódios' : 'Horas'}</span>
-                      <button type="button" class="stepper-btn" id="step-dec">−</button>
-                      <span style="font-variant-numeric:tabular-nums">${isAnime ? `${selected.episodesWatched}/${selected.totalEpisodes} ep` : `${selected.hours} h`}</span>
-                      <button type="button" class="stepper-btn" id="step-inc">+</button>
+                    <div class="detail-controls">
+                      <div class="control-chip">
+                        <span>${escapeHtml(isAnime ? dict.episodesLabel : dict.hoursLabel)}</span>
+                        <button type="button" class="stepper-btn" id="step-dec" aria-label="Diminuir">−</button>
+                        <span style="font-variant-numeric:tabular-nums">${isAnime ? `${selected.episodesWatched}/${selected.totalEpisodes} ep` : `${selected.hours} h`}</span>
+                        <button type="button" class="stepper-btn" id="step-inc" aria-label="Aumentar">+</button>
+                      </div>
+                      <div class="control-chip">
+                        <span>${escapeHtml(dict.ratingLabel)}: ${selected.rating ? `${selected.rating}/5 ★` : '—'}</span>
+                      </div>
+                      <button type="button" class="control-chip" id="detail-fav-btn" style="cursor:pointer">
+                        ${escapeHtml(selected.favorite ? dict.favActive : dict.favInactive)}
+                      </button>
                     </div>
-                    <div class="control-chip">
-                      <span>Nota: ${selected.rating ? `${selected.rating}/5 ★` : '—'}</span>
-                    </div>
-                    <button type="button" class="control-chip" id="detail-fav-btn" style="cursor:pointer">
-                      ${selected.favorite ? '♥ Favorito' : '♡ Favoritar'}
-                    </button>
-                  </div>
 
-                  <div class="detail-panels">
-                    <div class="mini-panel">
-                      <h4>Tempo por plataforma</h4>
-                      ${chartRows
-                        .map(
-                          (row) => `<div class="bar-row">
-                            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(row.platform)}</span>
-                            <div class="bar-track"><div class="bar-fill ${row.platform === selected.platform ? 'active' : ''}" style="width:${Math.max(8, Math.round((row.hours / maxH) * 100))}%"></div></div>
-                            <span style="text-align:right;font-variant-numeric:tabular-nums;color:var(--text-secondary)">${row.hours}h</span>
-                          </div>`
-                        )
-                        .join('')}
+                    <div class="detail-panels">
+                      <div class="mini-panel">
+                        <h4>${escapeHtml(dict.timeByPlatform)}</h4>
+                        ${chartRows
+                          .map(
+                            (row) => `<div class="bar-row">
+                              <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(row.platform)}</span>
+                              <div class="bar-track"><div class="bar-fill ${row.platform === selected.platform ? 'active' : ''}" style="width:${Math.max(8, Math.round((row.hours / maxH) * 100))}%"></div></div>
+                              <span style="text-align:right;font-variant-numeric:tabular-nums;color:var(--text-secondary)">${row.hours}h</span>
+                            </div>`
+                          )
+                          .join('')}
+                      </div>
+                      ${achievementsHtml}
                     </div>
-                    ${achievementsHtml}
                   </div>
                 </div>
               </div>
@@ -1794,25 +3193,25 @@
           $('demo-view-count').textContent = String(filtered.length);
 
           if (!filtered.length) {
-            $('demo-content').innerHTML = `<div style="padding:48px 16px;text-align:center;color:var(--text-tertiary);font-size:14px">Nenhum título encontrado para esse filtro.</div>`;
+            $('demo-content').innerHTML = `<div style="padding:48px 16px;text-align:center;color:var(--text-tertiary);font-size:14px">${escapeHtml(dict.emptySearch)}</div>`;
             return;
           }
 
           $('demo-content').innerHTML = `<div class="demo-grid">${filtered
-            .map((item) => {
+            .map((item, idx) => {
               const isAnime = item.mediaType === 'anime';
               const rightLabel = isAnime
                 ? `${item.episodesWatched}/${item.totalEpisodes} ep`
                 : item.rating
                   ? `★ ${item.rating}`
                   : String(item.year);
-              return `<div class="media-card" role="button" tabindex="0" data-open-id="${item.id}">
+              return `<div class="media-card" style="animation-delay:${idx * 38}ms" role="button" tabindex="0" data-open-id="${item.id}">
                 <div class="media-poster-wrap">
-                  <img class="media-poster" src="${escapeHtml(item.cover)}" alt="${escapeHtml(item.title)}" loading="lazy" />
-                  <button type="button" class="fav-btn ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" aria-label="Favoritar ${escapeHtml(item.title)}">${item.favorite ? '♥' : '♡'}</button>
+                  <img class="media-poster" src="${escapeHtml(item.cover)}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.src='${FALLBACK_POSTER}'" />
+                  <button type="button" class="fav-btn ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" aria-label="${escapeHtml(item.title)} favorite">${item.favorite ? '♥' : '♡'}</button>
                 </div>
                 <div class="card-title">${escapeHtml(item.title)}</div>
-                <div class="card-sub">${escapeHtml(item.platform)} · ${escapeHtml(item.genre)}</div>
+                <div class="card-sub">${escapeHtml(item.platform)} · ${escapeHtml(formatGenre(item.genre))}</div>
                 <div class="card-meta">
                   <span><span class="status-dot" style="background:${statusColor(item.status)}"></span>${escapeHtml(statusMap[item.status] || item.status)}</span>
                   <span>${escapeHtml(rightLabel)}</span>
@@ -1842,7 +3241,12 @@
               const found = ITEMS.find((i) => i.id === id);
               if (found) {
                 found.favorite = !found.favorite;
-                renderDemo();
+                btn.classList.toggle('is-fav', found.favorite);
+                btn.textContent = found.favorite ? '♥' : '♡';
+                btn.classList.remove('pop');
+                void btn.offsetWidth;
+                btn.classList.add('pop');
+                renderSidebar();
                 if (state.profileOpen) renderProfile();
               }
             });
@@ -1850,6 +3254,7 @@
         }
 
         function renderProfile() {
+          const dict = I18N[state.locale];
           const games = ITEMS.filter((i) => i.mediaType === 'game');
           const anime = ITEMS.filter((i) => i.mediaType === 'anime');
           const totalHours = games.reduce((s, g) => s + g.hours, 0);
@@ -1857,25 +3262,48 @@
           const trophies = games.reduce((s, g) => s + g.achievements.length, 0);
           const favorites = ITEMS.filter((i) => i.favorite).slice(0, 4);
 
+          const genreMap = new Map();
+          games.forEach((g) => {
+            genreMap.set(g.genre, (genreMap.get(g.genre) || 0) + g.hours);
+          });
+          const genreRows = Array.from(genreMap.entries())
+            .map(([genre, hours]) => ({ genre, hours }))
+            .sort((a, b) => b.hours - a.hours)
+            .slice(0, 4);
+          const maxG = Math.max(1, ...genreRows.map((r) => r.hours));
+
           $('demo-profile-body').innerHTML = `
             <div class="stat-grid">
-              <div class="stat-box"><div class="stat-label">Jogos</div><div class="stat-val">${games.length}</div></div>
-              <div class="stat-box"><div class="stat-label">Animes</div><div class="stat-val">${anime.length}</div></div>
-              <div class="stat-box"><div class="stat-label">Horas jogadas</div><div class="stat-val">${totalHours}h</div></div>
-              <div class="stat-box"><div class="stat-label">Episódios vistos</div><div class="stat-val">${totalEp}</div></div>
+              <div class="stat-box"><div class="stat-label">${escapeHtml(dict.statGames)}</div><div class="stat-val">${games.length}</div></div>
+              <div class="stat-box"><div class="stat-label">${escapeHtml(dict.statAnime)}</div><div class="stat-val">${anime.length}</div></div>
+              <div class="stat-box"><div class="stat-label">${escapeHtml(dict.statHours)}</div><div class="stat-val">${totalHours}h</div></div>
+              <div class="stat-box"><div class="stat-label">${escapeHtml(dict.statEpisodes)}</div><div class="stat-val">${totalEp}</div></div>
             </div>
 
-            <div style="margin-top:16px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-elevated);font-size:12.5px">
-              <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="color:var(--text-tertiary)">Conquistas importadas</span><strong>${trophies}</strong></div>
-              <div style="display:flex;justify-content:space-between"><span style="color:var(--text-tertiary)">Favoritos</span><strong>${ITEMS.filter((i) => i.favorite).length}</strong></div>
+            <div class="mini-panel" style="margin-top:12px;background:var(--bg-elevated)">
+              <h4>${escapeHtml(dict.timeByGenre)}</h4>
+              ${genreRows
+                .map(
+                  (row, idx) => `<div class="bar-row">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(formatGenre(row.genre))}</span>
+                    <div class="bar-track"><div class="bar-fill ${idx === 0 ? 'active' : ''}" style="width:${Math.max(12, Math.round((row.hours / maxG) * 100))}%"></div></div>
+                    <span style="text-align:right;font-variant-numeric:tabular-nums;color:var(--text-secondary)">${row.hours}h</span>
+                  </div>`
+                )
+                .join('')}
             </div>
 
-            <div style="margin-top:16px">
-              <div style="font-size:11.5px;font-weight:600;color:var(--text-tertiary);margin-bottom:8px">Favoritos em destaque</div>
+            <div style="margin-top:12px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-elevated);font-size:12.5px">
+              <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="color:var(--text-tertiary)">${escapeHtml(dict.statTrophies)}</span><strong>${trophies}</strong></div>
+              <div style="display:flex;justify-content:space-between"><span style="color:var(--text-tertiary)">${escapeHtml(dict.statFavorites)}</span><strong>${ITEMS.filter((i) => i.favorite).length}</strong></div>
+            </div>
+
+            <div style="margin-top:14px">
+              <div style="font-size:11.5px;font-weight:600;color:var(--text-tertiary);margin-bottom:8px">${escapeHtml(dict.pinnedTitle)}</div>
               ${favorites
                 .map(
                   (f) => `<button type="button" class="pinned-item" data-pin-id="${f.id}">
-                    <img class="pinned-thumb" src="${escapeHtml(f.cover)}" alt="" />
+                    <img class="pinned-thumb" src="${escapeHtml(f.cover)}" alt="" onerror="this.src='${FALLBACK_POSTER}'" />
                     <div style="min-width:0">
                       <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(f.title)}</div>
                       <div style="font-size:11.5px;color:var(--text-tertiary)">${escapeHtml(f.platform)} · ${f.mediaType === 'anime' ? `${f.episodesWatched}/${f.totalEpisodes} ep` : `${f.hours}h`}</div>
@@ -1891,6 +3319,7 @@
               const id = Number(btn.getAttribute('data-pin-id'));
               const target = ITEMS.find((i) => i.id === id);
               if (target) {
+                state.curatorMode = false;
                 state.mediaType = target.mediaType;
                 state.selectedId = target.id;
                 setProfileOpen(false);
@@ -1910,46 +3339,117 @@
         }
 
         function renderInstallPanel() {
-          const info = INSTALL_CONTENT[state.installTab];
+          const dict = I18N[state.locale];
+          const info = dict.install[state.installTab];
+
           $('install-panel').innerHTML = `
-            <h3 style="margin:0 0 8px;font-size:18px;font-weight:600">${escapeHtml(info.title)}</h3>
-            <p style="margin:0;font-size:14.5px;color:var(--text-secondary)">${escapeHtml(info.desc)}</p>
-            <div class="code-block">
-              <code>${escapeHtml(info.cmd)}</code>
-              <button type="button" class="copy-btn" id="install-copy-btn">Copiar</button>
+            <div class="install-panel-inner">
+              <h3 style="margin:0 0 8px;font-size:21px;font-weight:650;letter-spacing:-0.02em">${escapeHtml(info.title)}</h3>
+              <p style="margin:0;font-size:14.5px;color:var(--text-secondary)">${escapeHtml(info.desc)}</p>
+
+              <ol class="install-steps">
+                ${info.steps
+                  .map(
+                    (step, i) => `<li><span class="step-num">${i + 1}</span><span>${escapeHtml(step)}</span></li>`
+                  )
+                  .join('')}
+              </ol>
+
+              <div class="code-block">
+                <code>${escapeHtml(info.cmd)}</code>
+                <button type="button" class="copy-btn" id="install-copy-btn">${escapeHtml(dict.copyLabel)}</button>
+              </div>
+              <p style="margin:14px 0 0;font-size:13px;color:var(--text-tertiary)">${escapeHtml(info.note)}</p>
             </div>
-            <p style="margin:14px 0 0;font-size:13px;color:var(--text-tertiary)">${escapeHtml(info.note)}</p>
+
+            <div class="installer-card-preview install-panel-inner">
+              <div style="display:flex;align-items:center;gap:12px">
+                <span class="brand-mark" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M4.5 2.8C4.5 1.95 5.45 1.44 6.17 1.89L13.1 6.23C13.78 6.66 13.78 7.64 13.1 8.07L6.17 12.41C5.45 12.86 4.5 12.35 4.5 11.5V2.8Z" fill="white" />
+                  </svg>
+                </span>
+                <div>
+                  <div style="font-size:15px;font-weight:650">${escapeHtml(info.previewTitle)}</div>
+                  <div style="font-size:12px;color:var(--text-tertiary)">${escapeHtml(info.previewSub)}</div>
+                </div>
+              </div>
+              <div class="installer-progress-track" aria-hidden="true">
+                <div class="installer-progress-fill"></div>
+              </div>
+              <div style="font-size:12.5px;color:var(--text-secondary)">${escapeHtml(info.previewMeta)}</div>
+              <a
+                href="https://github.com/takaokensei/replay/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-primary"
+                style="width:100%"
+              >
+                ${escapeHtml(dict.openReleases)}
+              </a>
+            </div>
           `;
+
           $('install-copy-btn').addEventListener('click', () => {
+            const btn = $('install-copy-btn');
             try {
               navigator.clipboard && navigator.clipboard.writeText(info.cmd);
             } catch (_) {}
-            $('install-copy-btn').textContent = 'Copiado ✓';
+            btn.textContent = dict.copiedLabel;
+            btn.classList.add('copied');
             setTimeout(() => {
-              const btn = $('install-copy-btn');
-              if (btn) btn.textContent = 'Copiar';
+              const current = $('install-copy-btn');
+              if (current) {
+                current.textContent = I18N[state.locale].copyLabel;
+                current.classList.remove('copied');
+              }
             }, 1800);
           });
         }
 
-        // Bind global interactions
+        // Bind global controls
         $('demo-tab-game').addEventListener('click', () => {
+          state.curatorMode = false;
+          state.selectedCuratorId = null;
           state.mediaType = 'game';
           state.collection = 'all';
           state.selectedId = null;
           renderDemo();
         });
+
         $('demo-tab-anime').addEventListener('click', () => {
+          state.curatorMode = false;
+          state.selectedCuratorId = null;
           state.mediaType = 'anime';
           state.collection = 'all';
           state.selectedId = null;
           renderDemo();
         });
+
+        $('demo-curator-btn').addEventListener('click', () => {
+          state.curatorMode = true;
+          state.selectedCuratorId = null;
+          state.selectedId = null;
+          renderDemo();
+        });
+
+        $('demo-sync-badge').addEventListener('click', () => {
+          state.syncQueued = !state.syncQueued;
+          updateSyncBadge(true);
+        });
+
+        $('reduce-glass-toggle').addEventListener('click', () => {
+          state.reduceTransparency = !state.reduceTransparency;
+          applyReduceTransparency();
+        });
+
         $('demo-search').addEventListener('input', (e) => {
+          state.curatorMode = false;
           state.query = e.target.value;
           state.selectedId = null;
           renderDemo();
         });
+
         $('demo-profile-btn').addEventListener('click', () => setProfileOpen(true));
         $('demo-profile-close').addEventListener('click', () => setProfileOpen(false));
         $('demo-profile-backdrop').addEventListener('click', () => setProfileOpen(false));
@@ -1972,15 +3472,75 @@
         document.querySelectorAll('[data-install-tab]').forEach((tab) => {
           tab.addEventListener('click', () => {
             state.installTab = tab.getAttribute('data-install-tab');
-            document.querySelectorAll('[data-install-tab]').forEach((t) =>
-              t.classList.toggle('active', t === tab)
-            );
+            document.querySelectorAll('[data-install-tab]').forEach((t) => {
+              const active = t === tab;
+              t.classList.toggle('active', active);
+              t.setAttribute('aria-selected', String(active));
+            });
+            updateInstallSlider();
             renderInstallPanel();
           });
         });
 
+        window.addEventListener('resize', () => requestAnimationFrame(updateInstallSlider));
+
+        // Scroll choreography: progress bar, header glass border, subtle stage elevation
+        const prefersReducedMotion =
+          window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const topbar = $('topbar');
+        const scrollProgress = $('scroll-progress');
+        const stageWrap = $('demo-stage-wrap');
+        let ticking = false;
+
+        function onScrollFrame() {
+          const y = window.scrollY || 0;
+          topbar.classList.toggle('scrolled', y > 10);
+          const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          const ratio = Math.min(1, Math.max(0, y / maxScroll));
+          scrollProgress.style.transform = `scaleX(${ratio})`;
+
+          if (!prefersReducedMotion && stageWrap) {
+            const rect = stageWrap.getBoundingClientRect();
+            const vh = window.innerHeight || 900;
+            const visible = Math.min(1, Math.max(0, (vh - rect.top) / (vh * 0.65)));
+            const scale = 0.986 + visible * 0.014;
+            stageWrap.style.transform = `scale(${scale.toFixed(4)})`;
+          }
+          ticking = false;
+        }
+
+        window.addEventListener(
+          'scroll',
+          () => {
+            if (!ticking) {
+              ticking = true;
+              requestAnimationFrame(onScrollFrame);
+            }
+          },
+          { passive: true }
+        );
+        onScrollFrame();
+
+        // Scroll reveal observer
+        const revealEls = document.querySelectorAll('.reveal');
+        if (!prefersReducedMotion && 'IntersectionObserver' in window) {
+          const io = new IntersectionObserver(
+            (entries) => {
+              entries.forEach((entry) => {
+                if (entry.isIntersecting) {
+                  entry.target.classList.add('in-view');
+                  io.unobserve(entry.target);
+                }
+              });
+            },
+            { threshold: 0.12, rootMargin: '0px 0px -24px 0px' }
+          );
+          revealEls.forEach((el) => io.observe(el));
+        } else {
+          revealEls.forEach((el) => el.classList.add('in-view'));
+        }
+
         applyLocale();
-        renderInstallPanel();
       })();
     </script>
   </body>

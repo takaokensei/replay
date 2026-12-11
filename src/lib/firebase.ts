@@ -4,6 +4,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -15,20 +16,33 @@ export const GOOGLE_DRIVE_SCOPES = [
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
+function initConfiguredFirestore(): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId || undefined;
+  try {
+    return initializeFirestore(
+      app,
+      {
+        // Automatically falls back from WebChannel streaming to HTTP long-polling
+        // when proxies, VPNs, firewalls, or embedded iframes stall persistent streams.
+        experimentalAutoDetectLongPolling: true,
+      },
+      databaseId
+    );
+  } catch {
+    return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+  }
+}
+
 let firestoreInstance: Firestore | null = null;
 try {
-  firestoreInstance = firebaseConfig.firestoreDatabaseId
-    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-    : getFirestore(app);
+  firestoreInstance = initConfiguredFirestore();
 } catch (error) {
   console.warn('Firestore initialization deferred:', error);
 }
 
 export function getFirestoreDb(): Firestore {
   if (!firestoreInstance) {
-    firestoreInstance = firebaseConfig.firestoreDatabaseId
-      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-      : getFirestore(app);
+    firestoreInstance = initConfiguredFirestore();
   }
   return firestoreInstance;
 }
@@ -37,8 +51,13 @@ export const firestore = firestoreInstance;
 
 // Validate Firestore connection on initial boot (ignores expected permission errors on probe doc)
 if (typeof window !== 'undefined' && firestoreInstance) {
-  void getDocFromServer(doc(firestoreInstance, 'test', 'connection')).catch(
-    (error: unknown) => {
+  void (async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+    try {
+      await getDocFromServer(doc(firestoreInstance, 'test', 'connection'));
+    } catch (error: unknown) {
       if (
         error instanceof Error &&
         error.message.includes('the client is offline')
@@ -46,7 +65,7 @@ if (typeof window !== 'undefined' && firestoreInstance) {
         console.error('Please check your Firebase configuration.');
       }
     }
-  );
+  })();
 }
 
 export const googleAuthProvider = new GoogleAuthProvider();

@@ -794,6 +794,30 @@ export interface TranslationDictionary {
     offlineBadge: string;
     offlineDescription: string;
   };
+  pgSync: {
+    ariaLabel: string;
+    title: string;
+    syncedBadge: string;
+    localBadge: string;
+    syncingBadge: string;
+    offlineBadge: string;
+    queuedBadge: string;
+    errorBadge: string;
+    syncedDescription: string;
+    localDescription: string;
+    syncingDescription: string;
+    offlineDescription: string;
+    offlineWithQueueDescription: string;
+    queuedDescription: string;
+    errorDescription: string;
+    pendingChangesLabel: string;
+    lastSyncedLabel: string;
+    neverSynced: string;
+    syncNowButton: string;
+    retrySyncButton: string;
+    signInToSyncButton: string;
+    clearQueueButton: string;
+  };
 }
 
 export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
@@ -896,7 +920,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       addAnime: 'Add Anime',
       addNewAnime: 'Add new anime',
       newAnimeInCollection: 'New anime in “{label}”',
-      searchAnimePlaceholder: 'Search anime, studios, or notes',
+      searchAnimePlaceholder: 'Search anime…',
       emptyAnimeTitle: 'No anime found',
       emptyAnimeDescription:
         'Add an anime via Tenrai / MyAnimeList search or import your MAL & AniList collection.',
@@ -940,7 +964,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       viewModeGroup: 'View mode',
       gridView: 'Grid view',
       listView: 'List view',
-      searchPlaceholder: 'Search games, studios, or notes',
+      searchPlaceholder: 'Search games…',
       searchAria: 'Search library',
       clearSearch: 'Clear search',
       newGame: 'New Game',
@@ -1600,6 +1624,30 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       offlineBadge: 'Offline mode',
       offlineDescription: 'Browsing local cached library',
     },
+    pgSync: {
+      ariaLabel: 'PostgreSQL sync status',
+      title: 'PostgreSQL Sync',
+      syncedBadge: 'Synced',
+      localBadge: 'Local',
+      syncingBadge: 'Syncing…',
+      offlineBadge: 'Offline',
+      queuedBadge: '{count} queued',
+      errorBadge: 'Sync issue ({count})',
+      syncedDescription: 'Connected to PostgreSQL. All library changes are saved.',
+      localDescription: 'Changes are stored locally on this device. Sign in to sync with PostgreSQL.',
+      syncingDescription: 'Replaying queued offline changes to PostgreSQL…',
+      offlineDescription: 'You are offline. New changes will queue automatically.',
+      offlineWithQueueDescription: 'Offline with {count} pending change(s) waiting to sync when back online.',
+      queuedDescription: '{count} change(s) queued for PostgreSQL sync.',
+      errorDescription: 'Could not reach PostgreSQL. Queued changes remain safely saved.',
+      pendingChangesLabel: 'Offline queue',
+      lastSyncedLabel: 'Last synced',
+      neverSynced: 'Not yet synced',
+      syncNowButton: 'Sync now',
+      retrySyncButton: 'Retry sync',
+      signInToSyncButton: 'Sign in to enable PostgreSQL sync',
+      clearQueueButton: 'Discard queue',
+    },
   },
 
   ja: {
@@ -1701,7 +1749,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       addAnime: 'アニメを追加',
       addNewAnime: '新しいアニメを追加',
       newAnimeInCollection: '「{label}」にアニメを追加',
-      searchAnimePlaceholder: 'アニメ、制作会社、メモを検索',
+      searchAnimePlaceholder: 'アニメを検索…',
       emptyAnimeTitle: 'アニメが見つかりません',
       emptyAnimeDescription:
         'Tenrai / MyAnimeList 検索から作品を追加するか、MAL・AniListのリストをインポートできます。',
@@ -1745,7 +1793,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       viewModeGroup: '表示形式',
       gridView: 'グリッド表示',
       listView: 'リスト表示',
-      searchPlaceholder: 'タイトル、開発元、メモを検索',
+      searchPlaceholder: 'ゲームを検索…',
       searchAria: 'ライブラリを検索',
       clearSearch: '検索をクリア',
       newGame: 'ゲームを追加',
@@ -2405,6 +2453,30 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       offlineBadge: 'オフライン',
       offlineDescription: 'キャッシュ済みライブラリを表示中',
     },
+    pgSync: {
+      ariaLabel: 'PostgreSQL 同期ステータス',
+      title: 'PostgreSQL 同期',
+      syncedBadge: '同期済み',
+      localBadge: 'ローカル',
+      syncingBadge: '同期中…',
+      offlineBadge: 'オフライン',
+      queuedBadge: '{count}件待機',
+      errorBadge: '同期エラー ({count})',
+      syncedDescription: 'PostgreSQL に接続済みです。すべての変更が保存されています。',
+      localDescription: '変更はこのデバイスにローカル保存されます。ログインすると PostgreSQL と同期できます。',
+      syncingDescription: 'オフラインキューの変更を PostgreSQL に反映しています…',
+      offlineDescription: 'オフライン中です。新しい変更は自動でキューに追加されます。',
+      offlineWithQueueDescription: 'オフライン中。再接続後に {count} 件の変更を同期します。',
+      queuedDescription: 'PostgreSQL への同期待ちの変更が {count} 件あります。',
+      errorDescription: 'PostgreSQL に接続できませんでした。変更は安全にキューに保持されています。',
+      pendingChangesLabel: 'オフラインキュー',
+      lastSyncedLabel: '最終同期',
+      neverSynced: '未同期',
+      syncNowButton: '今すぐ同期',
+      retrySyncButton: '再試行',
+      signInToSyncButton: 'ログインして PostgreSQL 同期を有効化',
+      clearQueueButton: 'キューをクリア',
+    },
   },
 
   'pt-BR': {
@@ -2506,7 +2578,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       addAnime: 'Adicionar anime',
       addNewAnime: 'Adicionar novo anime',
       newAnimeInCollection: 'Novo anime em “{label}”',
-      searchAnimePlaceholder: 'Buscar animes, estúdios ou notas',
+      searchAnimePlaceholder: 'Buscar animes…',
       emptyAnimeTitle: 'Nenhum anime encontrado',
       emptyAnimeDescription:
         'Adicione títulos pela busca Tenrai / MyAnimeList ou importe sua lista do MAL e AniList.',
@@ -2550,7 +2622,7 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       viewModeGroup: 'Modo de exibição',
       gridView: 'Visualização em grade',
       listView: 'Visualização em lista',
-      searchPlaceholder: 'Buscar jogos, estúdios ou notas',
+      searchPlaceholder: 'Buscar jogos…',
       searchAria: 'Buscar na biblioteca',
       clearSearch: 'Limpar busca',
       newGame: 'Novo jogo',
@@ -3209,6 +3281,30 @@ export const TRANSLATIONS: Record<AppLocale, TranslationDictionary> = {
       installGotIt: 'Entendi',
       offlineBadge: 'Modo offline',
       offlineDescription: 'Navegando na biblioteca em cache',
+    },
+    pgSync: {
+      ariaLabel: 'Status da fila de sincronização PostgreSQL',
+      title: 'Sincronização PostgreSQL',
+      syncedBadge: 'Sincronizado',
+      localBadge: 'Local',
+      syncingBadge: 'Sincronizando…',
+      offlineBadge: 'Offline',
+      queuedBadge: '{count} na fila',
+      errorBadge: 'Pendência ({count})',
+      syncedDescription: 'Conectado ao PostgreSQL. Todas as alterações da biblioteca estão salvas.',
+      localDescription: 'Alterações salvas localmente neste dispositivo. Entre para sincronizar com o PostgreSQL.',
+      syncingDescription: 'Enviando alterações da fila offline para o PostgreSQL…',
+      offlineDescription: 'Você está offline. Novas alterações entrarão na fila automaticamente.',
+      offlineWithQueueDescription: 'Offline com {count} alteração(ões) na fila aguardando reconexão.',
+      queuedDescription: '{count} alteração(ões) aguardando envio para o PostgreSQL.',
+      errorDescription: 'Não foi possível alcançar o PostgreSQL. As alterações continuam protegidas na fila.',
+      pendingChangesLabel: 'Fila offline',
+      lastSyncedLabel: 'Última sincronização',
+      neverSynced: 'Ainda não sincronizado',
+      syncNowButton: 'Sincronizar agora',
+      retrySyncButton: 'Tentar novamente',
+      signInToSyncButton: 'Entrar para ativar sincronização PostgreSQL',
+      clearQueueButton: 'Descartar fila',
     },
   },
 };

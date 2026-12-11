@@ -27,30 +27,51 @@ jobs:
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
 
+      - name: Record app version
+        id: app
+        shell: bash
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Verify frontend
         run: |
           npm run build
+          npm run build:installer
           npm run lint
 
-      - name: Build Windows installers
-        run: npm run tauri:build -- --bundles msi,nsis
+      - name: Build REPLAY Windows core and branded NSIS updater
+        run: npm run tauri:build -- --bundles nsis
+
+      - name: Stage Windows payload and build custom REPLAY Installer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.app.outputs.version }}
+        run: |
+          node scripts/stage-windows-payload.mjs
+          cargo build --release --manifest-path src-installer/Cargo.toml
+          $outDir = "src-installer/target/release/bundle"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $dest = Join-Path $outDir "REPLAY_${env:APP_VERSION}_x64-installer.exe"
+          Copy-Item "src-installer/target/release/replay-installer.exe" $dest -Force
 
       - name: Verify installer files
         shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.app.outputs.version }}
         run: |
-          $files = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi, src-tauri/target/release/bundle/nsis/*.exe -ErrorAction SilentlyContinue
-          if (-not ($files | Where-Object Extension -eq ".msi")) {
-            throw "No MSI installer was produced."
+          $custom = @(Get-ChildItem "src-installer/target/release/bundle/REPLAY_${env:APP_VERSION}_x64-installer.exe" -ErrorAction Stop)
+          $nsis = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -ErrorAction Stop)
+          if ($custom.Count -ne 1) {
+            throw "Custom REPLAY native Windows installer was not produced."
           }
-          if (-not ($files | Where-Object Extension -eq ".exe")) {
-            throw "No NSIS installer was produced."
+          if ($nsis.Count -ne 1) {
+            throw "Branded NSIS updater installer was not produced."
           }
-          $files | Select-Object FullName, Length | Format-Table -AutoSize
+          $custom + $nsis | Select-Object FullName, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v4
         with:
           name: replay-windows-x64-installers
           path: |
-            src-tauri/target/release/bundle/msi/*.msi
+            src-installer/target/release/bundle/REPLAY_*_x64-installer.exe
             src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

@@ -7,6 +7,7 @@ import {
 } from './unified-search.ts';
 import {
   computeWorkspaceFingerprint,
+  isFirestoreOfflineError,
   mergeCloudWorkspaceWithLocal,
   prepareWorkspaceForCloudSync,
   type CloudWorkspaceData,
@@ -248,4 +249,21 @@ test('filterSpotlightCommands matches diacritic-insensitive labels and keywords'
   assert.equal(filterSpotlightCommands(commands, 'claro')[0]?.id, 'theme');
   assert.equal(filterSpotlightCommands(commands, 'zzzzzz').length, 0);
 });
+
+test('isFirestoreOfflineError detects offline/unavailable errors without masking permission denials', () => {
+  assert.equal(
+    isFirestoreOfflineError(new Error('Failed to get document because the client is offline.')),
+    true
+  );
+  assert.equal(
+    isFirestoreOfflineError({ code: 'unavailable', message: 'Backend unreachable' }),
+    true
+  );
+  assert.equal(
+    isFirestoreOfflineError({ code: 'permission-denied', message: 'Missing or insufficient permissions.' }),
+    false
+  );
+  assert.equal(isFirestoreOfflineError(null), false);
+});
+
 

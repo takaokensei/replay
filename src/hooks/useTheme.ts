@@ -47,12 +47,13 @@ function applyThemeToDom(next: ThemeMode) {
   } else {
     root.classList.remove('dark');
   }
-  const themeColorMeta = document.querySelector<HTMLMetaElement>(
+  const themeColor = next === 'dark' ? '#1c1c1e' : '#ffffff';
+  const themeColorMetas = document.querySelectorAll<HTMLMetaElement>(
     'meta[name="theme-color"]'
   );
-  if (themeColorMeta) {
-    themeColorMeta.content = next === 'dark' ? '#1c1c1e' : '#ffffff';
-  }
+  themeColorMetas.forEach((meta) => {
+    meta.content = themeColor;
+  });
   try {
     window.localStorage.setItem(STORAGE_KEY, next);
   } catch {

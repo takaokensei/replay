@@ -17,6 +17,7 @@ import {
   Trash2,
   Unlink,
 } from 'lucide-react';
+import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
 import { GameCover } from '@/src/components/GameCover';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
 import {
@@ -121,7 +122,7 @@ export const GameListRow = memo(function GameListRow({
       }}
     >
       <ContextMenuTrigger asChild>
-        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-3 sm:gap-4 rounded-[11px] px-3 py-2.5 odd:bg-[var(--bg-subtle)]/42 transition-colors duration-150 hover:bg-[var(--bg-hover)]">
+        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-3 sm:gap-4 rounded-[10px] px-3 py-2.5 transition-colors duration-150 hover:bg-[var(--bg-hover)]">
           {/* Cover thumbnail + Title + Studio */}
           <button
             type="button"
@@ -251,32 +252,17 @@ export const GameListRow = memo(function GameListRow({
 
           {/* Right Quick Actions (Favorite + ···) */}
           <div className="flex items-center justify-end gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(game)}
-              aria-label={
+            <FavoriteToggleButton
+              isFavorite={game.isFavorite}
+              onToggle={() => onToggleFavorite(game)}
+              variant="row"
+              testId={`game-row-favorite-${game.id}`}
+              ariaLabel={
                 game.isFavorite
                   ? format(t.gameActions.unfavoriteGame, { title: game.title })
                   : format(t.gameActions.favoriteGame, { title: game.title })
               }
-              aria-pressed={game.isFavorite}
-              className={cn(
-                'inline-flex h-8 w-8 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150 active:scale-[0.84] cursor-pointer hover:bg-[var(--bg-hover)]',
-                game.isFavorite
-                  ? 'opacity-100'
-                  : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
-              )}
-            >
-              <Heart
-                className={cn(
-                  'h-4 w-4 transition-colors',
-                  game.isFavorite
-                    ? 'fill-[var(--accent)] text-[var(--accent)]'
-                    : 'text-[var(--text-secondary)]'
-                )}
-                strokeWidth={1.85}
-              />
-            </button>
+            />
 
             <DropdownMenu
               onOpenChange={(open) => {

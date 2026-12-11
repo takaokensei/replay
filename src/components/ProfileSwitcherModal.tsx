@@ -1096,11 +1096,19 @@ export function ProfileSwitcherModal({
                 }
                 transition={{ duration: 0.22, ease: EASE_OUT }}
                 data-testid="preferences-hub-view"
-                className="relative z-10 mx-3 flex h-[min(86dvh,720px)] w-full max-w-[940px] flex-col overflow-hidden rounded-[24px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.52)] md:flex-row"
+                className="relative z-10 mt-auto mx-0 flex h-[92dvh] w-full max-w-[940px] flex-col overflow-hidden rounded-t-[26px] rounded-b-none border border-b-0 border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.48)] md:my-auto md:mx-3 md:h-[min(86dvh,720px)] md:flex-row md:rounded-[24px] md:border-b"
               >
+                {/* iOS Sheet Grabber Handle (mobile only) */}
+                <div
+                  aria-hidden="true"
+                  className="md:hidden flex shrink-0 justify-center bg-[var(--bg-sidebar)] pt-2.5 pb-0.5"
+                >
+                  <span className="h-[5px] w-9 rounded-full bg-[var(--text-tertiary)]/35" />
+                </div>
+
                 {/* Left Settings Sidebar */}
                 <aside className="flex shrink-0 flex-col border-b border-[var(--border-hairline)] bg-[var(--bg-sidebar)] md:w-[244px] md:border-r md:border-b-0">
-                  <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between gap-2 px-4 py-3 md:py-4 border-b border-[var(--border-hairline)]">
                     <button
                       type="button"
                       onClick={() => setMode('switcher')}
@@ -1129,7 +1137,7 @@ export function ProfileSwitcherModal({
                             ? 'Fechar'
                             : 'Close'
                       }
-                      className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] active:scale-95 transition-transform cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1137,7 +1145,7 @@ export function ProfileSwitcherModal({
 
                   <nav
                     aria-label={isPt ? 'Categorias' : 'Settings categories'}
-                    className="flex gap-1 overflow-x-auto p-2.5 md:flex-col md:overflow-visible"
+                    className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 py-2.5 md:flex-col md:gap-1 md:overflow-visible md:p-2.5"
                   >
                     {(
                       [
@@ -1172,10 +1180,10 @@ export function ProfileSwitcherModal({
                           onClick={() => setActiveTab(item.id)}
                           data-testid={`prefs-tab-${item.id}`}
                           className={cn(
-                            'flex shrink-0 items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] transition-colors cursor-pointer',
+                            'flex shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-[13px] transition-colors cursor-pointer md:gap-2.5 md:rounded-[9px] md:px-2.5 md:py-2',
                             active
-                              ? 'bg-[var(--sidebar-item-active)] text-[var(--text-primary)] font-medium'
-                              : 'text-[var(--text-primary)]/85 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                              ? 'bg-[var(--bg-active)] text-[var(--accent)] font-semibold md:bg-[var(--sidebar-item-active)] md:text-[var(--text-primary)] md:font-medium'
+                              : 'bg-[var(--bg-subtle)]/70 text-[var(--text-secondary)] md:bg-transparent md:text-[var(--text-primary)]/85 md:hover:bg-[var(--sidebar-item-hover)] font-normal'
                           )}
                         >
                           <Icon
@@ -1285,7 +1293,7 @@ export function ProfileSwitcherModal({
 
                   <div
                     data-testid="preferences-scroll-pane"
-                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5"
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 pt-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] md:py-5"
                   >
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
@@ -1828,41 +1836,52 @@ export function ProfileSwitcherModal({
                         </div>
                       </section>
 
-                      {/* Reduce Transparency */}
-                      <section className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3.5">
-                        <div className="space-y-0.5">
-                          <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                            {isPt
-                              ? 'Reduzir transparência (Liquid Glass)'
-                              : 'Reduce transparency (Liquid Glass)'}
-                          </p>
-                          <p className="text-[12px] text-[var(--text-secondary)]">
-                            {isPt
-                              ? 'Usa superfícies sólidas na barra lateral, menus e controles do player.'
-                              : 'Uses opaque fallback surfaces on sidebar, menus, and player OSD.'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={reduceTransparency}
-                          onClick={onToggleReduceTransparency}
-                          className={cn(
-                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
-                            reduceTransparency
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--separator)]'
-                          )}
-                        >
-                          <span
+                      {/* Reduce Transparency — Native iOS / macOS System Settings Inset Row + Spring UISwitch */}
+                      <section className="overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45">
+                        <div className="flex min-h-[56px] items-center justify-between gap-4 px-4 py-3.5">
+                          <div className="space-y-0.5">
+                            <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                              {isPt
+                                ? 'Reduzir transparência (Liquid Glass)'
+                                : 'Reduce transparency (Liquid Glass)'}
+                            </p>
+                            <p className="text-[12px] leading-[1.45] text-[var(--text-secondary)]">
+                              {isPt
+                                ? 'Usa superfícies sólidas na barra lateral, menus e controles do player.'
+                                : 'Uses opaque fallback surfaces on sidebar, menus, and player OSD.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={reduceTransparency}
+                            onClick={onToggleReduceTransparency}
                             className={cn(
-                              'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                              'relative inline-flex h-[30px] w-[50px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]',
                               reduceTransparency
-                                ? 'translate-x-5.5'
-                                : 'translate-x-0.5'
+                                ? 'bg-[var(--accent)]'
+                                : 'bg-[var(--separator)] dark:bg-white/18'
                             )}
-                          />
-                        </button>
+                          >
+                            <motion.span
+                              layout
+                              transition={
+                                prefersReducedMotion
+                                  ? { duration: 0.01 }
+                                  : {
+                                      type: 'spring',
+                                      stiffness: 520,
+                                      damping: 32,
+                                      mass: 0.7,
+                                    }
+                              }
+                              className={cn(
+                                'block h-[26px] w-[26px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.22),0_0.5px_1px_rgba(0,0,0,0.12)]',
+                                reduceTransparency ? 'ml-auto' : 'ml-0'
+                              )}
+                            />
+                          </button>
+                        </div>
                       </section>
                     </div>
                   )}

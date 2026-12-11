@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+dist-installer/
+dev-dist/
+.playwright-cli/
+src-installer/payload/replay.exe.gz
+src-installer/target/

@@ -1,0 +1,31 @@
+[package]
+name = "replay-installer"
+version = "1.2.0"
+description = "REPLAY — Native Windows Installer"
+authors = ["REPLAY"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "replay_installer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

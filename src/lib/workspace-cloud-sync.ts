@@ -269,9 +269,27 @@ export function computeWorkspaceFingerprint(data: CloudWorkspaceData): string {
   return JSON.stringify(prepareWorkspaceForCloudSync(data));
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  if (code === 'unavailable') return true;
+
+  const message = (
+    error instanceof Error ? error.message : String(error)
+  ).toLowerCase();
+  return (
+    message.includes('client is offline') ||
+    message.includes('could not reach cloud firestore backend') ||
+    message.includes('network error')
+  );
+}
+
 export async function loadUserWorkspaceFromCloud(
   uid: string
-): Promise<{ exists: boolean; data: CloudWorkspaceData | null }> {
+): Promise<{ exists: boolean; data: CloudWorkspaceData | null; offline?: boolean }> {
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(getFirestoreDb(), 'users', uid));
@@ -306,6 +324,9 @@ export async function loadUserWorkspaceFromCloud(
     });
     return { exists: true, data: prepared };
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return { exists: false, data: null, offline: true };
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -314,7 +335,7 @@ export async function saveUserWorkspaceToCloud(
   uid: string,
   workspace: CloudWorkspaceData,
   documentExists: boolean
-): Promise<void> {
+): Promise<boolean> {
   const path = `users/${uid}`;
   const prepared = prepareWorkspaceForCloudSync(workspace);
   const docRef = doc(getFirestoreDb(), 'users', uid);
@@ -341,7 +362,11 @@ export async function saveUserWorkspaceToCloud(
         updatedAt: serverTimestamp(),
       });
     }
+    return true;
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return false;
+    }
     handleFirestoreError(
       error,
       documentExists ? OperationType.UPDATE : OperationType.CREATE,

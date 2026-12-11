@@ -172,25 +172,38 @@ export function CinemaSettingsMenu({
   };
 
   const subtitleStyleLabel = (style: SubtitleVisualStyle) => {
-    if (style === 'outline') return 'Outline';
+    if (style === 'outline') {
+      return locale === 'en' ? 'Outline' : locale === 'ja' ? '縁取り' : 'Contorno';
+    }
     if (style === 'glass') return t.cinemaPlayer.subtitleStyleGlass;
     if (style === 'high-contrast') return t.cinemaPlayer.subtitleStyleHighContrast;
     return t.cinemaPlayer.subtitleStyleShadow;
   };
 
   const subtitleFontLabel = (font: SubtitleFontFamily) => {
-    if (font === 'rounded') return 'Rounded';
-    if (font === 'serif') return 'Serif';
-    if (font === 'cinema') return 'Cinema';
-    if (font === 'mono') return 'Mono';
-    return 'System';
+    if (font === 'rounded') return locale === 'ja' ? '丸ゴシック' : 'Rounded';
+    if (font === 'serif') return locale === 'ja' ? '明朝' : 'Serif';
+    if (font === 'cinema') return locale === 'ja' ? 'シネマ' : 'Cinema';
+    if (font === 'mono') return locale === 'ja' ? '等幅' : 'Mono';
+    return 'SF Pro';
   };
 
   const subtitlePositionLabel = (pos: SubtitleBottomPosition) => {
-    if (pos === 'low') return 'Low';
-    if (pos === 'high') return 'High';
-    return 'Normal';
+    if (pos === 'low') {
+      return locale === 'en' ? 'Low' : locale === 'ja' ? '低' : 'Baixa';
+    }
+    if (pos === 'high') {
+      return locale === 'en' ? 'High' : locale === 'ja' ? '高' : 'Alta';
+    }
+    return locale === 'ja' ? '標準' : 'Normal';
   };
+
+  const subtitleFontHeading =
+    locale === 'en' ? 'Font' : locale === 'ja' ? 'フォント' : 'Tipografia';
+  const subtitleColorHeading =
+    locale === 'en' ? 'Color' : locale === 'ja' ? '色' : 'Cor';
+  const subtitlePositionHeading =
+    locale === 'en' ? 'Position' : locale === 'ja' ? '位置' : 'Posição';
 
   const formattedOffset =
     subtitleOffsetSeconds === 0
@@ -258,7 +271,7 @@ export function CinemaSettingsMenu({
                 >
                   <span
                     className={cn(
-                      'inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-150',
+                      'inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                       autoplayNext ? 'translate-x-[18px]' : 'translate-x-[2px]'
                     )}
                   />
@@ -522,53 +535,55 @@ export function CinemaSettingsMenu({
 
                   {/* Simultaneous Subtitle Translation Control */}
                   {activeSubtitleId && onToggleLiveTranslate && (
-                    <div className="border-t border-white/10 pt-2 px-1">
+                    <div className="border-t border-white/10 pt-1.5">
                       <button
                         type="button"
                         role="switch"
                         aria-checked={liveTranslateActive}
                         onClick={onToggleLiveTranslate}
                         data-testid="cinema-subtitle-live-translate-toggle"
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer',
-                          liveTranslateActive
-                            ? 'bg-[#0A84FF]/22 text-white ring-1 ring-inset ring-[#0A84FF]/45'
-                            : 'bg-white/6 text-white/85 hover:bg-white/10'
-                        )}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-white/92 hover:bg-white/10 active:scale-[0.985] transition-[background-color,transform] duration-150 sm:min-h-[38px] cursor-pointer"
                       >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Languages className="h-4 w-4 shrink-0 text-[#409CFF]" strokeWidth={2} />
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Languages
+                            className={cn(
+                              'h-4 w-4 shrink-0 transition-colors duration-150',
+                              liveTranslateActive ? 'text-[#409CFF]' : 'text-white/65'
+                            )}
+                            strokeWidth={1.9}
+                          />
                           <span className="min-w-0">
-                            <span className="block truncate text-[12.5px] font-medium">
+                            <span className="block truncate text-[13px] font-medium">
                               {locale === 'en'
                                 ? 'Live AI translation'
                                 : locale === 'ja'
                                   ? '同時 AI 翻訳'
                                   : 'Tradução simultânea'}
                             </span>
-                            {liveTranslatePairLabel && (
-                              <span className="block truncate text-[11px] text-white/60 tabular-nums">
+                            {(liveTranslateStatusText || liveTranslatePairLabel) && (
+                              <span className="block truncate text-[11px] text-white/58 tabular-nums">
                                 {liveTranslateStatusText || liveTranslatePairLabel}
                               </span>
                             )}
                           </span>
                         </span>
                         <span
+                          aria-hidden="true"
                           className={cn(
-                            'inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors',
-                            liveTranslateActive ? 'bg-[#0A84FF]' : 'bg-white/25'
+                            'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-150',
+                            liveTranslateActive ? 'bg-[#0A84FF]' : 'bg-white/22'
                           )}
                         >
                           <span
                             className={cn(
-                              'h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
-                              liveTranslateActive ? 'translate-x-4' : 'translate-x-0'
+                              'inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                              liveTranslateActive ? 'translate-x-[18px]' : 'translate-x-[2px]'
                             )}
                           />
                         </span>
                       </button>
                       {liveTranslateError && (
-                        <p className="mt-1 px-2 text-[11px] text-[#FF6961]">
+                        <p className="mt-1 px-2.5 text-[11px] leading-snug text-[#FF6961]">
                           {liveTranslateError}
                         </p>
                       )}
@@ -580,7 +595,7 @@ export function CinemaSettingsMenu({
                     <p className="px-1.5 pb-1.5 text-[11px] font-semibold text-white/55">
                       {t.cinemaPlayer.subtitleSize}
                     </p>
-                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/8 p-1">
+                    <div className="grid grid-cols-4 gap-0.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                       {SUBTITLE_SIZE_OPTIONS.map((size) => {
                         const active = subtitleSize === size;
                         return (
@@ -591,10 +606,10 @@ export function CinemaSettingsMenu({
                             onClick={() => onSelectSubtitleSize(size)}
                             data-testid={`cinema-subtitle-size-${size}`}
                             className={cn(
-                              'rounded-lg py-1.5 text-[11.5px] font-medium transition-colors cursor-pointer',
+                              'rounded-[7.5px] py-1.5 text-[11.5px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer',
                               active
-                                ? 'bg-[#0A84FF] text-white shadow-sm'
-                                : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                ? 'bg-white/22 text-white shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.22)]'
+                                : 'text-white/70 hover:bg-white/8 hover:text-white'
                             )}
                           >
                             {subtitleSizeLabel(size)}
@@ -608,9 +623,9 @@ export function CinemaSettingsMenu({
                   <div className="px-1 space-y-2">
                     <div>
                       <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
-                        Font
+                        {subtitleFontHeading}
                       </p>
-                      <div className="grid grid-cols-5 gap-1 rounded-xl bg-white/8 p-1">
+                      <div className="grid grid-cols-5 gap-0.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                         {SUBTITLE_FONT_OPTIONS.map((font) => {
                           const active = subtitleFontFamily === font;
                           return (
@@ -621,10 +636,10 @@ export function CinemaSettingsMenu({
                               onClick={() => onSelectSubtitleFontFamily(font)}
                               data-testid={`cinema-subtitle-font-${font}`}
                               className={cn(
-                                'rounded-lg py-1 text-[10.5px] font-medium transition-colors cursor-pointer truncate px-1',
+                                'rounded-[7.5px] py-1 text-[10.5px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer truncate px-1',
                                 active
-                                  ? 'bg-[#0A84FF] text-white shadow-sm'
-                                  : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                  ? 'bg-white/22 text-white shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.22)]'
+                                  : 'text-white/70 hover:bg-white/8 hover:text-white'
                               )}
                             >
                               {subtitleFontLabel(font)}
@@ -637,9 +652,9 @@ export function CinemaSettingsMenu({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
-                          Color
+                          {subtitleColorHeading}
                         </p>
-                        <div className="flex items-center gap-1.5 rounded-xl bg-white/8 p-1">
+                        <div className="flex items-center gap-0.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                           {SUBTITLE_COLOR_OPTIONS.map((color) => {
                             const active = subtitleColor === color;
                             return (
@@ -651,12 +666,17 @@ export function CinemaSettingsMenu({
                                 onClick={() => onSelectSubtitleColor(color)}
                                 data-testid={`cinema-subtitle-color-${color}`}
                                 className={cn(
-                                  'flex flex-1 items-center justify-center rounded-lg py-1.5 transition-colors cursor-pointer',
-                                  active ? 'bg-white/20 ring-1 ring-[#0A84FF]' : 'hover:bg-white/10'
+                                  'flex flex-1 items-center justify-center rounded-[7.5px] py-1.5 transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer',
+                                  active
+                                    ? 'bg-white/22 shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.22)]'
+                                    : 'hover:bg-white/8'
                                 )}
                               >
                                 <span
-                                  className="h-3.5 w-3.5 rounded-full border border-black/35"
+                                  className={cn(
+                                    'h-3.5 w-3.5 rounded-full border border-black/35',
+                                    active && 'ring-2 ring-[#0A84FF] ring-offset-1 ring-offset-black/40'
+                                  )}
                                   style={{ backgroundColor: SUBTITLE_COLOR_HEX_MAP[color] }}
                                 />
                               </button>
@@ -666,9 +686,9 @@ export function CinemaSettingsMenu({
                       </div>
                       <div>
                         <p className="px-1.5 pb-1 text-[11px] font-semibold text-white/55">
-                          Position
+                          {subtitlePositionHeading}
                         </p>
-                        <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-white/8 p-1">
+                        <div className="grid grid-cols-3 gap-0.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                           {SUBTITLE_POSITION_OPTIONS.map((pos) => {
                             const active = subtitleBottomPosition === pos;
                             return (
@@ -679,10 +699,10 @@ export function CinemaSettingsMenu({
                                 onClick={() => onSelectSubtitleBottomPosition(pos)}
                                 data-testid={`cinema-subtitle-pos-${pos}`}
                                 className={cn(
-                                  'rounded-lg py-1 text-[10.5px] font-medium transition-colors cursor-pointer',
+                                  'rounded-[7.5px] py-1 text-[10.5px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer',
                                   active
-                                    ? 'bg-[#0A84FF] text-white'
-                                    : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                    ? 'bg-white/22 text-white shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.22)]'
+                                    : 'text-white/70 hover:bg-white/8 hover:text-white'
                                 )}
                               >
                                 {subtitlePositionLabel(pos)}
@@ -699,7 +719,7 @@ export function CinemaSettingsMenu({
                     <p className="px-1.5 pb-1.5 text-[11px] font-semibold text-white/55">
                       {t.cinemaPlayer.subtitleStyle}
                     </p>
-                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/8 p-1">
+                    <div className="grid grid-cols-2 gap-0.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                       {SUBTITLE_STYLE_OPTIONS.map((style) => {
                         const active = subtitleStyle === style;
                         return (
@@ -710,10 +730,10 @@ export function CinemaSettingsMenu({
                             onClick={() => onSelectSubtitleStyle(style)}
                             data-testid={`cinema-subtitle-style-${style}`}
                             className={cn(
-                              'rounded-lg py-1.5 text-[11.5px] font-medium transition-colors cursor-pointer',
+                              'rounded-[7.5px] py-1.5 text-[11.5px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer',
                               active
-                                ? 'bg-[#0A84FF] text-white shadow-sm'
-                                : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                ? 'bg-white/22 text-white shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.22)]'
+                                : 'text-white/70 hover:bg-white/8 hover:text-white'
                             )}
                           >
                             {subtitleStyleLabel(style)}
@@ -740,12 +760,12 @@ export function CinemaSettingsMenu({
                           </button>
                         )}
                       </div>
-                      <div className="flex items-center justify-between gap-1.5 rounded-xl bg-white/8 p-1">
+                      <div className="flex items-center justify-between gap-1.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                         <button
                           type="button"
                           onClick={() => onAdjustSubtitleOffset(-0.25)}
                           data-testid="cinema-subtitle-offset-minus"
-                          className="inline-flex h-8 w-10 items-center justify-center rounded-lg text-white/85 hover:bg-white/14 cursor-pointer"
+                          className="inline-flex h-8 w-10 items-center justify-center rounded-[7.5px] text-white/85 hover:bg-white/14 active:scale-[0.95] transition-[background-color,transform] duration-150 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -759,7 +779,7 @@ export function CinemaSettingsMenu({
                           type="button"
                           onClick={() => onAdjustSubtitleOffset(0.25)}
                           data-testid="cinema-subtitle-offset-plus"
-                          className="inline-flex h-8 w-10 items-center justify-center rounded-lg text-white/85 hover:bg-white/14 cursor-pointer"
+                          className="inline-flex h-8 w-10 items-center justify-center rounded-[7.5px] text-white/85 hover:bg-white/14 active:scale-[0.95] transition-[background-color,transform] duration-150 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>

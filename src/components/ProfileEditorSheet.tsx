@@ -275,7 +275,7 @@ export function ProfileEditorSheet({
           : { opacity: 0, scale: 0.97, y: 8 }
       }
       transition={{ duration: 0.24, ease: EASE_OUT }}
-      className="relative z-10 mx-3 flex h-[min(86dvh,640px)] w-full max-w-[920px] flex-col overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.28)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.62)] md:flex-row"
+      className="relative z-10 mt-auto mx-0 flex h-[92dvh] w-full max-w-[920px] flex-col overflow-hidden rounded-t-[26px] rounded-b-none border border-b-0 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.28)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.62)] md:my-auto md:mx-3 md:h-[min(86dvh,640px)] md:flex-row md:rounded-[26px] md:border-b"
     >
       {/* Hidden File Inputs */}
       <input
@@ -952,7 +952,7 @@ export function ProfileEditorSheet({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-hairline)] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-hairline)] px-5 sm:px-6 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] md:py-4">
           <div>
             {mode === 'edit' && canDelete && onDelete && (
               <button

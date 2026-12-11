@@ -1,4 +1,4 @@
-<p align="right"><strong>English</strong> · <a href="./README.ja.md">日本語</a> · <a href="./README.pt-BR.md">Brazilian Portuguese</a></p>
+<p align="right"><strong>English</strong> · <a href="./README.ja.md">日本語</a> · <a href="./README.pt-BR.md">Português (Brasil)</a></p>
 
 <div align="center">
   <picture>
@@ -15,7 +15,7 @@
   <br /><br />
 
   <p>
-    <a href="https://takaokensei.github.io/replay/"><strong>Official site and interactive demo</strong></a>
+    <a href="https://takaokensei.github.io/replay/?lang=en"><strong>Official site, interactive demo &amp; install guide</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://github.com/takaokensei/replay/releases/latest">Releases</a>
     &nbsp;&middot;&nbsp;
@@ -24,9 +24,9 @@
 
   <p>
     <img alt="Latest version" src="https://img.shields.io/github/v/release/takaokensei/replay?label=version&color=0071E3">
-    <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
+    <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-1D1D1F?logo=tauri&logoColor=white">
     <img alt="Languages" src="https://img.shields.io/badge/languages-EN%20%7C%20JA%20%7C%20PT--BR-1D1D1F">
-    <img alt="Proprietary license" src="https://img.shields.io/badge/license-proprietary-lightgrey">
+    <img alt="Proprietary license" src="https://img.shields.io/badge/license-proprietary-86868B">
   </p>
 </div>
 
@@ -38,9 +38,9 @@
 
 <br />
 
-**REPLAY** is a personal library for games and anime, designed with Apple-inspired clarity. Find titles quickly, track progress by playtime or episodes, import collections from external accounts, and keep your notes, achievements, and sessions close at hand — all in a clean interface that puts your collection first.
+**REPLAY** is a personal library for games and anime crafted with Apple-inspired calm and precision. Organize your collection across desktop, mobile, and TV, track playtime or episodes, import libraries from external accounts, explore AI-curated recommendations, and watch local or Google Drive episodes in Cinema Mode — all inside a quiet interface that keeps your artwork first.
 
-> Explore the interface in your browser with the [**interactive GitHub Pages demo**](https://takaokensei.github.io/replay/). Switch between Games and Anime, browse title details, and open the profile sidebar.
+> Try the live experience in your browser on the [**official interactive demo &amp; installation site**](https://takaokensei.github.io/replay/?lang=en). Switch between Games and Anime, preview the AI Curator, toggle the PostgreSQL offline queue indicator, and explore the glass Profile sidebar.
 
 ## Features
 
@@ -51,34 +51,49 @@
   </picture>
 </div>
 
-### Catalog and list integrations
+### What's inside
 
-- **Games (Steam & Playnite)**: Find high-resolution cover art, official screenshots, metadata, imported achievements and trophies, and compare playtime across platforms.
-- **Anime (Tenrai API / MyAnimeList & AniList)**: Search cover art, synopses, studios, and episode information through the [Tenrai API](https://api.tenrai.org/documentation), and import public lists from **MyAnimeList** and **AniList**.
-- **Profile sidebar**: A retractable side panel with a subtle background blur, showing playtime, watched episodes, trophies, and pinned favorites.
-- **Languages and accessibility**: **English** (default), **Japanese**, and **Brazilian Portuguese**, plus light and dark themes and a **Reduce Transparency** option.
+- **macOS Tahoe &amp; iOS 26 inspired craft**: Neutral surfaces, selective Liquid Glass on floating capsule navigation and controls, spring micro-interactions, Spotlight-style quick search (`⌘K` / `Ctrl+K`), light and dark appearances, and a built-in **Reduce Transparency** mode.
+- **Games (Steam &amp; Playnite)**: Search high-resolution cover art, official screenshots, metadata, imported Steam/PSN/Xbox achievements, and compare playtime across platforms.
+- **Anime (Tenrai API, MyAnimeList &amp; AniList)**: Browse covers, synopses, studios, and episode progress through the [Tenrai API](https://api.tenrai.org/documentation), sync via MyAnimeList OAuth, or import public lists from **MyAnimeList** and **AniList**.
+- **AI Anime Curator**: Personalized recommendations grounded in your library, with an in-app detail and artwork gallery preview powered by MyAnimeList and AniList catalog data.
+- **Profile, Genre Analytics &amp; Offline Sync**: Retractable glass Profile panel featuring a **Genre Playtime** chart, trophy summary, pinned favorites, and Cloud SQL **PostgreSQL sync** with a spring-animated offline queue indicator in the top bar.
+- **Cinema Mode &amp; Android TV**: Full-screen Google Drive video player with subtitle support, plus dedicated Leanback D-pad and gamepad navigation for Android TV.
+- **Three languages**: **English** (default), **日本語**, and **Português (Brasil)**.
 
-## Downloads
+## Downloads &amp; Installation
 
-Official installers are available on the [latest release](https://github.com/takaokensei/replay/releases/latest) page.
+Official builds are published on the [latest release](https://github.com/takaokensei/replay/releases/latest) page. See the [interactive install guide](https://takaokensei.github.io/replay/?lang=en#instalar) for step-by-step setup per OS.
 
-| Platform | File | Notes |
+| Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Linux x86_64** | `.deb` | Debian package for `amd64` systems. |
-| **macOS Apple Silicon** | `.dmg` | ARM64 disk image. Unsigned and not notarized. |
-| **Windows x64** | `.msi` and `.exe` | MSI and NSIS installers. |
-| **Android / Android TV** | `.apk` | ARM64 debug APKs for sideloading; not signed for Google Play. |
+| **Windows x64** | `REPLAY_1.2.0_x64-installer.exe` | **Custom REPLAY native installer** built with Tauri &amp; Rust (replaces generic MSI wizards), plus a branded NSIS updater `.exe`. |
+| **macOS Apple Silicon** | `.dmg` | ARM64 disk image. Unsigned and not notarized by Apple. |
+| **Linux x86_64** | `.deb` &amp; `install-linux.sh` | Debian package for `amd64`, plus a zero-sudo local install script (`~/.local`). |
+| **Android &amp; Android TV (ARM64)** | `.apk` | Dedicated phone and Leanback TV ARM64 debug APKs for sideloading. |
 
-> **macOS**: The v1.3.0 app is not signed or notarized by Apple, so Gatekeeper may show a security warning. Only bypass it if you trust the source.
-> **Android**: APKs are debug builds for testing and sideloading; they are not signed for Google Play.
-> **Automatic updates**: The *Check for Updates…* feature is available only in the Tauri desktop app, not in the web demo.
+> **macOS**: Releases are currently unsigned and not notarized by Apple, so Gatekeeper may show a warning on first launch. Only bypass it if you trust the official release.
+> **Android / Android TV**: Distributed APKs are debug builds intended for testing and sideloading; they are not signed for Google Play.
+> **Automatic updates**: *Check for Updates…* is available exclusively in the Tauri desktop app, not in the web demo.
 
-### Install on Linux
+### Quick install commands
 
-Download the `.deb` file from the Release and install it with:
+**Linux (Debian / Ubuntu):**
 
 ```bash
-sudo apt install ./REPLAY_1.3.0_amd64.deb
+sudo apt install ./REPLAY_1.2.0_amd64.deb
+```
+
+**Linux (zero-sudo local install for AppImage / binary):**
+
+```bash
+./scripts/install-linux.sh /path/to/REPLAY.AppImage
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Start-Process .\REPLAY_1.2.0_x64-installer.exe
 ```
 
 ## Development
@@ -87,9 +102,9 @@ sudo apt install ./REPLAY_1.3.0_amd64.deb
 
 - **Node.js 24+**
 - **Bun 1.4.5+**
-- **Rust and Cargo** (required to build the Tauri app)
+- **Rust and Cargo** (required to build the Tauri desktop app and custom Windows installer)
 
-To build the Linux desktop app, also install Tauri/WebKitGTK native dependencies. For Android builds, set up the Android SDK, JDK 17, and NDK, then follow the [native builds workflow](./.github/workflows/native-builds.yml).
+To build the Linux desktop app, also install Tauri/WebKitGTK native dependencies. For Android builds, configure the Android SDK, JDK 17, and NDK according to the [native builds workflow](./.github/workflows/native-builds.yml).
 
 ### Set up the project
 
@@ -99,21 +114,23 @@ cd replay
 bun install --frozen-lockfile
 ```
 
-### Run the app
+### Run locally
 
 ```bash
-npm run tauri:dev   # Desktop app in development mode
-npm run dev         # Web UI and local API only, without the desktop shell
+npm run tauri:dev       # Desktop app in development mode
+npm run dev             # Web UI + Express API server (also serves /docs locally)
 ```
 
-### Check and build
+### Verify and build
 
 ```bash
-npm run build
-npm run lint
+npm run build           # Production web bundle
+npm run build:installer # Custom REPLAY native installer UI bundle
+npm run lint            # TypeScript type-check
+npx tsx --test src/lib/*.test.ts
 ```
 
-To create a Linux desktop `.deb` package:
+To package a Linux `.deb` build:
 
 ```bash
 CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb
@@ -122,12 +139,13 @@ CARGO_BUILD_JOBS=3 npm run tauri:build -- --bundles deb
 ## Technologies
 
 <p>
-  <img alt="React" src="https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB">
+  <img alt="React 19" src="https://img.shields.io/badge/React_19-20232A?style=flat&logo=react&logoColor=61DAFB">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white">
   <img alt="Vite" src="https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white">
   <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat&logo=tailwindcss&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri_2-24C8DB?style=flat&logo=tauri&logoColor=white">
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-1D1D1F?style=flat&logo=rust&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white">
 </p>
 
 ## License

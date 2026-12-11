@@ -426,6 +426,9 @@ function ReplayShell() {
     games,
     loading,
     error,
+    pgSync,
+    flushPgQueue,
+    clearPgQueue,
     addGame,
     updateGame: rawUpdateGame,
     syncFavoriteStates,
@@ -857,6 +860,9 @@ function ReplayShell() {
     void loadUserWorkspaceFromCloud(uid)
       .then((res) => {
         if (cancelled) return;
+        if (res.offline) {
+          return;
+        }
         cloudWorkspaceDocExistsRef.current = res.exists;
         if (res.exists && res.data) {
           const localSnap = buildLocalCloudWorkspaceSnapshot();
@@ -891,9 +897,6 @@ function ReplayShell() {
       })
       .catch(() => {
         // Keep offline-first local state if Firestore is unreachable
-        if (!cancelled) {
-          cloudWorkspaceReadyRef.current = uid;
-        }
       });
 
     return () => {
@@ -919,7 +922,8 @@ function ReplayShell() {
         snapshot,
         cloudWorkspaceDocExistsRef.current
       )
-        .then(() => {
+        .then((saved) => {
+          if (!saved) return;
           cloudWorkspaceDocExistsRef.current = true;
           lastCloudFingerprintRef.current = fingerprint;
         })
@@ -2228,6 +2232,9 @@ function ReplayShell() {
               unifiedSearchResults={unifiedSearchResults}
               onSelectSearchHit={handleSelectSearchHit}
               onOpenSpotlight={() => setSpotlightOpen(true)}
+              pgSync={pgSync}
+              onSyncPgNow={() => void flushPgQueue()}
+              onClearPgQueue={clearPgQueue}
             />
 
           <main
@@ -2434,55 +2441,54 @@ function ReplayShell() {
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <div className="mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7">
-                        {/* Mobile Search Input (16px prevents iOS Safari auto-zoom) + Spotlight trigger */}
-                        <div className="relative md:hidden">
-                          <Search
-                            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
-                            strokeWidth={1.85}
-                          />
-                          <input
-                            type="search"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder={
-                              isPt
-                                ? isAnimeMedia
-                                  ? 'Buscar animes…'
-                                  : 'Buscar jogos…'
-                                : isAnimeMedia
-                                  ? 'Search anime…'
-                                  : 'Search games…'
-                            }
-                            aria-label={t.toolbar.searchAria}
-                            className="h-10 w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-10 pr-16 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25 focus-visible:outline-none"
-                          />
-                          {searchQuery ? (
-                            <button
-                              type="button"
-                              onClick={() => setSearchQuery('')}
-                              aria-label={t.toolbar.clearSearch}
-                              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)]"
-                            >
-                              <X className="h-3.5 w-3.5" strokeWidth={2.3} />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setSpotlightOpen(true)}
-                              data-testid="mobile-spotlight-trigger"
-                              aria-label={
+                        {/* iOS Large Title + Inset Search Field on Mobile (matches iOS Contacts / App Store) */}
+                        <div className="space-y-3 lg:hidden">
+                          <div className="flex items-baseline gap-2.5">
+                            <h1 className="apple-display truncate text-[28px] font-bold leading-[1.1] tracking-[-0.03em] text-[var(--text-primary)]">
+                              {activeCustomCollection
+                                ? activeCustomCollection.name
+                                : collectionLabels[activeCollection]}
+                            </h1>
+                            <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+                              {visibleGames.length}
+                            </span>
+                          </div>
+
+                          <div className="relative md:hidden">
+                            <Search
+                              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]"
+                              strokeWidth={1.9}
+                            />
+                            <input
+                              type="search"
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder={
                                 isPt
-                                  ? 'Abrir busca rápida Spotlight'
-                                  : 'Open Spotlight Quick Search'
+                                  ? isAnimeMedia
+                                    ? 'Buscar animes…'
+                                    : 'Buscar jogos…'
+                                  : isAnimeMedia
+                                    ? 'Search anime…'
+                                    : 'Search games…'
                               }
-                              className="absolute right-1.5 top-1/2 inline-flex h-7 -translate-y-1/2 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] active:scale-95 transition-transform cursor-pointer"
-                            >
-                              <span className="tabular-nums">{spotlightShortcut}</span>
-                            </button>
-                          )}
+                              aria-label={t.toolbar.searchAria}
+                              className="h-10 w-full rounded-[12px] bg-black/[0.055] dark:bg-[#2c2c2e] pl-10 pr-10 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[background-color,box-shadow] duration-150 focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
+                            />
+                            {searchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setSearchQuery('')}
+                                aria-label={t.toolbar.clearSearch}
+                                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/22 text-[var(--text-secondary)] cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" strokeWidth={2.3} />
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        {/* Apple Music-Style Content Header + Compact macOS 27 Popup Controls */}
+                        {/* Apple Music-Style Content Header + Compact macOS Tahoe Popup Controls */}
                         <div className="space-y-3">
                           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
                             <div className="hidden lg:flex items-baseline gap-2.5 shrink-0 max-w-full">
@@ -2502,7 +2508,7 @@ function ReplayShell() {
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:flex-wrap sm:justify-end">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:justify-end">
                               {/* Apple Music-style Library Picker for active Custom List */}
                               {activeCustomCollection && (
                                 <Button
@@ -2513,7 +2519,7 @@ function ReplayShell() {
                                   onClick={() =>
                                     setPickerCollectionId(activeCustomCollection.id)
                                   }
-                                  className="h-8.5 shrink-0 rounded-full px-3 text-[12.5px] whitespace-nowrap"
+                                  className="h-8 sm:h-8.5 shrink-0 rounded-full px-3 text-[12px] sm:text-[12.5px] whitespace-nowrap"
                                 >
                                   <ListPlus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
                                   <span>{t.customLists.addTitlesButton}</span>
@@ -2532,7 +2538,7 @@ function ReplayShell() {
                                     malOAuth.clearError();
                                     setQuickSyncOpen(true);
                                   }}
-                                  className="h-8.5 shrink-0 rounded-full px-3 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                                  className="h-8 sm:h-8.5 shrink-0 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.9} />
                                   <span>{t.quickSync.buttonLabel}</span>
@@ -2546,6 +2552,16 @@ function ReplayShell() {
                                   variant="ghost"
                                   size="sm"
                                   data-testid="library-select-mode-button"
+                                  aria-label={
+                                    selectionMode
+                                      ? t.batch.done
+                                      : t.batch.selectButton
+                                  }
+                                  title={
+                                    selectionMode
+                                      ? t.batch.done
+                                      : t.batch.selectButton
+                                  }
                                   onClick={() => {
                                     if (selectionMode) {
                                       handleClearBatchSelection();
@@ -2555,14 +2571,14 @@ function ReplayShell() {
                                   }}
                                   className={
                                     selectionMode
-                                      ? 'h-8.5 shrink-0 rounded-full px-3 text-[12.5px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)] whitespace-nowrap'
-                                      : 'h-8.5 shrink-0 rounded-full px-3 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap'
+                                      ? 'h-8 sm:h-8.5 shrink-0 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)] whitespace-nowrap'
+                                      : 'h-8 w-8 sm:h-8.5 sm:w-auto shrink-0 rounded-full px-0 sm:px-2.5 text-[12px] sm:text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap'
                                   }
                                 >
                                   {!selectionMode && (
                                     <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.9} />
                                   )}
-                                  <span>
+                                  <span className={selectionMode ? 'inline' : 'hidden sm:inline'}>
                                     {selectionMode
                                       ? t.batch.done
                                       : t.batch.selectButton}
@@ -2570,7 +2586,7 @@ function ReplayShell() {
                                 </Button>
                               )}
 
-                              <div className="shrink-0 sm:w-[144px]">
+                              <div className="shrink-0 sm:min-w-[118px] sm:max-w-[144px]">
                                 <Select
                                   value={platformFilter}
                                   onValueChange={setPlatformFilter}
@@ -2583,8 +2599,8 @@ function ReplayShell() {
                                     }
                                     className={
                                       platformFilter !== 'all'
-                                        ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
-                                        : undefined
+                                        ? 'h-8 sm:h-8.5 px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                        : 'h-8 sm:h-8.5 px-2.5 sm:px-3 text-[12px] sm:text-[12.5px]'
                                     }
                                   >
                                     <SelectValue
@@ -2610,7 +2626,7 @@ function ReplayShell() {
                                 </Select>
                               </div>
 
-                              <div className="shrink-0 sm:w-[132px]">
+                              <div className="shrink-0 sm:min-w-[108px] sm:max-w-[136px]">
                                 <Select
                                   value={genreFilter}
                                   onValueChange={setGenreFilter}
@@ -2619,8 +2635,8 @@ function ReplayShell() {
                                     aria-label={t.library.filterGenre}
                                     className={
                                       genreFilter !== 'all'
-                                        ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
-                                        : undefined
+                                        ? 'h-8 sm:h-8.5 px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                        : 'h-8 sm:h-8.5 px-2.5 sm:px-3 text-[12px] sm:text-[12.5px]'
                                     }
                                   >
                                     <SelectValue
@@ -2640,52 +2656,47 @@ function ReplayShell() {
                                 </Select>
                               </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <SlidersHorizontal
-                                  aria-hidden="true"
-                                  className="hidden sm:block h-3.5 w-3.5 text-[var(--text-tertiary)]"
-                                />
-                                <div className="sm:w-[164px]">
-                                  <Select
-                                    value={sortBy}
-                                    onValueChange={(value) =>
-                                      setSortBy(value as SortOption)
+                              <div className="shrink-0 sm:min-w-[144px] sm:max-w-[168px]">
+                                <Select
+                                  value={sortBy}
+                                  onValueChange={(value) =>
+                                    setSortBy(value as SortOption)
+                                  }
+                                >
+                                  <SelectTrigger
+                                    aria-label={
+                                      isAnimeMedia
+                                        ? t.media.sortAnime
+                                        : t.library.sortGames
                                     }
+                                    data-testid="library-sort-trigger"
+                                    className="h-8 sm:h-8.5 px-2.5 sm:px-3 text-[12px] sm:text-[12.5px]"
                                   >
-                                    <SelectTrigger
-                                      aria-label={
-                                        isAnimeMedia
-                                          ? t.media.sortAnime
-                                          : t.library.sortGames
-                                      }
-                                      data-testid="library-sort-trigger"
-                                    >
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="updated">
-                                        {sortLabels.updated}
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="updated">
+                                      {sortLabels.updated}
+                                    </SelectItem>
+                                    {isAnimeMedia && (
+                                      <SelectItem value="mal_score">
+                                        {sortLabels.mal_score}
                                       </SelectItem>
-                                      {isAnimeMedia && (
-                                        <SelectItem value="mal_score">
-                                          {sortLabels.mal_score}
-                                        </SelectItem>
-                                      )}
-                                      <SelectItem value="rating">
-                                        {sortLabels.rating}
-                                      </SelectItem>
-                                      <SelectItem value="title">
-                                        {sortLabels.title}
-                                      </SelectItem>
-                                      <SelectItem value="hours">
-                                        {sortLabels.hours}
-                                      </SelectItem>
-                                      <SelectItem value="year">
-                                        {sortLabels.year}
-                                      </SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </div>
+                                    )}
+                                    <SelectItem value="rating">
+                                      {sortLabels.rating}
+                                    </SelectItem>
+                                    <SelectItem value="title">
+                                      {sortLabels.title}
+                                    </SelectItem>
+                                    <SelectItem value="hours">
+                                      {sortLabels.hours}
+                                    </SelectItem>
+                                    <SelectItem value="year">
+                                      {sortLabels.year}
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
                               </div>
                             </div>
                           </div>
@@ -3109,7 +3120,7 @@ function ReplayShell() {
                           <span className="text-right">{t.library.tableRating}</span>
                           <span className="sr-only">{t.library.tableActions}</span>
                         </div>
-                        <div className="space-y-0.5">
+                        <div className="divide-y divide-[var(--border-hairline)]">
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
                           const driveEntry = driveMatchesByItemId.get(game.id) ?? null;

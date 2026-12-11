@@ -31,10 +31,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
+import { PgSyncStatusBadge } from '@/src/components/PgSyncStatusBadge';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
 import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
 import { PWAInstallMenuItem } from '@/src/components/PWAInstallButton';
 import { formatPlatformShortcut } from '@/src/lib/api';
+import type { PgSyncSnapshot } from '@/src/lib/pg-offline-queue';
 import type { UserProfile } from '@/src/lib/profiles';
 import {
   DropdownMenu,
@@ -111,6 +114,9 @@ interface ToolbarProps {
   unifiedSearchResults?: UnifiedSearchResults;
   onSelectSearchHit?: (hit: UnifiedSearchHit) => void;
   onOpenSpotlight?: () => void;
+  pgSync?: PgSyncSnapshot;
+  onSyncPgNow?: () => void;
+  onClearPgQueue?: () => void;
 }
 
 export function Toolbar({
@@ -153,6 +159,9 @@ export function Toolbar({
   unifiedSearchResults,
   onSelectSearchHit,
   onOpenSpotlight,
+  pgSync,
+  onSyncPgNow,
+  onClearPgQueue,
 }: ToolbarProps) {
   const { t, locale, setLocale, localeDescriptor, supportedLocales, format } =
     useI18n();
@@ -489,11 +498,23 @@ export function Toolbar({
 
           {/* Floating Liquid Glass Action Group */}
           <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            {pgSync && (
+              <PgSyncStatusBadge
+                sync={pgSync}
+                onSyncNow={onSyncPgNow}
+                onClearQueue={onClearPgQueue}
+                onSignIn={onSignIn}
+                compact
+                className="hidden sm:inline-flex"
+              />
+            )}
             <div className="replay-glass-pill flex h-[38px] items-center gap-0.5 rounded-full p-1 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleFavoriteSelected}
-                aria-label={
+              <FavoriteToggleButton
+                isFavorite={selectedGame.isFavorite}
+                onToggle={() => onToggleFavoriteSelected?.()}
+                variant="toolbar"
+                testId="detail-toolbar-favorite-button"
+                ariaLabel={
                   selectedGame.isFavorite
                     ? format(t.gameActions.unfavoriteGame, {
                         title: selectedGame.title,
@@ -502,27 +523,7 @@ export function Toolbar({
                         title: selectedGame.title,
                       })
                 }
-                aria-pressed={selectedGame.isFavorite}
-                className="inline-flex h-[30px] w-[32px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <motion.span
-                  key={selectedGame.isFavorite ? 'tb-fav-on' : 'tb-fav-off'}
-                  initial={selectedGame.isFavorite ? { scale: 0.7 } : false}
-                  animate={{ scale: 1 }}
-                  transition={APPLE_SPRING_SNAPPY}
-                  className="inline-flex"
-                >
-                  <Heart
-                    className={cn(
-                      'h-[16px] w-[16px] transition-colors',
-                      selectedGame.isFavorite
-                        ? 'fill-[var(--accent)] text-[var(--accent)]'
-                        : 'text-[var(--text-primary)]/80'
-                    )}
-                    strokeWidth={1.9}
-                  />
-                </motion.span>
-              </button>
+              />
 
               <span
                 aria-hidden="true"
@@ -691,19 +692,13 @@ export function Toolbar({
             )}
           </AnimatePresence>
 
-          {/* Mobile Title + Compact Media Switcher */}
+          {/* Mobile Compact Brand + Native iOS Liquid Glass Segmented Media Switcher */}
           <div className="flex items-center gap-2 lg:hidden min-w-0">
             <ReplayLogo size={26} />
-            <span className="apple-display truncate whitespace-nowrap text-[15.5px] sm:text-[16.5px] font-semibold text-[var(--text-primary)]">
-              {collectionLabels[activeCollection]}
-            </span>
-            <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums shrink-0">
-              {resultCount}
-            </span>
             <div
               role="tablist"
               aria-label={t.media.switcherAria}
-              className="ml-1 inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 shrink-0"
+              className="replay-glass-pill relative inline-flex h-[38px] items-center rounded-full p-1 shrink-0"
             >
               <button
                 type="button"
@@ -712,13 +707,21 @@ export function Toolbar({
                 aria-label={t.media.games}
                 onClick={() => onSelectMediaType('game')}
                 className={cn(
-                  'inline-flex h-8 w-9 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  'relative inline-flex h-[30px] w-[36px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'game'
-                    ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--text-tertiary)]'
+                    ? 'text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)]'
                 )}
               >
-                <Gamepad2 className="h-4 w-4" />
+                {activeMediaType === 'game' && (
+                  <motion.span
+                    layoutId="replay-mobile-media-pill"
+                    aria-hidden="true"
+                    transition={APPLE_SPRING_SNAPPY}
+                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.14] shadow-[0_1px_3px_rgba(0,0,0,0.12),inset_0_0.5px_0_rgba(255,255,255,0.7)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
+                  />
+                )}
+                <Gamepad2 className="relative z-10 h-4 w-4" strokeWidth={2} />
               </button>
               <button
                 type="button"
@@ -727,20 +730,37 @@ export function Toolbar({
                 aria-label={t.media.anime}
                 onClick={() => onSelectMediaType('anime')}
                 className={cn(
-                  'inline-flex h-8 w-9 items-center justify-center rounded-full transition-colors cursor-pointer',
+                  'relative inline-flex h-[30px] w-[36px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'anime'
-                    ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--text-tertiary)]'
+                    ? 'text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)]'
                 )}
               >
-                <Tv className="h-4 w-4" />
+                {activeMediaType === 'anime' && (
+                  <motion.span
+                    layoutId="replay-mobile-media-pill"
+                    aria-hidden="true"
+                    transition={APPLE_SPRING_SNAPPY}
+                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.14] shadow-[0_1px_3px_rgba(0,0,0,0.12),inset_0_0.5px_0_rgba(255,255,255,0.7)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
+                  />
+                )}
+                <Tv className="relative z-10 h-4 w-4" strokeWidth={2} />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Right: Floating Glass Control Clusters (View Switcher + Search + CTA + Language + Avatar) */}
+        {/* Right: Floating Glass Control Clusters (Sync Badge + View Switcher + Search + CTA + Avatar) */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {pgSync && (
+            <PgSyncStatusBadge
+              sync={pgSync}
+              onSyncNow={onSyncPgNow}
+              onClearQueue={onClearPgQueue}
+              onSignIn={onSignIn}
+              compact
+            />
+          )}
           {/* Finder-style Liquid Glass View Mode Switcher */}
           <div
             role="group"
@@ -847,7 +867,7 @@ export function Toolbar({
                   : t.toolbar.searchPlaceholder
               }
               aria-label={t.toolbar.searchAria}
-              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-[68px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
+              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-[60px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button
@@ -1100,18 +1120,20 @@ export function Toolbar({
             </button>
           )}
 
-          {/* Luminous Apple Blue Primary Action Capsule */}
+          {/* Luminous Apple Blue Primary Action Capsule (compact circular + on iPhone to prevent header crowding) */}
           <motion.button
             type="button"
-            whileTap={{ scale: 0.97 }}
+            whileTap={{ scale: 0.96 }}
             onClick={onOpenNewGame}
-            className="replay-primary-pill inline-flex h-[38px] items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label={
+              activeMediaType === 'anime' ? t.media.newAnime : t.toolbar.newGame
+            }
+            className="replay-primary-pill inline-flex h-[38px] w-[38px] sm:w-auto items-center justify-center gap-1.5 rounded-full px-0 sm:px-4 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Plus className="h-4 w-4" strokeWidth={2.25} />
+            <Plus className="h-[18px] w-[18px] sm:h-4 sm:w-4" strokeWidth={2.35} />
             <span className="hidden sm:inline">
               {activeMediaType === 'anime' ? t.media.newAnime : t.toolbar.newGame}
             </span>
-            <span className="sm:hidden">{t.toolbar.newGameShort}</span>
           </motion.button>
 
           {/* Circular Liquid Glass Account & Preferences Avatar */}

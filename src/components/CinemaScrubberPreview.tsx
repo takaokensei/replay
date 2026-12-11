@@ -191,19 +191,19 @@ export function CinemaScrubberPreview({
     <div
       style={{ left: `${clampedLeft}%` }}
       data-testid="cinema-scrubber-preview"
-      className="pointer-events-none absolute bottom-9 z-30 -translate-x-1/2 flex flex-col items-center gap-1.5"
+      className="pointer-events-none absolute bottom-9 z-30 -translate-x-1/2 flex flex-col items-center gap-1.5 transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
     >
       {displayedSrc && (
-        <div className="replay-cinema-glass overflow-hidden rounded-xl p-1 shadow-[0_14px_38px_rgba(0,0,0,0.68)]">
+        <div className="replay-cinema-glass overflow-hidden rounded-[13px] p-1 shadow-[0_14px_38px_rgba(0,0,0,0.68)]">
           <img
             src={displayedSrc}
             alt=""
             onError={() => setDisplayedSrc(null)}
-            className="block h-[90px] w-[160px] rounded-lg object-cover"
+            className="block h-[90px] w-[160px] rounded-[9px] object-cover ring-1 ring-inset ring-white/12"
           />
         </div>
       )}
-      <span className="replay-cinema-glass rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tracking-[0.01em] text-white tabular-nums">
+      <span className="replay-cinema-glass rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tracking-[0.01em] text-white tabular-nums shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
         {formatVideoTime(hoverTime)}
       </span>
     </div>

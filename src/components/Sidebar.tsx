@@ -374,7 +374,7 @@ export function Sidebar({
                     data-testid="sidebar-open-ai-curator"
                     onClick={onOpenAiCurator}
                     tabIndex={collapsed ? -1 : 0}
-                    className="group relative flex h-[30px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] leading-none text-[var(--text-primary)]/90 hover:bg-[var(--sidebar-item-hover)] font-normal transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                    className="group relative flex h-[30px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] leading-none text-[var(--text-primary)]/90 hover:bg-[var(--sidebar-item-hover)] active:scale-[0.985] font-normal transition-[background-color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <Compass
@@ -518,9 +518,22 @@ export function Sidebar({
                     )}
 
                     {mediaCustomCollections.length === 0 && !creatingList ? (
-                      <p className="px-2.5 py-1 text-[11.5px] leading-snug text-[var(--text-tertiary)]/80">
-                        {t.customLists.emptyHint}
-                      </p>
+                      <button
+                        type="button"
+                        data-testid="sidebar-empty-new-list-button"
+                        onClick={() => {
+                          setListsOpen(true);
+                          setCreatingList(true);
+                        }}
+                        tabIndex={collapsed ? -1 : 0}
+                        className="group flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2.5 text-[12.5px] leading-none text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                      >
+                        <Plus
+                          className="h-[15px] w-[15px] shrink-0 text-[var(--accent)] opacity-80 group-hover:opacity-100 transition-opacity duration-100"
+                          strokeWidth={1.9}
+                        />
+                        <span className="truncate">{t.customLists.newListAria}</span>
+                      </button>
                     ) : (
                       <ul className="space-y-[2px]">
                         {mediaCustomCollections.map((col) => {

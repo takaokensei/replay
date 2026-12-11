@@ -20,6 +20,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import type { CustomCollection } from '@/src/lib/custom-collections';
+import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
 import { GameCover } from '@/src/components/GameCover';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
 import {
@@ -242,41 +243,19 @@ export const GameCard = memo(function GameCard({
               </button>
             )}
 
-            {/* Quiet favorite button with 44x44 mobile touch target and Liquid Glass specular rim */}
+            {/* Quiet favorite button with 44x44 mobile touch target and spring physics */}
             {!selectionMode && (
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(game)}
-                aria-label={
+              <FavoriteToggleButton
+                isFavorite={game.isFavorite}
+                onToggle={() => onToggleFavorite(game)}
+                variant="overlay"
+                testId={`game-card-favorite-${game.id}`}
+                ariaLabel={
                   game.isFavorite
                     ? format(t.gameActions.unfavoriteGame, { title: game.title })
                     : format(t.gameActions.favoriteGame, { title: game.title })
                 }
-                aria-pressed={game.isFavorite}
-                className={cn(
-                  'replay-tv-secondary-action absolute right-0.5 top-0.5 sm:right-2 sm:top-2 inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full transition-[opacity,transform] duration-150 active:scale-[0.84] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
-                  game.isFavorite
-                    ? 'opacity-100'
-                    : 'opacity-85 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100'
-                )}
-              >
-                <span
-                  className={cn(
-                    'inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md ring-1 ring-inset ring-white/22 shadow-[0_4px_14px_rgba(0,0,0,0.28)] transition-colors duration-150',
-                    game.isFavorite
-                      ? 'bg-black/48 text-white'
-                      : 'bg-black/36 text-white/90 hover:bg-black/58'
-                  )}
-                >
-                  <Heart
-                    className={cn(
-                      'h-[15px] w-[15px] transition-colors duration-150',
-                      game.isFavorite && 'fill-[var(--accent)] text-[var(--accent)]'
-                    )}
-                    strokeWidth={1.9}
-                  />
-                </span>
-              </button>
+              />
             )}
 
             {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}

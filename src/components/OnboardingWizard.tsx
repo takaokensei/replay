@@ -273,7 +273,7 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
         'Ativa navegação espacial por setas e posters ampliados para leitura à distância.',
       tasteTitle: 'Seu perfil de gosto',
       tasteSubtitle:
-        'Esses sinais ajudam a organizar sua descoberta hoje e serão a base do futuro assistente de recomendações personalizadas.',
+        'Esses sinais organizam sua descoberta hoje e calibram a Curadoria IA para recomendar títulos que combinam com você.',
       tasteHint: 'Escolha até 6 estilos favoritos (opcional)',
       pacingLabel: 'Duração preferida',
       pacingAny: 'Qualquer duração',
@@ -373,7 +373,7 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
       tvModeDesc: 'Android TV 向けに十字キー移動と大きめのフォーカス表示を有効にします。',
       tasteTitle: '好みのプロフィール',
       tasteSubtitle:
-        '今後のパーソナライズ推薦アシスタントの土台となる好みの傾向を選べます。',
+        '選択した傾向はディスカバリーと AI キュレーションの推薦精度を高めるために活用されます。',
       tasteHint: '好きな雰囲気を最大6つ選択（任意）',
       pacingLabel: '好みの長さ',
       pacingAny: 'こだわらない',
@@ -471,7 +471,7 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
       'Enables spatial arrow navigation and enlarged poster focus for Android TV.',
     tasteTitle: 'Your taste profile',
     tasteSubtitle:
-      'These signals personalize discovery today and prepare your profile for future AI-powered recommendations.',
+      'These signals tailor discovery across your library and calibrate AI Curation to your exact preferences.',
     tasteHint: 'Pick up to 6 favorite styles (optional)',
     pacingLabel: 'Preferred pacing',
     pacingAny: 'Any length',
@@ -792,7 +792,7 @@ export function OnboardingWizard({
                 : { opacity: 0, y: 10, scale: 0.98 }
             }
             transition={{ duration: prefersReducedMotion ? 0.01 : 0.26, ease: APPLE_EASE }}
-            className="relative flex max-h-[min(92dvh,810px)] w-full max-w-[780px] flex-col overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.42)]"
+            className="relative flex max-h-[min(92dvh,810px)] w-full max-w-[780px] flex-col overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_32px_90px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_32px_90px_rgba(0,0,0,0.62)]"
           >
             {/* Top Bar: Step Progress Hairline + Breadcrumb + Skip */}
             <div className="shrink-0 border-b border-[var(--border-hairline)] px-5 py-3 sm:px-7">
@@ -857,7 +857,7 @@ export function OnboardingWizard({
 
             {/* Scrollable Step Viewport */}
             <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-5">
-              <AnimatePresence mode="wait" initial={false} custom={direction}>
+              <AnimatePresence mode="popLayout" initial={false} custom={direction}>
                 {/* ============================================================
                     STEP 0: WELCOME & LANGUAGE (Apple "Hello" Greeting)
                    ============================================================ */}
@@ -933,7 +933,7 @@ export function OnboardingWizard({
                               onClick={() => handleSelectLanguage(item.code)}
                               data-testid={`onboarding-lang-${item.code}`}
                               className={cn(
-                                'relative flex items-center justify-between gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+                                'relative flex items-center justify-between gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.985] cursor-pointer',
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--bg-active)]/75 ring-1 ring-[var(--accent)]/30'
                                   : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]/80'
@@ -1006,7 +1006,7 @@ export function OnboardingWizard({
                               }
                               data-testid={`onboarding-focus-${opt.id}`}
                               className={cn(
-                                'flex items-start gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
+                                'flex items-start gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] cursor-pointer',
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--bg-active)]/75 ring-1 ring-[var(--accent)]/30'
                                   : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 hover:border-[var(--border-strong)]'
@@ -1105,7 +1105,7 @@ export function OnboardingWizard({
                           <motion.span
                             layout={!prefersReducedMotion}
                             data-testid="onboarding-autotranslate-indicator"
-                            className="inline-flex items-center gap-1.5 rounded-full border border-white/16 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-md"
+                            className="replay-cinema-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white/92"
                           >
                             <Languages className="h-3 w-3 text-[#409CFF]" />
                             <span className="tabular-nums">
@@ -1223,7 +1223,7 @@ export function OnboardingWizard({
                                 }
                                 data-testid={`onboarding-audio-${opt.id}`}
                                 className={cn(
-                                  'rounded-[10px] border px-2.5 py-2 text-[12.5px] font-medium transition-colors truncate cursor-pointer',
+                                  'rounded-[10px] border px-2.5 py-2 text-[12.5px] font-medium transition-[border-color,background-color,color,transform] duration-150 active:scale-[0.985] truncate cursor-pointer',
                                   active
                                     ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
                                     : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
@@ -1267,7 +1267,7 @@ export function OnboardingWizard({
                                 }
                                 data-testid={`onboarding-sublang-${opt.id}`}
                                 className={cn(
-                                  'rounded-[10px] border px-2.5 py-2 text-[12.5px] font-medium transition-colors truncate cursor-pointer',
+                                  'rounded-[10px] border px-2.5 py-2 text-[12.5px] font-medium transition-[border-color,background-color,color,transform] duration-150 active:scale-[0.985] truncate cursor-pointer',
                                   active
                                     ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
                                     : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
@@ -1313,7 +1313,7 @@ export function OnboardingWizard({
                                     }
                                     data-testid={`onboarding-substyle-${style}`}
                                     className={cn(
-                                      'rounded-[10px] border px-2.5 py-2 text-[12px] font-medium transition-colors cursor-pointer',
+                                      'rounded-[10px] border px-2.5 py-2 text-[12px] font-medium transition-[border-color,background-color,color,transform] duration-150 active:scale-[0.985] cursor-pointer',
                                       active
                                         ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
                                         : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
@@ -1331,7 +1331,7 @@ export function OnboardingWizard({
                               <p className="text-[12px] font-semibold text-[var(--text-secondary)]">
                                 {copy.subSizeLabel}
                               </p>
-                              <div className="grid grid-cols-4 gap-1">
+                              <div className="grid grid-cols-4 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]">
                                 {SUBTITLE_SIZE_OPTIONS.map((sz: SubtitleFontSize) => {
                                   const active = draft.subtitleSize === sz;
                                   const lbl =
@@ -1361,10 +1361,10 @@ export function OnboardingWizard({
                                       }
                                       data-testid={`onboarding-subsize-${sz}`}
                                       className={cn(
-                                        'rounded-[10px] border py-2 text-[12px] font-medium transition-colors cursor-pointer',
+                                        'flex h-[32px] items-center justify-center rounded-[7.5px] text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer',
                                         active
-                                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                                          : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)]'
+                                          ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                       )}
                                     >
                                       {lbl}
@@ -1378,7 +1378,7 @@ export function OnboardingWizard({
                               <p className="text-[12px] font-semibold text-[var(--text-secondary)]">
                                 {copy.subColorLabel}
                               </p>
-                              <div className="grid grid-cols-3 gap-1">
+                              <div className="grid grid-cols-3 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]">
                                 {SUBTITLE_COLOR_OPTIONS.map((col: SubtitleTextColor) => {
                                   const active = draft.subtitleColor === col;
                                   return (
@@ -1395,14 +1395,17 @@ export function OnboardingWizard({
                                       }
                                       data-testid={`onboarding-subcolor-${col}`}
                                       className={cn(
-                                        'flex items-center justify-center rounded-[10px] border py-2 transition-colors cursor-pointer',
+                                        'flex h-[32px] items-center justify-center rounded-[7.5px] transition-[background-color,box-shadow] duration-150 cursor-pointer',
                                         active
-                                          ? 'border-[var(--accent)] bg-[var(--bg-active)]'
-                                          : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45'
+                                          ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                          : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
                                       )}
                                     >
                                       <span
-                                        className="h-4 w-4 rounded-full border border-black/25"
+                                        className={cn(
+                                          'h-4 w-4 rounded-full border border-black/25 transition-transform duration-150',
+                                          active && 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-surface)] dark:ring-offset-[#3a3a3f]'
+                                        )}
                                         style={{
                                           backgroundColor:
                                             SUBTITLE_COLOR_HEX_MAP[col],
@@ -1416,12 +1419,12 @@ export function OnboardingWizard({
                           </div>
                         </div>
 
-                        {/* Subtitle Font Family compact row */}
+                        {/* Subtitle Font Family — Native macOS Segmented Control */}
                         <section className="space-y-1.5">
                           <p className="text-[12px] font-semibold text-[var(--text-secondary)]">
                             {copy.subFontLabel}
                           </p>
-                          <div className="grid grid-cols-5 gap-1.5">
+                          <div className="grid grid-cols-5 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]">
                             {SUBTITLE_FONT_OPTIONS.map((font: SubtitleFontFamily) => {
                               const active = draft.subtitleFontFamily === font;
                               const label =
@@ -1448,10 +1451,10 @@ export function OnboardingWizard({
                                   data-testid={`onboarding-subfont-${font}`}
                                   style={{ fontFamily: SUBTITLE_FONT_CSS_MAP[font] }}
                                   className={cn(
-                                    'rounded-[10px] border px-2 py-1.5 text-[12px] font-medium transition-colors truncate cursor-pointer',
+                                    'flex h-[32px] items-center justify-center rounded-[7.5px] px-2 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 truncate cursor-pointer',
                                     active
-                                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                                      : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 text-[var(--text-primary)]'
+                                      ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                   )}
                                 >
                                   {label}
@@ -1492,7 +1495,7 @@ export function OnboardingWizard({
                                 }))
                               }
                               className={cn(
-                                'relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+                                'relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer',
                                 draft.autoTranslateSubtitles
                                   ? 'bg-[var(--accent)]'
                                   : 'bg-[var(--separator)]'
@@ -1500,7 +1503,7 @@ export function OnboardingWizard({
                             >
                               <span
                                 className={cn(
-                                  'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                                  'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                                   draft.autoTranslateSubtitles
                                     ? 'translate-x-5.5'
                                     : 'translate-x-0.5'
@@ -1510,40 +1513,42 @@ export function OnboardingWizard({
                           </div>
 
                           {draft.autoTranslateSubtitles && (
-                            <div className="flex items-center gap-1.5 pt-1 border-t border-[var(--border-hairline)]">
-                              {(
-                                [
-                                  { id: 'smart', label: copy.translationModeSmart },
-                                  { id: 'fast', label: copy.translationModeFast },
-                                ] as Array<{
-                                  id: SubtitleTranslationMode;
-                                  label: string;
-                                }>
-                              ).map((modeOpt) => {
-                                const active =
-                                  draft.subtitleTranslationMode === modeOpt.id;
-                                return (
-                                  <button
-                                    key={modeOpt.id}
-                                    type="button"
-                                    aria-pressed={active}
-                                    onClick={() =>
-                                      setDraft((prev) => ({
-                                        ...prev,
-                                        subtitleTranslationMode: modeOpt.id,
-                                      }))
-                                    }
-                                    className={cn(
-                                      'rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer',
-                                      active
-                                        ? 'bg-[var(--accent)] text-white'
-                                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                    )}
-                                  >
-                                    {modeOpt.label}
-                                  </button>
-                                );
-                              })}
+                            <div className="pt-2 border-t border-[var(--border-hairline)]">
+                              <div className="inline-grid grid-cols-2 gap-0.5 rounded-[9px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]">
+                                {(
+                                  [
+                                    { id: 'smart', label: copy.translationModeSmart },
+                                    { id: 'fast', label: copy.translationModeFast },
+                                  ] as Array<{
+                                    id: SubtitleTranslationMode;
+                                    label: string;
+                                  }>
+                                ).map((modeOpt) => {
+                                  const active =
+                                    draft.subtitleTranslationMode === modeOpt.id;
+                                  return (
+                                    <button
+                                      key={modeOpt.id}
+                                      type="button"
+                                      aria-pressed={active}
+                                      onClick={() =>
+                                        setDraft((prev) => ({
+                                          ...prev,
+                                          subtitleTranslationMode: modeOpt.id,
+                                        }))
+                                      }
+                                      className={cn(
+                                        'flex h-[28px] items-center justify-center rounded-[6.5px] px-3 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap',
+                                        active
+                                          ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                      )}
+                                    >
+                                      {modeOpt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </section>
@@ -1621,7 +1626,7 @@ export function OnboardingWizard({
                             onClick={() => onSelectTheme(opt.id)}
                             data-testid={`onboarding-theme-${opt.id}`}
                             className={cn(
-                              'group flex flex-col gap-3 rounded-[18px] border p-3.5 text-left transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+                              'group flex flex-col gap-3 rounded-[18px] border p-3.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.985] cursor-pointer',
                               selected
                                 ? 'border-[var(--accent)] bg-[var(--bg-active)]/60 ring-1 ring-[var(--accent)]/35'
                                 : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 hover:border-[var(--border-strong)]'
@@ -1727,7 +1732,7 @@ export function OnboardingWizard({
                               }
                               data-testid={`onboarding-palette-${pal.id}`}
                               className={cn(
-                                'flex flex-col items-start gap-2 rounded-[14px] border p-3 text-left transition-colors cursor-pointer',
+                                'flex flex-col items-start gap-2 rounded-[14px] border p-3 text-left transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] cursor-pointer',
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--bg-active)]/70'
                                   : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 hover:border-[var(--border-strong)]'
@@ -1769,7 +1774,7 @@ export function OnboardingWizard({
                           onClick={onToggleReduceTransparency}
                           data-testid="onboarding-reduce-transparency"
                           className={cn(
-                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer',
                             reduceTransparency
                               ? 'bg-[var(--accent)]'
                               : 'bg-[var(--separator)]'
@@ -1777,7 +1782,7 @@ export function OnboardingWizard({
                         >
                           <span
                             className={cn(
-                              'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                              'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                               reduceTransparency
                                 ? 'translate-x-5.5'
                                 : 'translate-x-0.5'
@@ -1807,7 +1812,7 @@ export function OnboardingWizard({
                           }
                           data-testid="onboarding-tv-mode"
                           className={cn(
-                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer',
                             activeProfile.tvNavigationEnabled
                               ? 'bg-[var(--accent)]'
                               : 'bg-[var(--separator)]'
@@ -1815,7 +1820,7 @@ export function OnboardingWizard({
                         >
                           <span
                             className={cn(
-                              'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                              'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                               activeProfile.tvNavigationEnabled
                                 ? 'translate-x-5.5'
                                 : 'translate-x-0.5'
@@ -1871,7 +1876,7 @@ export function OnboardingWizard({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {TASTE_VIBE_IDS.map((vibeId) => {
                           const selected =
                             draft.tasteProfile.favoriteVibes.includes(vibeId);
@@ -1911,12 +1916,12 @@ export function OnboardingWizard({
                       </div>
                     </section>
 
-                    {/* Pacing Preference */}
+                    {/* Pacing Preference — Native macOS Segmented Control */}
                     <section className="space-y-2">
                       <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
                         {copy.pacingLabel}
                       </p>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-3 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]">
                         {(
                           [
                             { id: 'any', label: copy.pacingAny },
@@ -1942,13 +1947,29 @@ export function OnboardingWizard({
                               }
                               data-testid={`onboarding-pacing-${opt.id}`}
                               className={cn(
-                                'rounded-[12px] border px-3 py-2.5 text-[12.5px] font-medium transition-colors cursor-pointer',
+                                'relative flex h-[34px] items-center justify-center rounded-[7.5px] px-3 text-[12.5px] font-medium transition-colors duration-150 cursor-pointer',
                                 active
-                                  ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                                  : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                                  ? 'text-[var(--text-primary)]'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               )}
                             >
-                              {opt.label}
+                              {active && (
+                                <motion.span
+                                  layoutId={
+                                    prefersReducedMotion
+                                      ? undefined
+                                      : 'onboarding-pacing-indicator'
+                                  }
+                                  transition={
+                                    prefersReducedMotion
+                                      ? { duration: 0.01 }
+                                      : APPLE_SPRING_SNAPPY
+                                  }
+                                  aria-hidden="true"
+                                  className="absolute inset-0 rounded-[7.5px] bg-[var(--bg-surface)] dark:bg-[#3a3a3f] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
+                                />
+                              )}
+                              <span className="relative z-10 truncate">{opt.label}</span>
                             </button>
                           );
                         })}
@@ -1980,7 +2001,7 @@ export function OnboardingWizard({
                         }
                         data-testid="onboarding-avoid-spoilers"
                         className={cn(
-                          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+                          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer',
                           draft.tasteProfile.avoidSpoilers
                             ? 'bg-[var(--accent)]'
                             : 'bg-[var(--separator)]'
@@ -1988,7 +2009,7 @@ export function OnboardingWizard({
                       >
                         <span
                           className={cn(
-                            'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform',
+                            'inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                             draft.tasteProfile.avoidSpoilers
                               ? 'translate-x-5.5'
                               : 'translate-x-0.5'
