@@ -67,10 +67,10 @@ Official installers are available on the [latest release](https://github.com/tak
 | **Linux x86_64** | `.deb` | Debian package for `amd64` systems. |
 | **macOS Apple Silicon** | `.dmg` | ARM64 disk image. Unsigned and not notarized. |
 | **Windows x64** | `.msi` and `.exe` | MSI and NSIS installers. |
-| **Android / Android TV** | — | Not included in v1.2.0; the Android build did not pass validation. |
+| **Android / Android TV** | `.apk` | ARM64 debug APKs for sideloading; not signed for Google Play. |
 
-> **macOS**: The v1.2.0 app is not signed or notarized by Apple, so Gatekeeper may show a security warning. Only bypass it if you trust the source.
-> **Android**: Previous APKs are debug builds for testing and sideloading; they are not signed for Google Play. No APK is included in v1.2.0.
+> **macOS**: The v1.3.0 app is not signed or notarized by Apple, so Gatekeeper may show a security warning. Only bypass it if you trust the source.
+> **Android**: APKs are debug builds for testing and sideloading; they are not signed for Google Play.
 > **Automatic updates**: The *Check for Updates…* feature is available only in the Tauri desktop app, not in the web demo.
 
 ### Install on Linux
@@ -78,7 +78,7 @@ Official installers are available on the [latest release](https://github.com/tak
 Download the `.deb` file from the Release and install it with:
 
 ```bash
-sudo apt install ./REPLAY_1.2.0_amd64.deb
+sudo apt install ./REPLAY_1.3.0_amd64.deb
 ```
 
 ## Development
