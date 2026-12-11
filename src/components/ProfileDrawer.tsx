@@ -57,19 +57,22 @@ function renderMilestoneIcon(icon: MilestoneIconKey) {
       return <Clock className={cls} strokeWidth={1.85} />;
     case 'episodes':
       return <Tv className={cls} strokeWidth={1.85} />;
-    case 'sparkles':
-      return <Sparkles className={cls} strokeWidth={1.85} />;
-    case 'compass':
-      return <Compass className={cls} strokeWidth={1.85} />;
-    case 'heart':
-      return <Heart className={cls} strokeWidth={1.85} />;
-    case 'book':
-      return <BookOpen className={cls} strokeWidth={1.85} />;
-    case 'flame':
-      return <Flame className={cls} strokeWidth={1.85} />;
-    case 'award':
-    default:
+    case 'completed':
       return <Award className={cls} strokeWidth={1.85} />;
+    case 'enthusiast':
+      return <Sparkles className={cls} strokeWidth={1.85} />;
+    case 'mystery':
+      return <Compass className={cls} strokeWidth={1.85} />;
+    case 'romance':
+      return <Heart className={cls} strokeWidth={1.85} />;
+    case 'fantasy':
+      return <BookOpen className={cls} strokeWidth={1.85} />;
+    case 'action':
+      return <Flame className={cls} strokeWidth={1.85} />;
+    case 'scifi':
+      return <Star className={cls} strokeWidth={1.85} />;
+    case 'drama':
+      return <Trophy className={cls} strokeWidth={1.85} />;
   }
 }
 
