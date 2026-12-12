@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   ArrowLeftRight,
+  BarChart3,
   Check,
   Cloud,
   CornerDownLeft,
@@ -20,6 +21,7 @@ import {
   Moon,
   Plus,
   Search,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -77,7 +79,9 @@ interface SpotlightPaletteProps {
   onOpenProfileSwitcher: () => void;
   onOpenNewItem: (mediaType: MediaType) => void;
   onOpenImportExport: () => void;
+  onOpenSettings?: () => void;
   onOpenKeyboardShortcuts?: () => void;
+  onOpenRecap?: () => void;
   onToggleTheme: () => void;
   onJumpToCollection: (
     mediaType: MediaType,
@@ -125,7 +129,9 @@ export function SpotlightPalette({
   onOpenProfileSwitcher,
   onOpenNewItem,
   onOpenImportExport,
+  onOpenSettings,
   onOpenKeyboardShortcuts,
+  onOpenRecap,
   onToggleTheme,
   onJumpToCollection,
 }: SpotlightPaletteProps) {
@@ -282,6 +288,33 @@ export function SpotlightPalette({
           onOpenProfile();
         },
       },
+      ...(onOpenRecap
+        ? [
+            {
+              id: 'cmd-open-recap',
+              label: 'REPLAY Recap',
+              subtitle: isPt
+                ? 'Cartão editorial anual e geral com exportação PNG HD'
+                : 'Annual & all-time editorial summary with HD PNG export',
+              keywords: [
+                'recap',
+                'retrospectiva',
+                'resumo',
+                'anual',
+                'wrapped',
+                'estatisticas',
+                'export',
+                'png',
+              ],
+              category: 'navigation' as const,
+              icon: <BarChart3 className="h-4 w-4" strokeWidth={1.9} />,
+              onSelect: () => {
+                closePalette();
+                onOpenRecap();
+              },
+            },
+          ]
+        : []),
       {
         id: 'cmd-visual-studio',
         label: isPt ? 'Personalizar wallpaper e foto' : 'Customize wallpaper & avatar',
@@ -415,6 +448,34 @@ export function SpotlightPalette({
           onOpenImportExport();
         },
       },
+      ...(onOpenSettings
+        ? [
+            {
+              id: 'cmd-open-settings',
+              label: isPt ? 'Ajustes do REPLAY' : 'REPLAY Settings',
+              subtitle: isPt
+                ? 'Aparência, densidade da grade, player e sincronização'
+                : 'Appearance, grid density, player & sync',
+              shortcut: formatPlatformShortcut({ key: ',', mod: true }),
+              keywords: [
+                'ajustes',
+                'settings',
+                'configuracoes',
+                'preferencias',
+                'densidade',
+                'legenda',
+                'player',
+                'tema',
+              ],
+              category: 'navigation' as const,
+              icon: <Settings className="h-4 w-4" strokeWidth={1.9} />,
+              onSelect: () => {
+                closePalette();
+                onOpenSettings();
+              },
+            },
+          ]
+        : []),
       ...(onOpenKeyboardShortcuts
         ? [
             {
@@ -450,10 +511,12 @@ export function SpotlightPalette({
       onJumpToCollection,
       onOpenImportExport,
       onOpenKeyboardShortcuts,
+      onOpenSettings,
       onOpenNewItem,
       onOpenPreferences,
       onOpenProfile,
       onOpenProfileSwitcher,
+      onOpenRecap,
       onOpenSmartRecommendation,
       onOpenVisualStudio,
       onToggleTheme,

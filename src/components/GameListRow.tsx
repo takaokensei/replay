@@ -14,6 +14,7 @@ import {
   Sparkles,
   Star,
   Tag,
+  Timer,
   Trash2,
   Unlink,
 } from 'lucide-react';
@@ -71,11 +72,15 @@ interface GameListRowProps {
   ) => Promise<GameItem | null> | void;
   onQuickProgress?: (game: GameItem) => void;
   onSetEpisodeProgress?: (game: GameItem, targetEpisodes: number) => void;
+  onStartSession?: (game: GameItem) => void;
+  onQuickLook?: (game: GameItem) => void;
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
   onManageDriveFolder?: (game: GameItem, mode: 'watch' | 'browse') => void;
   onUnlinkDriveFolder?: (game: GameItem) => void;
+  onDragStartItem?: (game: GameItem, event: React.DragEvent) => void;
+  onDragEndItem?: () => void;
 }
 
 export const GameListRow = memo(function GameListRow({
@@ -90,16 +95,21 @@ export const GameListRow = memo(function GameListRow({
   onUpdate,
   onQuickProgress,
   onSetEpisodeProgress,
+  onStartSession,
+  onQuickLook,
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
   onManageDriveFolder,
   onUnlinkDriveFolder,
+  onDragStartItem,
+  onDragEndItem,
 }: GameListRowProps) {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
   const [contextMenuMounted, setContextMenuMounted] = useState(false);
   const [dropdownMounted, setDropdownMounted] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const isAnime = game.mediaType === 'anime';
   const statusInfo = STATUS_META[game.status];
   const localizedStatus = isAnime
@@ -122,15 +132,43 @@ export const GameListRow = memo(function GameListRow({
       }}
     >
       <ContextMenuTrigger asChild>
-        <div className="group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-3 sm:gap-4 rounded-[10px] px-3 py-2.5 transition-colors duration-150 hover:bg-[var(--bg-hover)]">
+        <div
+          draggable={Boolean(onDragStartItem)}
+          onDragStart={
+            onDragStartItem
+              ? (e) => {
+                  setIsDragging(true);
+                  onDragStartItem(game, e);
+                }
+              : undefined
+          }
+          onDragEnd={
+            onDragStartItem
+              ? () => {
+                  setIsDragging(false);
+                  onDragEndItem?.();
+                }
+              : undefined
+          }
+          className={cn(
+            'replay-list-row-divider group grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.7fr)_148px_108px_138px_70px_96px] items-center gap-3 sm:gap-4 rounded-[11px] px-3 py-2.5 transition-[background-color,opacity] duration-150 hover:bg-[var(--bg-hover)]',
+            isDragging && 'opacity-50'
+          )}
+        >
           {/* Cover thumbnail + Title + Studio */}
           <button
             type="button"
             onClick={() => onSelect(game)}
+            onKeyDown={(e) => {
+              if (e.key === ' ' && onQuickLook) {
+                e.preventDefault();
+                onQuickLook(game);
+              }
+            }}
             aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
-            className="flex min-w-0 items-center gap-3.5 text-left cursor-pointer focus-visible:outline-none"
+            className="flex min-w-0 items-center gap-3.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-[8px]"
           >
-            <div className="w-[38px] shrink-0">
+            <div className="w-[40px] shrink-0">
               <GameCover
                 title={game.title}
                 developer={game.developer}
@@ -250,8 +288,20 @@ export const GameListRow = memo(function GameListRow({
             )}
           </div>
 
-          {/* Right Quick Actions (Favorite + ···) */}
-          <div className="flex items-center justify-end gap-1 shrink-0">
+          {/* Right Quick Actions (Quick Look + Favorite + ···) */}
+          <div className="flex items-center justify-end gap-0.5 shrink-0">
+            {onQuickLook && (
+              <button
+                type="button"
+                data-testid={`game-row-quicklook-${game.id}`}
+                onClick={() => onQuickLook(game)}
+                aria-label={`${isPt ? 'Visualização rápida' : 'Quick Look'}: ${game.title}`}
+                title={`${isPt ? 'Visualização rápida' : 'Quick Look'} (Space)`}
+                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Eye className="h-3.5 w-3.5" strokeWidth={1.9} />
+              </button>
+            )}
             <FavoriteToggleButton
               isFavorite={game.isFavorite}
               onToggle={() => onToggleFavorite(game)}
@@ -286,6 +336,12 @@ export const GameListRow = memo(function GameListRow({
                   <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                   <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
                 </DropdownMenuItem>
+                {onQuickLook && (
+                  <DropdownMenuItem onSelect={() => onQuickLook(game)}>
+                    <Sparkles className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                    <span>{isPt ? 'Visualização rápida' : 'Quick Look'}</span>
+                  </DropdownMenuItem>
+                )}
                 {onEdit && (
                   <DropdownMenuItem onSelect={() => onEdit(game)}>
                     <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
@@ -317,6 +373,14 @@ export const GameListRow = memo(function GameListRow({
                     <Clock className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                     <span>
                       {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                {!isAnime && onStartSession && (
+                  <DropdownMenuItem onSelect={() => onStartSession(game)}>
+                    <Timer className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                    <span>
+                      {isPt ? 'Iniciar sessão de jogo' : 'Start Play Session'}
                     </span>
                   </DropdownMenuItem>
                 )}
@@ -388,6 +452,12 @@ export const GameListRow = memo(function GameListRow({
           <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
           <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
         </ContextMenuItem>
+        {onQuickLook && (
+          <ContextMenuItem onSelect={() => onQuickLook(game)}>
+            <Sparkles className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span>{isPt ? 'Visualização rápida' : 'Quick Look'}</span>
+          </ContextMenuItem>
+        )}
         {onEdit && (
           <ContextMenuItem onSelect={() => onEdit(game)}>
             <Pencil className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
@@ -460,6 +530,14 @@ export const GameListRow = memo(function GameListRow({
               </span>
             </ContextMenuItem>
           </>
+        )}
+        {!isAnime && onStartSession && (
+          <ContextMenuItem onSelect={() => onStartSession(game)}>
+            <Timer className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span>
+              {isPt ? 'Iniciar sessão de jogo' : 'Start Play Session'}
+            </span>
+          </ContextMenuItem>
         )}
         <ContextMenuSeparator />
         {onFilterPlatform && (

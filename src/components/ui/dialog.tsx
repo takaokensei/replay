@@ -27,12 +27,14 @@ export interface DialogContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   /** Removes default padding and outer scroll so children can implement Apple-style sticky header + body + sticky footer sheets */
   flush?: boolean;
+  /** Hides the default floating close button when the dialog renders its own header bar close control */
+  hideCloseButton?: boolean;
 }
 
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, flush = false, ...props }, ref) => (
+>(({ className, children, flush = false, hideCloseButton = false, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -63,12 +65,14 @@ export const DialogContent = React.forwardRef<
 
       {children}
 
-      <DialogPrimitive.Close
-        aria-label="Fechar janela"
-        className="absolute right-4 top-4 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)]/90 sm:bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 transition-[background-color,color,transform] duration-150 cursor-pointer"
-      >
-        <X className="h-4 w-4" />
-      </DialogPrimitive.Close>
+      {!hideCloseButton && (
+        <DialogPrimitive.Close
+          aria-label="Fechar janela"
+          className="absolute right-4 top-4 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)]/90 sm:bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 transition-[background-color,color,transform] duration-150 cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </DialogPrimitive.Close>
+      )}
     </DialogPrimitive.Content>
   </DialogPortal>
 ));

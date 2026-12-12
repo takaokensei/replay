@@ -188,6 +188,10 @@ test('mergeCloudWorkspaceWithLocal preserves local custom data URLs and stabiliz
       },
     },
     driveIndexByProfile: {},
+    episodeResumes: {
+      'drive:ep-1': { positionSeconds: 200, durationSeconds: 1440, updatedAt: 1000 },
+      'drive:ep-2': { positionSeconds: 450, durationSeconds: 1440, updatedAt: 9000 },
+    },
   };
 
   const cloud: CloudWorkspaceData = {
@@ -206,6 +210,10 @@ test('mergeCloudWorkspaceWithLocal preserves local custom data URLs and stabiliz
       },
     },
     driveIndexByProfile: {},
+    episodeResumes: {
+      'drive:ep-1': { positionSeconds: 615, durationSeconds: 1440, updatedAt: 5000 },
+      'drive:ep-2': { positionSeconds: 100, durationSeconds: 1440, updatedAt: 2000 },
+    },
   };
 
   const merged = mergeCloudWorkspaceWithLocal(cloud, local);
@@ -214,6 +222,8 @@ test('mergeCloudWorkspaceWithLocal preserves local custom data URLs and stabiliz
   assert.equal(merged.favoriteCharactersByProfile['profile-default'].length, 1);
   assert.ok(merged.driveLinks['mal-1']);
   assert.ok(merged.driveLinks['mal-2']);
+  assert.equal(merged.episodeResumes?.['drive:ep-1']?.positionSeconds, 615);
+  assert.equal(merged.episodeResumes?.['drive:ep-2']?.positionSeconds, 450);
 
   const fp1 = computeWorkspaceFingerprint(merged);
   const fp2 = computeWorkspaceFingerprint(merged);

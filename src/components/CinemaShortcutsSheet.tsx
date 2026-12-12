@@ -16,20 +16,59 @@ export function CinemaShortcutsSheet({
   seekIntervalSeconds,
   prefersReducedMotion,
 }: CinemaShortcutsSheetProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isPt = locale === 'pt-BR';
+  const isJa = locale === 'ja';
 
-  const shortcuts: Array<{ keys: string[]; label: string }> = [
-    { keys: ['Space', 'K'], label: `${t.cinemaPlayer.play} / ${t.cinemaPlayer.pause}` },
-    { keys: ['←', '→'], label: `±${seekIntervalSeconds}s` },
-    { keys: ['↑', '↓'], label: t.cinemaPlayer.volumeAria },
-    { keys: ['M'], label: `${t.cinemaPlayer.mute} / ${t.cinemaPlayer.unmute}` },
-    { keys: ['C'], label: t.cinemaPlayer.subtitles },
-    { keys: ['S'], label: `${t.cinemaPlayer.skipIntro} (+85s)` },
-    { keys: ['Z'], label: `${t.cinemaPlayer.fitOriginal} / ${t.cinemaPlayer.fitFill}` },
-    { keys: ['E'], label: t.cinemaPlayer.episodesButton },
-    { keys: ['N'], label: t.cinemaPlayer.nextEpisode },
-    { keys: ['F'], label: t.cinemaPlayer.enterFullscreen },
-    { keys: ['?'], label: t.cinemaPlayer.shortcutsTitle },
+  const groups: Array<{
+    title: string;
+    rows: Array<{ keys: string[]; label: string }>;
+  }> = [
+    {
+      title: isPt ? 'Reprodução' : isJa ? '再生コントロール' : 'Playback',
+      rows: [
+        { keys: ['Space', 'K'], label: `${t.cinemaPlayer.play} / ${t.cinemaPlayer.pause}` },
+        { keys: ['←', '→'], label: `±${seekIntervalSeconds}s` },
+        {
+          keys: ['Shift', '←/→'],
+          label: isPt
+            ? 'Capítulo anterior / próximo'
+            : isJa
+              ? '前/次のチャプター'
+              : 'Previous / next chapter',
+        },
+        { keys: ['0–9'], label: isPt ? 'Ir para 0%–90%' : isJa ? '0%〜90%へ移動' : 'Jump to 0%–90%' },
+        { keys: ['[', ']'], label: t.cinemaPlayer.playbackSpeed },
+        { keys: [',', '.'], label: isPt ? 'Avançar / voltar 1 frame' : isJa ? '1フレーム移動' : 'Frame step (paused)' },
+        {
+          keys: ['S'],
+          label: isPt
+            ? 'Pular abertura / encerramento'
+            : isJa
+              ? 'OP / ED をスキップ'
+              : 'Skip Opening / Ending',
+        },
+        { keys: ['B', 'N'], label: isPt ? 'Episódio anterior / próximo' : isJa ? '前/次のエピソード' : 'Previous / next episode' },
+      ],
+    },
+    {
+      title: isPt ? 'Tela e OSD' : isJa ? '画面・OSD' : 'Display & OSD',
+      rows: [
+        { keys: ['↑', '↓'], label: t.cinemaPlayer.volumeAria },
+        { keys: ['M'], label: `${t.cinemaPlayer.mute} / ${t.cinemaPlayer.unmute}` },
+        { keys: ['C'], label: t.cinemaPlayer.subtitles },
+        { keys: ['G'], label: isPt ? 'Capítulos' : isJa ? 'チャプター' : 'Chapters' },
+        {
+          keys: ['Shift', 'B'],
+          label: isPt ? 'Marcar cena atual' : isJa ? '現在のシーンを保存' : 'Bookmark current scene',
+        },
+        { keys: ['H'], label: isPt ? 'Ocultar / exibir OSD' : isJa ? 'OSD を表示/非表示' : 'Show / hide OSD' },
+        { keys: ['Z'], label: `${t.cinemaPlayer.fitOriginal} / ${t.cinemaPlayer.fitFill}` },
+        { keys: ['E'], label: t.cinemaPlayer.episodesButton },
+        { keys: ['P'], label: t.cinemaPlayer.pictureInPicture },
+        { keys: ['F'], label: t.cinemaPlayer.enterFullscreen },
+      ],
+    },
   ];
 
   return (
@@ -63,12 +102,12 @@ export function CinemaShortcutsSheet({
                 : { duration: 0.18, ease: APPLE_EASE }
             }
             onClick={(e) => e.stopPropagation()}
-            className="replay-cinema-popover w-full max-w-[420px] rounded-2xl p-5 text-white"
+            className="replay-cinema-popover w-full max-w-[600px] max-h-[84dvh] overflow-y-auto rounded-[20px] p-5 text-white"
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div className="flex items-center gap-2.5">
-                <Keyboard className="h-4.5 w-4.5 text-white/75" strokeWidth={1.9} />
-                <h3 className="text-[15.5px] font-semibold tracking-[-0.01em]">
+                <Keyboard className="h-4.5 w-4.5 text-[#0A84FF]" strokeWidth={2} />
+                <h3 className="text-[15.5px] font-semibold tracking-[-0.015em]">
                   {t.cinemaPlayer.shortcutsTitle}
                 </h3>
               </div>
@@ -82,28 +121,37 @@ export function CinemaShortcutsSheet({
               </button>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-1.5">
-              {shortcuts.map((row) => (
-                <div
-                  key={row.label}
-                  className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[13px]"
-                >
-                  <span className="text-white/82">{row.label}</span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    {row.keys.map((key) => (
-                      <kbd
-                        key={key}
-                        className="inline-flex min-w-[26px] items-center justify-center rounded-md border border-white/18 bg-white/10 px-1.5 py-0.5 text-[11.5px] font-semibold text-white/95 tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-6">
+              {groups.map((group) => (
+                <section key={group.title} className="space-y-2">
+                  <h4 className="px-2 text-[11px] font-semibold text-white/50">
+                    {group.title}
+                  </h4>
+                  <div className="space-y-1">
+                    {group.rows.map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-center justify-between gap-3 rounded-lg px-2 py-1 text-[12.5px]"
                       >
-                        {key}
-                      </kbd>
+                        <span className="text-white/85 truncate">{row.label}</span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {row.keys.map((key) => (
+                            <kbd
+                              key={key}
+                              className="inline-flex min-w-[24px] items-center justify-center rounded-md border border-white/18 bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold text-white/95 tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                            >
+                              {key}
+                            </kbd>
+                          ))}
+                        </span>
+                      </div>
                     ))}
-                  </span>
-                </div>
+                  </div>
+                </section>
               ))}
             </div>
 
-            <p className="mt-3.5 border-t border-white/10 pt-3 text-center text-[12px] text-white/55">
+            <p className="mt-4 border-t border-white/10 pt-3 text-center text-[12px] text-white/55">
               {t.cinemaPlayer.shortcutsHintHoldSpeed}
             </p>
           </motion.div>

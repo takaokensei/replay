@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeVideoStageBounds } from './player-utils';
+import {
+  computeNumberKeySeekTarget,
+  computeVideoStageBounds,
+  formatEndsAtClock,
+  stepPlaybackSpeed,
+} from './player-utils';
 import {
   buildDriveIndexSnapshot,
   computeDiceSimilarity,
@@ -13,6 +18,32 @@ import {
   filterAndSortGames,
   type GameItem,
 } from './games-logic';
+
+test('stepPlaybackSpeed steps cleanly across speed presets and clamps at edges', () => {
+  assert.equal(stepPlaybackSpeed(1, 1), 1.25);
+  assert.equal(stepPlaybackSpeed(1, -1), 0.75);
+  assert.equal(stepPlaybackSpeed(2, 1), 2);
+  assert.equal(stepPlaybackSpeed(0.5, -1), 0.5);
+});
+
+test('computeNumberKeySeekTarget maps 0-9 keys to 0%-90% of video duration', () => {
+  assert.equal(computeNumberKeySeekTarget(0, 1400), 0);
+  assert.equal(computeNumberKeySeekTarget(5, 1400), 700);
+  assert.equal(computeNumberKeySeekTarget(9, 1000), 900);
+  assert.equal(computeNumberKeySeekTarget(10, 1000), null);
+  assert.equal(computeNumberKeySeekTarget(3, 0), null);
+});
+
+test('formatEndsAtClock accounts for remaining time and playback speed', () => {
+  const fixedNow = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const at1x = formatEndsAtClock(0, 1800, 1, fixedNow, 'pt-BR');
+  const at2x = formatEndsAtClock(0, 1800, 2, fixedNow, 'pt-BR');
+  assert.ok(at1x && at1x.length >= 4);
+  assert.ok(at2x && at2x.length >= 4);
+  assert.notEqual(at1x, at2x);
+  assert.equal(formatEndsAtClock(1798, 1800, 1, fixedNow, 'en'), null);
+  assert.equal(formatEndsAtClock(0, 0, 1, fixedNow, 'en'), null);
+});
 
 test('computeVideoStageBounds frames 16:9 anime cleanly inside 21:9 ultrawide viewport', () => {
   const bounds = computeVideoStageBounds(2560, 1080, 1920, 1080, 'contain');

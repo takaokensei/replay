@@ -68,3 +68,51 @@ export function computeScrollEdgeProgress(
   return Math.round(smooth * 1000) / 1000;
 }
 
+export function getCollapsedTitleRange(mode: ScrollEdgeMode): {
+  startPx: number;
+  endPx: number;
+} {
+  if (mode === 'library') {
+    return { startPx: 48, endPx: 108 };
+  }
+  if (mode === 'profile') {
+    return { startPx: 150, endPx: 230 };
+  }
+  return { startPx: 180, endPx: 270 };
+}
+
+/**
+ * Computes continuous [0..1] reveal progress for the scrolled inline title in the
+ * floating macOS Tahoe toolbar (appears smoothly once the large page title scrolls away).
+ */
+export function computeCollapsedTitleProgress(
+  scrollTop: number,
+  mode: ScrollEdgeMode
+): number {
+  const { startPx, endPx } = getCollapsedTitleRange(mode);
+  return computeScrollEdgeProgress(scrollTop, startPx, endPx);
+}
+
+export interface ToolbarSyncStateLike {
+  phase: 'local' | 'synced' | 'syncing' | 'queued' | 'offline' | 'error';
+  pendingCount: number;
+}
+
+/**
+ * Apple HIG calm-chrome rule: keep the top toolbar free of idle status telemetry.
+ * Surface the standalone sync capsule only when syncing, queued, offline, or in error.
+ */
+export function shouldShowSyncBadgeInToolbar(
+  sync?: ToolbarSyncStateLike | null
+): boolean {
+  if (!sync) return false;
+  if (sync.pendingCount > 0) return true;
+  return (
+    sync.phase === 'syncing' ||
+    sync.phase === 'queued' ||
+    sync.phase === 'offline' ||
+    sync.phase === 'error'
+  );
+}
+
+

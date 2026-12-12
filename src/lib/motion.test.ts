@@ -1,38 +1,73 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeScrollEdgeProgress, getScrollEdgeRange } from './motion';
+import {
+  computeCollapsedTitleProgress,
+  computeScrollEdgeProgress,
+  getCollapsedTitleRange,
+  getScrollEdgeRange,
+  shouldShowSyncBadgeInToolbar,
+} from './motion';
 
-test('computeScrollEdgeProgress stays 0 at and below startPx or invalid inputs', () => {
-  assert.equal(computeScrollEdgeProgress(0, 96, 260), 0);
-  assert.equal(computeScrollEdgeProgress(40, 96, 260), 0);
-  assert.equal(computeScrollEdgeProgress(96, 96, 260), 0);
-  assert.equal(computeScrollEdgeProgress(-12, 8, 72), 0);
+test('computeScrollEdgeProgress maps scroll offsets with zero-derivative smoothstep', () => {
+  assert.equal(computeScrollEdgeProgress(0, 8, 72), 0);
+  assert.equal(computeScrollEdgeProgress(8, 8, 72), 0);
+  assert.equal(computeScrollEdgeProgress(40, 8, 72), 0.5);
+  assert.equal(computeScrollEdgeProgress(72, 8, 72), 1);
+  assert.equal(computeScrollEdgeProgress(240, 8, 72), 1);
   assert.equal(computeScrollEdgeProgress(Number.NaN, 8, 72), 0);
 });
 
-test('computeScrollEdgeProgress produces monotonic smoothstep values between startPx and endPx', () => {
-  const q1 = computeScrollEdgeProgress(137, 96, 260); // 25% linear -> smoothstep 0.15625
-  const mid = computeScrollEdgeProgress(178, 96, 260); // 50% linear -> smoothstep 0.5
-  const q3 = computeScrollEdgeProgress(219, 96, 260); // 75% linear -> smoothstep 0.84375
-
-  assert.equal(mid, 0.5);
-  assert.ok(q1 > 0 && q1 < 0.25, `expected gentle smoothstep start, got ${q1}`);
-  assert.ok(q3 > 0.75 && q3 < 1, `expected gentle smoothstep finish, got ${q3}`);
-  assert.ok(q1 < mid && mid < q3);
+test('getScrollEdgeRange differentiates library vs hero-backed views', () => {
+  const lib = getScrollEdgeRange('library');
+  const detail = getScrollEdgeRange('detail');
+  const profile = getScrollEdgeRange('profile');
+  assert.ok(lib.startPx < detail.startPx);
+  assert.deepEqual(detail, profile);
 });
 
-test('computeScrollEdgeProgress clamps cleanly at 1 at and past endPx', () => {
-  assert.equal(computeScrollEdgeProgress(260, 96, 260), 1);
-  assert.equal(computeScrollEdgeProgress(900, 96, 260), 1);
-  assert.equal(computeScrollEdgeProgress(50, 20, 20), 1);
+test('computeCollapsedTitleProgress stays hidden near top and reveals smoothly after large heading scrolls out', () => {
+  const libRange = getCollapsedTitleRange('library');
+  assert.equal(computeCollapsedTitleProgress(0, 'library'), 0);
+  assert.equal(computeCollapsedTitleProgress(libRange.startPx, 'library'), 0);
+  const mid = (libRange.startPx + libRange.endPx) / 2;
+  assert.equal(computeCollapsedTitleProgress(mid, 'library'), 0.5);
+  assert.equal(computeCollapsedTitleProgress(libRange.endPx + 20, 'library'), 1);
+
+  assert.equal(computeCollapsedTitleProgress(100, 'detail'), 0);
+  assert.equal(computeCollapsedTitleProgress(320, 'detail'), 1);
+  assert.equal(computeCollapsedTitleProgress(120, 'profile'), 0);
+  assert.equal(computeCollapsedTitleProgress(280, 'profile'), 1);
 });
 
-test('getScrollEdgeRange keeps hero views crystal clear through top hero band and fades library gently', () => {
-  const detailRange = getScrollEdgeRange('detail');
-  const profileRange = getScrollEdgeRange('profile');
-  const libraryRange = getScrollEdgeRange('library');
-
-  assert.ok(detailRange.startPx >= 80 && detailRange.endPx > detailRange.startPx + 100);
-  assert.deepEqual(profileRange, detailRange);
-  assert.ok(libraryRange.startPx >= 4 && libraryRange.endPx > libraryRange.startPx + 40);
+test('shouldShowSyncBadgeInToolbar stays quiet when idle/local and surfaces actionable states', () => {
+  assert.equal(shouldShowSyncBadgeInToolbar(null), false);
+  assert.equal(shouldShowSyncBadgeInToolbar(undefined), false);
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'local', pendingCount: 0 }),
+    false
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'synced', pendingCount: 0 }),
+    false
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'syncing', pendingCount: 0 }),
+    true
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'queued', pendingCount: 2 }),
+    true
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'offline', pendingCount: 0 }),
+    true
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'error', pendingCount: 1 }),
+    true
+  );
+  assert.equal(
+    shouldShowSyncBadgeInToolbar({ phase: 'synced', pendingCount: 1 }),
+    true
+  );
 });

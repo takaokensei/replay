@@ -77,6 +77,7 @@ interface GameCardProps {
   onQuickProgress?: (game: GameItem) => void;
   onSetEpisodeProgress?: (game: GameItem, targetEpisodes: number) => void;
   onStartSession?: (game: GameItem) => void;
+  onQuickLook?: (game: GameItem) => void;
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
@@ -87,6 +88,8 @@ interface GameCardProps {
   onToggleSelect?: (game: GameItem, shiftKey: boolean) => void;
   customCollections?: CustomCollection[];
   onToggleCustomCollection?: (collectionId: string, gameId: number) => void;
+  onDragStartItem?: (game: GameItem, event: React.DragEvent) => void;
+  onDragEndItem?: () => void;
 }
 
 export const GameCard = memo(function GameCard({
@@ -102,6 +105,7 @@ export const GameCard = memo(function GameCard({
   onQuickProgress,
   onSetEpisodeProgress,
   onStartSession,
+  onQuickLook,
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
@@ -112,6 +116,8 @@ export const GameCard = memo(function GameCard({
   onToggleSelect,
   customCollections = [],
   onToggleCustomCollection,
+  onDragStartItem,
+  onDragEndItem,
 }: GameCardProps) {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
@@ -120,6 +126,7 @@ export const GameCard = memo(function GameCard({
   const prefetchTimerRef = useRef<number | null>(null);
   const [contextMenuMounted, setContextMenuMounted] = useState(false);
   const [dropdownMounted, setDropdownMounted] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -179,10 +186,30 @@ export const GameCard = memo(function GameCard({
     >
       <ContextMenuTrigger asChild>
         <article
+          draggable={Boolean(onDragStartItem)}
+          onDragStart={
+            onDragStartItem
+              ? (e) => {
+                  setIsDragging(true);
+                  onDragStartItem(game, e);
+                }
+              : undefined
+          }
+          onDragEnd={
+            onDragStartItem
+              ? () => {
+                  setIsDragging(false);
+                  onDragEndItem?.();
+                }
+              : undefined
+          }
           onPointerEnter={scheduleAnimePrefetch}
           onPointerLeave={cancelAnimePrefetch}
           onFocus={scheduleAnimePrefetch}
-          className="replay-grid-card-cv group relative flex flex-col"
+          className={cn(
+            'replay-grid-card-cv group relative flex flex-col transition-opacity duration-150',
+            isDragging && 'opacity-50'
+          )}
         >
           <div className="relative isolate">
             <button
@@ -196,6 +223,12 @@ export const GameCard = memo(function GameCard({
                   return;
                 }
                 onSelect(game);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === ' ' && onQuickLook && !selectionMode) {
+                  e.preventDefault();
+                  onQuickLook(game);
+                }
               }}
               aria-label={format(t.gameActions.openDetailsOf, { title: game.title })}
               aria-pressed={selectionMode ? isSelected : undefined}
@@ -261,6 +294,23 @@ export const GameCard = memo(function GameCard({
               />
             )}
 
+            {/* Discreet desktop hover Quick Look glass button (Space shortcut companion) */}
+            {!selectionMode && onQuickLook && (
+              <button
+                type="button"
+                data-testid={`game-card-quicklook-${game.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuickLook(game);
+                }}
+                aria-label={`${isPt ? 'Visualização rápida' : 'Quick Look'}: ${game.title}`}
+                title={`${isPt ? 'Visualização rápida' : 'Quick Look'} (Space)`}
+                className="replay-tv-secondary-action hidden lg:inline-flex absolute bottom-2.5 left-2.5 z-20 h-7 w-7 items-center justify-center rounded-full bg-black/48 backdrop-blur-md text-white/95 ring-1 ring-inset ring-white/22 shadow-[0_3px_12px_rgba(0,0,0,0.34)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/68 active:scale-90 transition-[opacity,background-color,transform] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Eye className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            )}
+
             {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}
             {canQuickManageEpisodes && (
               <QuickEpisodeControl
@@ -287,8 +337,8 @@ export const GameCard = memo(function GameCard({
             )}
           </div>
 
-          {/* Unboxed editorial metadata below artwork */}
-          <div className="mt-2.5 sm:mt-3 space-y-1">
+          {/* Unboxed Apple TV / Apple Music editorial metadata below artwork */}
+          <div className="mt-2.5 space-y-0.5 px-0.5">
             <div className="flex items-center justify-between gap-1.5">
               <button
                 type="button"
@@ -297,7 +347,7 @@ export const GameCard = memo(function GameCard({
                 aria-label={format(t.gameActions.viewGame, { title: game.title })}
                 className="block min-w-0 flex-1 text-left cursor-pointer"
               >
-                <h2 className="truncate text-[14.5px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
+                <h2 className="truncate text-[14px] font-semibold leading-[1.32] tracking-[-0.014em] text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
                   {game.title}
                 </h2>
               </button>
@@ -314,9 +364,9 @@ export const GameCard = memo(function GameCard({
                       aria-label={format(t.gameActions.moreActionsFor, {
                         title: game.title,
                       })}
-                      className="replay-tv-secondary-action inline-flex h-8 w-8 -mr-1.5 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
+                      className="replay-tv-secondary-action inline-flex h-6 w-6 -mr-1 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
                     >
-                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
+                      <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={2} />
                     </button>
                   </DropdownMenuTrigger>
                   {dropdownMounted && (
@@ -325,6 +375,17 @@ export const GameCard = memo(function GameCard({
                       <Eye className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
                       <span>{t.toolbar.editDetails}</span>
                     </DropdownMenuItem>
+                    {onQuickLook && (
+                      <DropdownMenuItem
+                        data-testid={`card-quick-look-${game.id}`}
+                        onSelect={() => onQuickLook(game)}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
+                        <span>
+                          {isPt ? 'Visualização rápida' : 'Quick Look'}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
                     {onEdit && (
                       <DropdownMenuItem onSelect={() => onEdit(game)}>
                         <Pencil className="h-3.5 w-3.5 opacity-80" strokeWidth={1.85} />
@@ -437,15 +498,15 @@ export const GameCard = memo(function GameCard({
               )}
             </div>
 
-            <p className="truncate text-[12.5px] text-[var(--text-secondary)]">
+            <p className="truncate text-[12px] leading-snug text-[var(--text-secondary)]">
               <span>{primarySubtitle}</span>
-              <span aria-hidden="true" className="mx-1.5 text-[var(--text-tertiary)]">
+              <span aria-hidden="true" className="mx-1 text-[var(--text-tertiary)]">
                 ·
               </span>
               <span>{localizedGenre}</span>
             </p>
 
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]">
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11.5px]">
               <span className={cn('truncate', statusInfo.textClass)}>
                 {localizedStatus.shortLabel}
               </span>
@@ -508,6 +569,13 @@ export const GameCard = memo(function GameCard({
           <Eye className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
           <span>{format(t.gameActions.viewGame, { title: game.title })}</span>
         </ContextMenuItem>
+
+        {onQuickLook && (
+          <ContextMenuItem onSelect={() => onQuickLook(game)}>
+            <Sparkles className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+            <span>{isPt ? 'Visualização rápida' : 'Quick Look'}</span>
+          </ContextMenuItem>
+        )}
 
         {onEdit && (
           <ContextMenuItem onSelect={() => onEdit(game)}>

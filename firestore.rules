@@ -47,6 +47,7 @@ service cloud.firestore {
           'favoriteCharactersByProfile',
           'driveLinks',
           'driveIndexByProfile',
+          'episodeResumes',
           'createdAt',
           'updatedAt'
         ])
@@ -67,6 +68,7 @@ service cloud.firestore {
         && data.driveLinks.size() <= 300
         && data.driveIndexByProfile is map
         && data.driveIndexByProfile.size() <= 6
+        && (!('episodeResumes' in data) || (data.episodeResumes is map && data.episodeResumes.size() <= 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -93,6 +95,7 @@ service cloud.firestore {
           'favoriteCharactersByProfile',
           'driveLinks',
           'driveIndexByProfile',
+          'episodeResumes',
           'updatedAt'
         ]);
 

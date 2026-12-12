@@ -11,18 +11,28 @@ import {
   FolderOpen,
   Gamepad2,
   Heart,
+  Keyboard,
   LayoutGrid,
   ListMusic,
   PanelLeftClose,
   PauseCircle,
   Pencil,
   Plus,
+  Settings,
   Trash2,
   Tv,
   X,
   XCircle,
 } from 'lucide-react';
 import type { CustomCollection } from '@/src/lib/custom-collections';
+import { getSmartListIconComponent } from '@/src/components/SmartListDialog';
+import {
+  isSidebarCollectionDroppable,
+  parseLibraryDragPayload,
+  REPLAY_DRAG_MIME,
+  type LibraryDragPayload,
+  type SmartList,
+} from '@/src/lib/smart-lists';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
 import {
   detectAppPlatform,
@@ -45,7 +55,7 @@ import {
   type SidebarCollection,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_EASE } from '@/src/lib/motion';
+import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
 
@@ -67,7 +77,25 @@ interface SidebarProps {
   onCreateCustomCollection?: (name: string) => void;
   onRenameCustomCollection?: (collectionId: string, newName: string) => void;
   onDeleteCustomCollection?: (collectionId: string) => void;
+  smartLists?: SmartList[];
+  smartListCounts?: Record<string, number>;
+  activeSmartListId?: string | null;
+  onSelectSmartList?: (smartListId: string) => void;
+  onOpenCreateSmartList?: () => void;
+  onEditSmartList?: (smartList: SmartList) => void;
+  onDeleteSmartList?: (smartListId: string) => void;
+  activeDragPayload?: LibraryDragPayload | null;
+  onDropOnCollection?: (
+    collection: SidebarCollection,
+    payload: LibraryDragPayload
+  ) => void;
+  onDropOnCustomCollection?: (
+    collectionId: string,
+    payload: LibraryDragPayload
+  ) => void;
   onOpenAiCurator?: () => void;
+  onOpenKeyboardShortcuts?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const LIBRARY_ITEMS: Array<{
@@ -112,11 +140,25 @@ export function Sidebar({
   onCreateCustomCollection,
   onRenameCustomCollection,
   onDeleteCustomCollection,
+  smartLists = [],
+  smartListCounts = {},
+  activeSmartListId = null,
+  onSelectSmartList,
+  onOpenCreateSmartList,
+  onEditSmartList,
+  onDeleteSmartList,
+  activeDragPayload = null,
+  onDropOnCollection,
+  onDropOnCustomCollection,
   onOpenAiCurator,
+  onOpenKeyboardShortcuts,
+  onOpenSettings,
 }: SidebarProps) {
   const { locale, t, format } = useI18n();
   const [statusOpen, setStatusOpen] = useState(true);
+  const [smartListsOpen, setSmartListsOpen] = useState(true);
   const [listsOpen, setListsOpen] = useState(true);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [creatingList, setCreatingList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [renamingListId, setRenamingListId] = useState<string | null>(null);
@@ -149,6 +191,18 @@ export function Sidebar({
     setRenamingListName('');
   };
 
+  const extractDropPayload = (
+    event: React.DragEvent
+  ): LibraryDragPayload | null => {
+    const rawMime = event.dataTransfer?.getData(REPLAY_DRAG_MIME);
+    const rawText = event.dataTransfer?.getData('text/plain');
+    return (
+      parseLibraryDragPayload(rawMime) ??
+      parseLibraryDragPayload(rawText) ??
+      activeDragPayload
+    );
+  };
+
   const renderNavItem = (item: {
     id: SidebarCollection;
     icon: typeof LayoutGrid;
@@ -156,8 +210,15 @@ export function Sidebar({
   }) => {
     const Icon = item.icon;
     const label = collectionLabels[item.id];
-    const isActive = !activeCustomCollectionId && activeCollection === item.id;
+    const isActive =
+      !activeCustomCollectionId &&
+      !activeSmartListId &&
+      activeCollection === item.id;
     const count = counts[item.id];
+    const droppable =
+      isSidebarCollectionDroppable(item.id) && Boolean(onDropOnCollection);
+    const dropKey = `col:${item.id}`;
+    const isDragOver = dragOverKey === dropKey;
 
     return (
       <li key={item.id}>
@@ -166,34 +227,77 @@ export function Sidebar({
             <button
               type="button"
               data-testid={`sidebar-collection-${item.id}`}
+              data-drop-active={isDragOver ? 'true' : undefined}
               onClick={() => onSelectCollection(item.id)}
+              onDragOver={
+                droppable
+                  ? (e) => {
+                      e.preventDefault();
+                      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+                      if (dragOverKey !== dropKey) setDragOverKey(dropKey);
+                    }
+                  : undefined
+              }
+              onDragLeave={
+                droppable
+                  ? () => {
+                      if (dragOverKey === dropKey) setDragOverKey(null);
+                    }
+                  : undefined
+              }
+              onDrop={
+                droppable
+                  ? (e) => {
+                      e.preventDefault();
+                      setDragOverKey(null);
+                      const payload = extractDropPayload(e);
+                      if (payload && onDropOnCollection) {
+                        onDropOnCollection(item.id, payload);
+                      }
+                    }
+                  : undefined
+              }
               tabIndex={collapsed ? -1 : 0}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'group relative flex h-[30px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] leading-none transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
-                isActive
-                  ? 'bg-[var(--sidebar-item-active)] text-[var(--text-primary)] font-medium'
-                  : 'text-[var(--text-primary)]/90 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                isDragOver
+                  ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
+                  : isActive
+                    ? 'text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
               )}
             >
-              <span className="flex min-w-0 items-center gap-2.5">
+              {isActive && !isDragOver && (
+                <motion.span
+                  layoutId="replay-sidebar-active-row"
+                  aria-hidden="true"
+                  transition={APPLE_SPRING_SNAPPY}
+                  className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
+                />
+              )}
+              <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                 <Icon
                   className={cn(
                     'h-[15.5px] w-[15.5px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
-                    isActive ? 'opacity-100' : 'opacity-90 group-hover:opacity-100',
-                    isActive && item.fillWhenActive && 'fill-current'
+                    isActive || isDragOver
+                      ? 'opacity-100'
+                      : 'opacity-88 group-hover:opacity-100',
+                    (isActive || isDragOver) && item.fillWhenActive && 'fill-current'
                   )}
-                  strokeWidth={isActive ? 2 : 1.8}
+                  strokeWidth={isActive || isDragOver ? 2.05 : 1.8}
                 />
                 <span className="truncate">{label}</span>
               </span>
               {count > 0 && (
                 <span
                   className={cn(
-                    'text-[11.5px] tabular-nums transition-colors duration-100',
-                    isActive
-                      ? 'text-[var(--text-secondary)] font-medium'
-                      : 'text-[var(--text-tertiary)]'
+                    'relative z-10 text-[11.5px] tabular-nums transition-colors duration-100',
+                    isDragOver
+                      ? 'text-[var(--accent)] font-semibold'
+                      : isActive
+                        ? 'text-[var(--text-secondary)] font-medium'
+                        : 'text-[var(--text-tertiary)]'
                   )}
                 >
                   {count}
@@ -255,7 +359,7 @@ export function Sidebar({
       aria-hidden={collapsed}
       initial={false}
       animate={{
-        width: collapsed ? 0 : 236,
+        width: collapsed ? 0 : 258,
         opacity: collapsed ? 0 : 1,
       }}
       transition={{ duration: 0.22, ease: APPLE_EASE }}
@@ -264,104 +368,109 @@ export function Sidebar({
         hasCustomTrafficLights ? 'lg:h-[calc(100dvh-38px)]' : 'lg:h-dvh'
       )}
     >
-      {/* Integrated macOS Split-View Source-List Sidebar (Apple Music / Finder / Apple TV) */}
-      <div className="replay-macos-sidebar flex h-full w-[236px] flex-col overflow-hidden">
-        {/* macOS native overlay traffic-light clearance */}
-        {isTauriMacOs && (
+      {/* macOS Tahoe Floating Inset Liquid Glass Rail (Apple Music / Apple TV / Finder 26) */}
+      <div className="h-full w-[258px] p-3 pr-1.5">
+        <div
+          data-testid="tahoe-floating-sidebar"
+          className="replay-tahoe-sidebar flex h-full w-full flex-col overflow-hidden"
+        >
+          {/* macOS native overlay traffic-light clearance */}
+          {isTauriMacOs && (
+            <div
+              data-tauri-drag-region
+              aria-hidden="true"
+              className="h-[20px] shrink-0"
+            />
+          )}
+
+          {/* Quiet Top Brand Row — optically aligned to floating Toolbar capsules */}
           <div
             data-tauri-drag-region
-            aria-hidden="true"
-            className="h-[24px] shrink-0"
-          />
-        )}
-
-        {/* Quiet Top Brand Row — height aligned to desktop Toolbar (68px) */}
-        <div
-          data-tauri-drag-region
-          className="flex h-[68px] shrink-0 items-center justify-between gap-2 pl-4 pr-3"
-        >
-          <button
-            type="button"
-            onClick={() => onSelectCollection('all')}
-            tabIndex={collapsed ? -1 : 0}
-            className="inline-flex items-center gap-2 rounded-[7px] py-1 pr-2 text-left transition-opacity hover:opacity-85 active:opacity-70 cursor-pointer"
+            className="flex h-[52px] shrink-0 items-center justify-between gap-2 pl-3.5 pr-2.5"
           >
-            <ReplayLogo size={22} />
-            <span className="apple-display text-[15px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap">
-              REPLAY
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => onSelectCollection('all')}
+              tabIndex={collapsed ? -1 : 0}
+              className="inline-flex items-center gap-2 rounded-[9px] py-1 pr-2 text-left transition-opacity hover:opacity-85 active:opacity-70 cursor-pointer"
+            >
+              <ReplayLogo size={22} />
+              <span className="apple-display text-[15px] font-semibold tracking-[-0.022em] text-[var(--text-primary)] whitespace-nowrap">
+                REPLAY
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            tabIndex={collapsed ? -1 : 0}
-            aria-label={t.sidebar.collapseSidebar}
-            title={`${t.sidebar.collapseSidebar} (${sidebarShortcut})`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            <SidebarToggleIcon collapsed={false} />
-          </button>
-        </div>
-
-        {/* Native macOS Segmented Control: Games | Anime */}
-        <div className="px-3 pb-4 shrink-0">
-          <div
-            role="tablist"
-            aria-label={t.media.switcherAria}
-            className="relative grid grid-cols-2 rounded-[8px] bg-black/[0.06] dark:bg-white/[0.075] p-[2px]"
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] w-[calc(50%-2px)] rounded-[6px] bg-white dark:bg-[#3c3c41] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                activeMediaType === 'anime' ? 'translate-x-full' : 'translate-x-0'
-              )}
-            />
-            {(
-              [
-                { id: 'game' as const, label: t.media.games, icon: Gamepad2 },
-                { id: 'anime' as const, label: t.media.anime, icon: Tv },
-              ]
-            ).map((tab) => {
-              const TabIcon = tab.icon;
-              const active = activeMediaType === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  data-testid={`media-tab-${tab.id}`}
-                  aria-selected={active}
-                  tabIndex={collapsed ? -1 : 0}
-                  onClick={() => onSelectMediaType(tab.id)}
-                  className={cn(
-                    'relative inline-flex h-[26px] items-center justify-center gap-1.5 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  )}
-                >
-                  <TabIcon
-                    className={cn(
-                      'relative z-10 h-[13px] w-[13px] shrink-0 transition-opacity',
-                      active ? 'opacity-95' : 'opacity-65'
-                    )}
-                    strokeWidth={1.9}
-                  />
-                  <span className="relative z-10 truncate">{tab.label}</span>
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              tabIndex={collapsed ? -1 : 0}
+              aria-label={t.sidebar.collapseSidebar}
+              title={`${t.sidebar.collapseSidebar} (${sidebarShortcut})`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <SidebarToggleIcon collapsed={false} />
+            </button>
           </div>
-        </div>
 
-        {/* Source List Groups (Apple HIG: accent-tinted symbols, neutral vibrant selection pills) */}
-        <nav className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-5">
-          <div>
-            <p className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)]">
-              {t.sidebar.librarySection}
-            </p>
+          {/* Native macOS Tahoe Segmented Control: Games | Anime */}
+          <div className="px-3 pb-3 shrink-0">
+            <div
+              role="tablist"
+              aria-label={t.media.switcherAria}
+              className="relative grid grid-cols-2 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.065] p-[3px] shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.28)]"
+            >
+              {(
+                [
+                  { id: 'game' as const, label: t.media.games, icon: Gamepad2 },
+                  { id: 'anime' as const, label: t.media.anime, icon: Tv },
+                ]
+              ).map((tab) => {
+                const TabIcon = tab.icon;
+                const active = activeMediaType === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    data-testid={`media-tab-${tab.id}`}
+                    aria-selected={active}
+                    tabIndex={collapsed ? -1 : 0}
+                    onClick={() => onSelectMediaType(tab.id)}
+                    className={cn(
+                      'relative inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[7.5px] text-[12px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="replay-sidebar-media-segment"
+                        aria-hidden="true"
+                        transition={APPLE_SPRING_SNAPPY}
+                        className="pointer-events-none absolute inset-0 rounded-[7.5px] bg-white dark:bg-[#3c3c42] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.44),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
+                      />
+                    )}
+                    <TabIcon
+                      className={cn(
+                        'relative z-10 h-[13px] w-[13px] shrink-0 transition-opacity',
+                        active ? 'opacity-95 text-[var(--accent)]' : 'opacity-65'
+                      )}
+                      strokeWidth={1.95}
+                    />
+                    <span className="relative z-10 truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Source List Groups (Apple Tahoe: feathered inner scroll, accent symbols, spring selection pill) */}
+          <nav className="replay-sidebar-scroll-mask flex-1 overflow-y-auto px-2.5 pt-2 pb-4 space-y-4">
+            <div>
+              <p className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)]">
+                {t.sidebar.librarySection}
+              </p>
             <ul className="space-y-[2px]">
               {(activeMediaType === 'anime'
                 ? [...LIBRARY_ITEMS, { id: 'drive' as const, icon: Cloud }]
@@ -401,7 +510,7 @@ export function Sidebar({
               onClick={() => setStatusOpen((prev) => !prev)}
               tabIndex={collapsed ? -1 : 0}
               aria-expanded={statusOpen}
-              className="group flex w-full items-center justify-between rounded-[6px] px-2.5 pb-1.5 pt-0.5 text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+              className="group flex w-full items-center gap-1.5 rounded-[6px] px-2.5 pb-1.5 pt-0.5 text-left text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
             >
               <span>{t.sidebar.statusSection}</span>
               <ChevronDown
@@ -426,6 +535,175 @@ export function Sidebar({
               )}
             </AnimatePresence>
           </div>
+
+          {/* macOS Finder / Apple Music Smart Lists (Dynamic Rule-Based Views) */}
+          {smartLists.length > 0 && onSelectSmartList && (
+            <div data-testid="sidebar-smart-lists-section">
+              <div className="flex items-center justify-between gap-1 px-2.5 pb-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSmartListsOpen((prev) => !prev)}
+                  tabIndex={collapsed ? -1 : 0}
+                  aria-expanded={smartListsOpen}
+                  className="group flex flex-1 items-center gap-1.5 text-left text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+                >
+                  <span>
+                    {locale === 'en'
+                      ? 'Smart Lists'
+                      : locale === 'ja'
+                        ? 'スマートリスト'
+                        : 'Listas Inteligentes'}
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      'h-3 w-3 opacity-50 group-hover:opacity-95 transition-transform duration-180',
+                      !smartListsOpen && '-rotate-90'
+                    )}
+                  />
+                </button>
+                {onOpenCreateSmartList && (
+                  <button
+                    type="button"
+                    data-testid="sidebar-new-smart-list-button"
+                    onClick={() => {
+                      setSmartListsOpen(true);
+                      onOpenCreateSmartList();
+                    }}
+                    tabIndex={collapsed ? -1 : 0}
+                    aria-label={
+                      locale === 'en'
+                        ? 'New Smart List'
+                        : locale === 'ja'
+                          ? '新しいスマートリスト'
+                          : 'Nova lista inteligente'
+                    }
+                    title={
+                      locale === 'en'
+                        ? 'New Smart List'
+                        : locale === 'ja'
+                          ? '新しいスマートリスト'
+                          : 'Nova lista inteligente'
+                    }
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2.1} />
+                  </button>
+                )}
+              </div>
+
+              <AnimatePresence initial={false}>
+                {smartListsOpen && (
+                  <motion.ul
+                    key="sidebar-smart-lists-body"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: APPLE_EASE }}
+                    className="overflow-hidden space-y-[2px]"
+                  >
+                    {smartLists.map((list) => {
+                      const SmartIcon = getSmartListIconComponent(list.icon);
+                      const isActive = activeSmartListId === list.id;
+                      const matchCount = smartListCounts[list.id] ?? 0;
+
+                      const rowButton = (
+                        <button
+                          type="button"
+                          data-testid={`sidebar-smart-list-${list.id}`}
+                          onClick={() => onSelectSmartList(list.id)}
+                          tabIndex={collapsed ? -1 : 0}
+                          aria-current={isActive ? 'page' : undefined}
+                          className={cn(
+                            'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                            isActive
+                              ? 'text-[var(--text-primary)] font-medium'
+                              : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                          )}
+                        >
+                          {isActive && (
+                            <motion.span
+                              layoutId="replay-sidebar-active-row"
+                              aria-hidden="true"
+                              transition={APPLE_SPRING_SNAPPY}
+                              className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
+                            />
+                          )}
+                          <span className="relative z-10 flex min-w-0 items-center gap-2.5">
+                            <SmartIcon
+                              className={cn(
+                                'h-[15px] w-[15px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
+                                isActive
+                                  ? 'opacity-100'
+                                  : 'opacity-85 group-hover:opacity-100'
+                              )}
+                              strokeWidth={isActive ? 2.05 : 1.8}
+                            />
+                            <span className="truncate">{list.name}</span>
+                          </span>
+                          {matchCount > 0 && (
+                            <span
+                              data-testid={`sidebar-smart-list-count-${list.id}`}
+                              className={cn(
+                                'relative z-10 text-[11.5px] tabular-nums',
+                                isActive
+                                  ? 'text-[var(--text-secondary)] font-medium'
+                                  : 'text-[var(--text-tertiary)]'
+                              )}
+                            >
+                              {matchCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+
+                      if (list.isBuiltIn || (!onEditSmartList && !onDeleteSmartList)) {
+                        return <li key={list.id}>{rowButton}</li>;
+                      }
+
+                      return (
+                        <li key={list.id}>
+                          <ContextMenu>
+                            <ContextMenuTrigger asChild>{rowButton}</ContextMenuTrigger>
+                            <ContextMenuContent>
+                              {onEditSmartList && (
+                                <ContextMenuItem
+                                  onSelect={() => onEditSmartList(list)}
+                                >
+                                  <Pencil
+                                    className="h-3.5 w-3.5 opacity-80"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span>
+                                    {locale === 'en'
+                                      ? 'Edit Rules'
+                                      : locale === 'ja'
+                                        ? '条件を編集'
+                                        : 'Editar regras'}
+                                  </span>
+                                </ContextMenuItem>
+                              )}
+                              {onDeleteSmartList && (
+                                <>
+                                  <ContextMenuSeparator />
+                                  <ContextMenuItem
+                                    destructive
+                                    onSelect={() => onDeleteSmartList(list.id)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                                    <span>{t.customLists.deleteList}</span>
+                                  </ContextMenuItem>
+                                </>
+                              )}
+                            </ContextMenuContent>
+                          </ContextMenu>
+                        </li>
+                      );
+                    })}
+                  </motion.ul>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
 
           {/* Apple Music-style Custom Lists / Playlists */}
           {onCreateCustomCollection && (
@@ -537,8 +815,12 @@ export function Sidebar({
                     ) : (
                       <ul className="space-y-[2px]">
                         {mediaCustomCollections.map((col) => {
-                          const isActive = activeCustomCollectionId === col.id;
+                          const isActive =
+                            !activeSmartListId && activeCustomCollectionId === col.id;
                           const isRenaming = renamingListId === col.id;
+                          const dropKey = `list:${col.id}`;
+                          const isDragOver = dragOverKey === dropKey;
+                          const canDrop = Boolean(onDropOnCustomCollection);
                           return (
                             <li key={col.id}>
                               {isRenaming ? (
@@ -576,28 +858,83 @@ export function Sidebar({
                                     <button
                                       type="button"
                                       data-testid={`sidebar-custom-list-${col.id}`}
+                                      data-drop-active={isDragOver ? 'true' : undefined}
                                       onClick={() => onSelectCustomCollection?.(col.id)}
+                                      onDragOver={
+                                        canDrop
+                                          ? (e) => {
+                                              e.preventDefault();
+                                              if (e.dataTransfer) {
+                                                e.dataTransfer.dropEffect = 'copy';
+                                              }
+                                              if (dragOverKey !== dropKey) {
+                                                setDragOverKey(dropKey);
+                                              }
+                                            }
+                                          : undefined
+                                      }
+                                      onDragLeave={
+                                        canDrop
+                                          ? () => {
+                                              if (dragOverKey === dropKey) {
+                                                setDragOverKey(null);
+                                              }
+                                            }
+                                          : undefined
+                                      }
+                                      onDrop={
+                                        canDrop
+                                          ? (e) => {
+                                              e.preventDefault();
+                                              setDragOverKey(null);
+                                              const payload = extractDropPayload(e);
+                                              if (payload && onDropOnCustomCollection) {
+                                                onDropOnCustomCollection(col.id, payload);
+                                              }
+                                            }
+                                          : undefined
+                                      }
                                       tabIndex={collapsed ? -1 : 0}
                                       aria-current={isActive ? 'page' : undefined}
                                       className={cn(
-                                        'group relative flex h-[30px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] leading-none transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
-                                        isActive
-                                          ? 'bg-[var(--sidebar-item-active)] text-[var(--text-primary)] font-medium'
-                                          : 'text-[var(--text-primary)]/90 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                                        'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                                        isDragOver
+                                          ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
+                                          : isActive
+                                            ? 'text-[var(--text-primary)] font-medium'
+                                            : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
                                       )}
                                     >
-                                      <span className="flex min-w-0 items-center gap-2.5">
+                                      {isActive && !isDragOver && (
+                                        <motion.span
+                                          layoutId="replay-sidebar-active-row"
+                                          aria-hidden="true"
+                                          transition={APPLE_SPRING_SNAPPY}
+                                          className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
+                                        />
+                                      )}
+                                      <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                                         <ListMusic
                                           className={cn(
                                             'h-[15px] w-[15px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
-                                            isActive ? 'opacity-100' : 'opacity-85 group-hover:opacity-100'
+                                            isActive || isDragOver
+                                              ? 'opacity-100'
+                                              : 'opacity-85 group-hover:opacity-100'
                                           )}
-                                          strokeWidth={isActive ? 2 : 1.8}
+                                          strokeWidth={isActive || isDragOver ? 2.05 : 1.8}
                                         />
                                         <span className="truncate">{col.name}</span>
                                       </span>
                                       {col.itemIds.length > 0 && (
-                                        <span className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                                        <span
+                                          data-testid={`sidebar-custom-list-count-${col.id}`}
+                                          className={cn(
+                                            'relative z-10 text-[11.5px] tabular-nums',
+                                            isDragOver
+                                              ? 'text-[var(--accent)] font-semibold'
+                                              : 'text-[var(--text-tertiary)]'
+                                          )}
+                                        >
                                           {col.itemIds.length}
                                         </span>
                                       )}
@@ -636,9 +973,9 @@ export function Sidebar({
           )}
         </nav>
 
-        {/* Borderless quiet summary caption (no heavy SaaS footer divider, per Apple HIG) */}
-        <div className="shrink-0 px-4 py-3">
-          <span className="block truncate text-[11px] text-[var(--text-tertiary)]/80 tabular-nums">
+        {/* Quiet summary caption + discreet keyboard shortcuts & settings triggers */}
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border-hairline)]/65 pl-3.5 pr-2.5 py-2.5">
+          <span className="min-w-0 truncate text-[11px] font-medium text-[var(--text-tertiary)] tabular-nums">
             {activeMediaType === 'anime' ? (
               <>
                 {counts.all}{' '}
@@ -657,6 +994,59 @@ export function Sidebar({
               </>
             )}
           </span>
+          <div className="flex items-center gap-0.5 shrink-0">
+            {onOpenKeyboardShortcuts && (
+              <button
+                type="button"
+                data-testid="sidebar-shortcuts-button"
+                onClick={onOpenKeyboardShortcuts}
+                tabIndex={collapsed ? -1 : 0}
+                aria-label={
+                  locale === 'en'
+                    ? 'Keyboard Shortcuts (?)'
+                    : locale === 'ja'
+                      ? 'キーボードショートカット (?)'
+                      : 'Atalhos de teclado (?)'
+                }
+                title={
+                  locale === 'en'
+                    ? 'Keyboard Shortcuts (?)'
+                    : locale === 'ja'
+                      ? 'キーボードショートカット (?)'
+                      : 'Atalhos de teclado (?)'
+                }
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Keyboard className="h-[13.5px] w-[13.5px]" strokeWidth={1.85} />
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                data-testid="sidebar-settings-button"
+                onClick={onOpenSettings}
+                tabIndex={collapsed ? -1 : 0}
+                aria-label={
+                  locale === 'en'
+                    ? `Settings (${formatPlatformShortcut({ key: ',', mod: true })})`
+                    : locale === 'ja'
+                      ? `設定 (${formatPlatformShortcut({ key: ',', mod: true })})`
+                      : `Ajustes (${formatPlatformShortcut({ key: ',', mod: true })})`
+                }
+                title={
+                  locale === 'en'
+                    ? `Settings (${formatPlatformShortcut({ key: ',', mod: true })})`
+                    : locale === 'ja'
+                      ? `設定 (${formatPlatformShortcut({ key: ',', mod: true })})`
+                      : `Ajustes (${formatPlatformShortcut({ key: ',', mod: true })})`
+                }
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Settings className="h-[13.5px] w-[13.5px]" strokeWidth={1.85} />
+              </button>
+            )}
+          </div>
+        </div>
         </div>
       </div>
     </motion.aside>

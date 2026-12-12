@@ -8,6 +8,7 @@ interface CinemaScrubberPreviewProps {
   directVideoSrc: string | null;
   driveThumbBaseUrl: string | null;
   playbackMode: 'direct' | 'transcode' | 'cloud';
+  hoverChapterTitle?: string | null;
 }
 
 /**
@@ -27,6 +28,7 @@ export function CinemaScrubberPreview({
   directVideoSrc,
   driveThumbBaseUrl,
   playbackMode,
+  hoverChapterTitle = null,
 }: CinemaScrubberPreviewProps) {
   const [displayedSrc, setDisplayedSrc] = useState<string | null>(null);
 
@@ -203,8 +205,21 @@ export function CinemaScrubberPreview({
           />
         </div>
       )}
-      <span className="replay-cinema-glass rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tracking-[0.01em] text-white tabular-nums shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
-        {formatVideoTime(hoverTime)}
+      <span className="replay-cinema-glass inline-flex max-w-[260px] items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tracking-[0.01em] text-white tabular-nums shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+        <span className="shrink-0">{formatVideoTime(hoverTime)}</span>
+        {hoverChapterTitle && (
+          <>
+            <span aria-hidden="true" className="text-white/40">
+              ·
+            </span>
+            <span
+              data-testid="cinema-scrubber-chapter-label"
+              className="truncate font-medium text-white/85"
+            >
+              {hoverChapterTitle}
+            </span>
+          </>
+        )}
       </span>
     </div>
   );

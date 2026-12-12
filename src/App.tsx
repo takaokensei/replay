@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   User as UserIcon,
   Users,
@@ -61,8 +62,38 @@ import { OnboardingWizard } from '@/src/components/OnboardingWizard';
 import { SpotlightPalette } from '@/src/components/SpotlightPalette';
 import { KeyboardShortcutsDialog } from '@/src/components/KeyboardShortcutsDialog';
 import { LiveSessionCapsule } from '@/src/components/LiveSessionCapsule';
+import { SystemSettingsDialog } from '@/src/components/SystemSettingsDialog';
+import { QuickLookDialog } from '@/src/components/QuickLookDialog';
+import { ContinueShelf } from '@/src/components/ContinueShelf';
+import { SmartListDialog } from '@/src/components/SmartListDialog';
+import { ReplayRecapDialog } from '@/src/components/ReplayRecapDialog';
 import { UpdateDialog } from '@/src/components/UpdateDialog';
+import type { RecapPeriod } from '@/src/lib/activity-recap';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
+import {
+  createSmartList,
+  deleteSmartList,
+  describeSmartListRules,
+  evaluateSmartList,
+  getBuiltInSmartLists,
+  loadSmartLists,
+  matchesSmartList,
+  REPLAY_DRAG_MIME,
+  saveSmartLists,
+  serializeLibraryDragPayload,
+  updateSmartList,
+  type LibraryDragPayload,
+  type SmartList,
+  type SmartListIconId,
+  type SmartListRules,
+} from '@/src/lib/smart-lists';
+import {
+  getLibraryGridClass,
+  loadUiPreferences,
+  saveUiPreferences,
+  selectContinueItems,
+  type UiPreferences,
+} from '@/src/lib/ui-prefs';
 import {
   buildLoggedGameSession,
   getElapsedSessionMs,
@@ -157,6 +188,15 @@ import {
   buildUnifiedSearchResults,
   type UnifiedSearchHit,
 } from '@/src/lib/unified-search';
+import {
+  AnimeCinemaPlayer,
+  type CinemaEpisodeItem,
+} from '@/src/components/AnimeCinemaPlayer';
+import {
+  EPISODE_RESUME_CHANGE_EVENT,
+  loadAllEpisodeResumes,
+  replaceAllEpisodeResumes,
+} from '@/src/lib/player-prefs';
 import {
   computeWorkspaceFingerprint,
   loadUserWorkspaceFromCloud,
@@ -306,10 +346,10 @@ function ContinueWatchingCard({
   return (
     <div
       data-testid={`continue-watching-card-${anime.id}`}
-      className="group relative flex w-[248px] sm:w-[272px] shrink-0 flex-col gap-2"
+      className="group relative flex w-[268px] sm:w-[296px] lg:w-[310px] shrink-0 snap-start flex-col gap-2"
     >
       {/* isolate creates a local stacking context so inner z-30 progress bars never paint over the sticky Toolbar */}
-      <div className="relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[0_6px_20px_rgba(0,0,0,0.16)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
+      <div className="replay-cover-frame relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
         <button
           type="button"
           data-tv-focusable="true"
@@ -326,7 +366,7 @@ function ContinueWatchingCard({
               referrerPolicy="no-referrer"
               data-art-kind="fallback-crop"
               onError={() => setCoverFailed(true)}
-              className="h-full w-full object-cover object-[center_22%] scale-[1.03]"
+              className="h-full w-full object-cover object-[center_20%] scale-[1.02]"
             />
           ) : (
             <GameCover
@@ -360,18 +400,24 @@ function ContinueWatchingCard({
           {/* Subtle cinema bottom scrim for progress bar legibility */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-black/70 via-black/25 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-14 bg-gradient-to-t from-black/68 via-black/22 to-transparent"
           />
 
           {/* Sleek Apple TV+ bottom inner progress bar */}
           {total && total > 0 && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/25">
+            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/24">
               <div
                 className="h-full rounded-full bg-white transition-[width] duration-300"
                 style={{ width: `${Math.max(pct, watched > 0 ? 4 : 0)}%` }}
               />
             </div>
           )}
+
+          {/* Optical hairline specular rim */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-30 rounded-[inherit] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[inset_0_1px_0_var(--cover-specular)]"
+          />
         </button>
 
         {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}
@@ -394,7 +440,7 @@ function ContinueWatchingCard({
         onClick={() => onSelect(anime)}
         className="min-w-0 px-0.5 space-y-0.5 text-left cursor-pointer focus-visible:outline-none"
       >
-        <p className="truncate text-[13.5px] font-medium leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+        <p className="truncate text-[14px] font-semibold leading-snug tracking-[-0.012em] text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
           {anime.title}
         </p>
         <p className="truncate text-[12px] text-[var(--text-secondary)] tabular-nums">
@@ -502,10 +548,40 @@ function ReplayShell() {
     useState<VisualStudioTab>('wallpaper');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [recapInitialPeriod, setRecapInitialPeriod] = useState<RecapPeriod>(
+    () => new Date().getFullYear()
+  );
+  const [quickLookItemId, setQuickLookItemId] = useState<number | null>(null);
+  const [uiPrefs, setUiPrefs] = useState<UiPreferences>(() =>
+    loadUiPreferences(undefined, activeProfile.id)
+  );
   const [liveSession, setLiveSession] = useState<LivePlaySession | null>(() =>
     loadLivePlaySession()
   );
   const [aiCuratorOpen, setAiCuratorOpen] = useState(false);
+
+  useEffect(() => {
+    setUiPrefs(loadUiPreferences(undefined, activeProfile.id));
+  }, [activeProfile.id]);
+
+  const handleUpdateUiPrefs = useCallback(
+    (patch: Partial<UiPreferences>) => {
+      const next = saveUiPreferences(patch, undefined, activeProfile.id);
+      setUiPrefs(next);
+    },
+    [activeProfile.id]
+  );
+
+  const handleSetThemeMode = useCallback(
+    (mode: 'light' | 'dark', origin?: Parameters<typeof toggleTheme>[0]) => {
+      if (mode !== theme) {
+        toggleTheme(origin);
+      }
+    },
+    [theme, toggleTheme]
+  );
   const smartPickSeedRef = useRef(0);
   const toastCounterRef = useRef(0);
   const [appToast, setAppToast] = useState<AppToastPayload | null>(null);
@@ -576,6 +652,21 @@ function ReplayShell() {
   >(null);
   const [pickerCollectionId, setPickerCollectionId] = useState<string | null>(null);
 
+  // Smart Lists (macOS Finder / Apple Music dynamic rule views, per profile)
+  const [customSmartLists, setCustomSmartLists] = useState<SmartList[]>(() =>
+    loadSmartLists(activeProfile.id)
+  );
+  const [activeSmartListId, setActiveSmartListId] = useState<string | null>(null);
+  const [smartListDialogOpen, setSmartListDialogOpen] = useState(false);
+  const [editingSmartList, setEditingSmartList] = useState<SmartList | null>(null);
+  const [smartListDraft, setSmartListDraft] = useState<{
+    name?: string;
+    icon?: SmartListIconId;
+    rules?: SmartListRules;
+  } | null>(null);
+  const [activeDragPayload, setActiveDragPayload] =
+    useState<LibraryDragPayload | null>(null);
+
   // Verified completion dates (from MAL OAuth / AniList / local completions)
   const [completionDates, setCompletionDates] = useState<CompletionDateMap>(() =>
     loadCompletionDates(activeProfile.id)
@@ -587,6 +678,8 @@ function ReplayShell() {
     setCustomCollections(loadCustomCollections(activeProfile.id));
     setActiveCustomCollectionId(null);
     setPickerCollectionId(null);
+    setCustomSmartLists(loadSmartLists(activeProfile.id));
+    setActiveSmartListId(null);
     setCompletionDates(loadCompletionDates(activeProfile.id));
   }, [activeProfile.id]);
 
@@ -855,14 +948,34 @@ function ReplayShell() {
     const driveLinks = Object.fromEntries(
       loadAllLinkedDriveSourcesMap().entries()
     );
+    const episodeResumes = loadAllEpisodeResumes();
     return {
       activeProfileId: activeProfile.id,
       profiles,
       favoriteCharactersByProfile,
       driveLinks,
       driveIndexByProfile,
+      episodeResumes,
     };
   }, [profiles, activeProfile.id, favoriteCharacters, driveIndexSnapshot]);
+
+  const [resumeSyncVersion, setResumeSyncVersion] = useState(0);
+  const [cinemaPreviewOpen, setCinemaPreviewOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('cinemaPreview') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResumeChange = () => setResumeSyncVersion((v) => v + 1);
+    window.addEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
+    return () =>
+      window.removeEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
+  }, []);
 
   // Hydrate workspace metadata (profiles, favorite characters, Drive links & index) from Firestore on sign-in
   useEffect(() => {
@@ -902,6 +1015,9 @@ function ReplayShell() {
           }
           for (const [animeKey, src] of Object.entries(merged.driveLinks)) {
             saveLinkedDriveSource(animeKey, src);
+          }
+          if (merged.episodeResumes) {
+            replaceAllEpisodeResumes(merged.episodeResumes);
           }
           setFavoriteCharacters(
             merged.favoriteCharactersByProfile[merged.activeProfileId] ?? []
@@ -961,6 +1077,7 @@ function ReplayShell() {
     favoriteCharacters,
     driveIndexSnapshot,
     driveLinkVersion,
+    resumeSyncVersion,
     buildLocalCloudWorkspaceSnapshot,
   ]);
 
@@ -977,6 +1094,14 @@ function ReplayShell() {
         setSpotlightOpen(false);
         setProfileHubMode('switcher');
         setProfileHubOpen(true);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSpotlightOpen(false);
+        setQuickLookItemId(null);
+        setSettingsOpen((prev) => !prev);
         return;
       }
 
@@ -999,9 +1124,24 @@ function ReplayShell() {
         importExportOpen ||
         spotlightOpen ||
         profileHubOpen ||
-        shortcutsOpen;
+        shortcutsOpen ||
+        settingsOpen ||
+        recapOpen ||
+        smartListDialogOpen ||
+        quickLookItemId !== null;
 
-      if (e.key === '?' && !isEditable && !formOpen && !importExportOpen && !spotlightOpen && !profileHubOpen) {
+      if (
+        e.key === '?' &&
+        !isEditable &&
+        !formOpen &&
+        !importExportOpen &&
+        !spotlightOpen &&
+        !profileHubOpen &&
+        !settingsOpen &&
+        !recapOpen &&
+        !smartListDialogOpen &&
+        quickLookItemId === null
+      ) {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
         return;
@@ -1064,6 +1204,10 @@ function ReplayShell() {
     spotlightOpen,
     profileHubOpen,
     shortcutsOpen,
+    settingsOpen,
+    recapOpen,
+    smartListDialogOpen,
+    quickLookItemId,
     selectedGameId,
     profileOpen,
   ]);
@@ -1235,9 +1379,34 @@ function ReplayShell() {
     [customCollections, activeMediaType]
   );
 
+  const mediaSmartLists = useMemo(
+    () => [
+      ...getBuiltInSmartLists(activeMediaType, locale),
+      ...customSmartLists.filter((s) => s.mediaType === activeMediaType),
+    ],
+    [activeMediaType, locale, customSmartLists]
+  );
+
+  const activeSmartList = useMemo(
+    () =>
+      activeSmartListId
+        ? mediaSmartLists.find((s) => s.id === activeSmartListId) ?? null
+        : null,
+    [activeSmartListId, mediaSmartLists]
+  );
+
+  const smartListCounts = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const list of mediaSmartLists) {
+      result[list.id] = evaluateSmartList(mediaScopedItems, list).length;
+    }
+    return result;
+  }, [mediaSmartLists, mediaScopedItems]);
+
   const visibleGames = useMemo(() => {
     const base = filterAndSortGames(mediaScopedItems, {
-      collection: activeCustomCollection ? 'all' : activeCollection,
+      collection:
+        activeCustomCollection || activeSmartList ? 'all' : activeCollection,
       query: searchQuery,
       platform: platformFilter,
       genre: genreFilter,
@@ -1247,6 +1416,9 @@ function ReplayShell() {
       driveAvailableIds:
         activeMediaType === 'anime' ? driveAvailableIds : undefined,
     });
+    if (activeSmartList) {
+      return base.filter((item) => matchesSmartList(item, activeSmartList));
+    }
     if (!activeCustomCollection) return base;
     const allowedIds = new Set(activeCustomCollection.itemIds);
     return base.filter((item) => allowedIds.has(item.id));
@@ -1254,6 +1426,7 @@ function ReplayShell() {
     mediaScopedItems,
     activeCollection,
     activeCustomCollection,
+    activeSmartList,
     searchQuery,
     platformFilter,
     genreFilter,
@@ -1344,7 +1517,8 @@ function ReplayShell() {
     platformFilter !== 'all' ||
     genreFilter !== 'all' ||
     activeCollection !== 'all' ||
-    Boolean(activeCustomCollection);
+    Boolean(activeCustomCollection) ||
+    Boolean(activeSmartList);
 
   const handleSelectGame = useCallback((item: GameItem) => {
     if (!wasShowingDetailRef.current) {
@@ -1792,6 +1966,24 @@ function ReplayShell() {
       .slice(0, 8);
   }, [activeMediaType, mediaScopedItems, driveAvailableIds]);
 
+  const continuePlayingGames = useMemo(
+    () =>
+      selectContinueItems(games, 'game', {
+        activeSessionGameId: liveSession?.gameId ?? null,
+        limit: 6,
+      }),
+    [games, liveSession?.gameId]
+  );
+
+  const quickLookItem = useMemo(() => {
+    if (quickLookItemId === null) return null;
+    return (
+      visibleGames.find((item) => item.id === quickLookItemId) ??
+      games.find((item) => item.id === quickLookItemId) ??
+      null
+    );
+  }, [quickLookItemId, visibleGames, games]);
+
   // Auto-fetch official horizontal 16:9 banners for Continue Watching anime
   const continueWatchingMalKey = useMemo(
     () =>
@@ -1858,6 +2050,8 @@ function ReplayShell() {
   const handleSelectMediaType = (nextMedia: MediaType) => {
     savedLibraryScrollRef.current = 0;
     setActiveMediaType(nextMedia);
+    setActiveCustomCollectionId(null);
+    setActiveSmartListId(null);
     setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(null);
@@ -1873,6 +2067,7 @@ function ReplayShell() {
   const handleSelectCollection = (collection: SidebarCollection) => {
     savedLibraryScrollRef.current = 0;
     setActiveCustomCollectionId(null);
+    setActiveSmartListId(null);
     setActiveCollection(collection);
     setProfileOpen(false);
     setIsDetailExiting(false);
@@ -1881,12 +2076,265 @@ function ReplayShell() {
 
   const handleSelectCustomCollection = (collectionId: string) => {
     savedLibraryScrollRef.current = 0;
+    setActiveSmartListId(null);
     setActiveCustomCollectionId(collectionId);
     setActiveCollection('all');
     setProfileOpen(false);
     setIsDetailExiting(false);
     setSelectedGameId(null);
   };
+
+  const handleSelectSmartList = (smartListId: string) => {
+    savedLibraryScrollRef.current = 0;
+    setActiveCustomCollectionId(null);
+    setActiveSmartListId(smartListId);
+    setActiveCollection('all');
+    setProfileOpen(false);
+    setIsDetailExiting(false);
+    setSelectedGameId(null);
+  };
+
+  const handleOpenCreateSmartList = (draft?: {
+    name?: string;
+    icon?: SmartListIconId;
+    rules?: SmartListRules;
+  }) => {
+    setEditingSmartList(null);
+    setSmartListDraft(draft ?? null);
+    setSmartListDialogOpen(true);
+  };
+
+  const handleOpenEditSmartList = (list: SmartList) => {
+    if (list.isBuiltIn) return;
+    setEditingSmartList(list);
+    setSmartListDraft(null);
+    setSmartListDialogOpen(true);
+  };
+
+  const handleSaveSmartList = (payload: {
+    id?: string;
+    name: string;
+    icon: SmartListIconId;
+    rules: SmartListRules;
+  }) => {
+    if (payload.id) {
+      const next = updateSmartList(customSmartLists, payload.id, {
+        name: payload.name,
+        icon: payload.icon,
+        rules: payload.rules,
+      });
+      setCustomSmartLists(next);
+      saveSmartLists(activeProfile.id, next);
+      showToast(
+        isPt
+          ? `Lista inteligente “${payload.name}” atualizada.`
+          : `Updated Smart List “${payload.name}”.`
+      );
+      return;
+    }
+
+    const { lists: next, created } = createSmartList(customSmartLists, {
+      name: payload.name,
+      mediaType: activeMediaType,
+      icon: payload.icon,
+      rules: payload.rules,
+    });
+    if (!created) return;
+    setCustomSmartLists(next);
+    saveSmartLists(activeProfile.id, next);
+    setActiveCustomCollectionId(null);
+    setActiveSmartListId(created.id);
+    setActiveCollection('all');
+    setPlatformFilter('all');
+    setGenreFilter('all');
+    setProfileOpen(false);
+    setSelectedGameId(null);
+    showToast(
+      isPt
+        ? `Lista inteligente “${created.name}” criada.`
+        : `Created Smart List “${created.name}”.`
+    );
+  };
+
+  const handleDeleteSmartList = (smartListId: string) => {
+    const target = customSmartLists.find((item) => item.id === smartListId);
+    const next = deleteSmartList(customSmartLists, smartListId);
+    setCustomSmartLists(next);
+    saveSmartLists(activeProfile.id, next);
+    if (activeSmartListId === smartListId) {
+      setActiveSmartListId(null);
+    }
+    if (target) {
+      showToast(
+        isPt
+          ? `Lista inteligente “${target.name}” removida.`
+          : `Removed Smart List “${target.name}”.`
+      );
+    }
+  };
+
+  const handleOpenSaveCurrentFiltersAsSmartList = () => {
+    const rules: SmartListRules = {};
+    const nameParts: string[] = [];
+    if (activeCollection === 'favorites') {
+      rules.favoritesOnly = true;
+      nameParts.push(isPt ? 'Favoritos' : 'Favorites');
+    } else if (
+      activeCollection === 'playing' ||
+      activeCollection === 'completed' ||
+      activeCollection === 'wishlist' ||
+      activeCollection === 'paused' ||
+      activeCollection === 'dropped'
+    ) {
+      rules.statuses = [activeCollection];
+      nameParts.push(collectionLabels[activeCollection]);
+    }
+    if (platformFilter !== 'all') {
+      rules.platform = platformFilter;
+      nameParts.push(platformFilter);
+    }
+    if (genreFilter !== 'all') {
+      rules.genre = genreFilter;
+      nameParts.push(translateGenre(genreFilter));
+    }
+    handleOpenCreateSmartList({
+      name: nameParts.join(' · ').slice(0, 48),
+      icon: 'filter',
+      rules,
+    });
+  };
+
+  const handleDragStartLibraryItem = useCallback(
+    (item: GameItem, event: React.DragEvent) => {
+      const itemIds =
+        selectionMode && selectedIds.has(item.id) && selectedIds.size > 1
+          ? Array.from(selectedIds)
+          : [item.id];
+      const payload: LibraryDragPayload = {
+        itemIds,
+        mediaType: getItemMediaType(item),
+        primaryTitle: item.title,
+      };
+      setActiveDragPayload(payload);
+      if (event.dataTransfer) {
+        const serialized = serializeLibraryDragPayload(payload);
+        event.dataTransfer.setData(REPLAY_DRAG_MIME, serialized);
+        event.dataTransfer.setData('text/plain', serialized);
+        event.dataTransfer.effectAllowed = 'copyMove';
+      }
+    },
+    [selectionMode, selectedIds]
+  );
+
+  const handleDropOnCustomCollection = useCallback(
+    (collectionId: string, payload: LibraryDragPayload) => {
+      setActiveDragPayload(null);
+      const target = customCollections.find((col) => col.id === collectionId);
+      if (!target) return;
+      const previousSnapshot = customCollections;
+      const next = addItemsToCollection(
+        customCollections,
+        collectionId,
+        payload.itemIds
+      );
+      setCustomCollections(next);
+      saveCustomCollections(activeProfile.id, next);
+      const count = payload.itemIds.length;
+      const message =
+        count === 1
+          ? isPt
+            ? `“${payload.primaryTitle}” adicionado a ${target.name}`
+            : `Added “${payload.primaryTitle}” to ${target.name}`
+          : isPt
+            ? `${count} títulos adicionados a ${target.name}`
+            : `Added ${count} titles to ${target.name}`;
+      showToast(message, {
+        actionLabel: isPt ? 'Desfazer' : 'Undo',
+        onAction: () => {
+          setCustomCollections(previousSnapshot);
+          saveCustomCollections(activeProfile.id, previousSnapshot);
+        },
+      });
+    },
+    [customCollections, activeProfile.id, isPt, showToast]
+  );
+
+  const handleDropOnCollection = useCallback(
+    async (collection: SidebarCollection, payload: LibraryDragPayload) => {
+      setActiveDragPayload(null);
+      const targetItems = payload.itemIds
+        .map((id) => games.find((g) => g.id === id))
+        .filter((g): g is GameItem => Boolean(g));
+      if (targetItems.length === 0) return;
+
+      if (collection === 'favorites') {
+        const previousStates = targetItems.map((g) => ({
+          id: g.id,
+          isFavorite: g.isFavorite,
+        }));
+        await Promise.all(
+          targetItems.map((g) => updateGame(g.id, { isFavorite: true }))
+        );
+        showToast(
+          targetItems.length === 1
+            ? isPt
+              ? `“${targetItems[0].title}” marcado como favorito`
+              : `Favorited “${targetItems[0].title}”`
+            : isPt
+              ? `${targetItems.length} títulos marcados como favoritos`
+              : `Favorited ${targetItems.length} titles`,
+          {
+            actionLabel: isPt ? 'Desfazer' : 'Undo',
+            onAction: () => {
+              void Promise.all(
+                previousStates.map((prev) =>
+                  updateGame(prev.id, { isFavorite: prev.isFavorite })
+                )
+              );
+            },
+          }
+        );
+        return;
+      }
+
+      if (
+        collection === 'playing' ||
+        collection === 'completed' ||
+        collection === 'wishlist' ||
+        collection === 'paused' ||
+        collection === 'dropped'
+      ) {
+        const previousStatuses = targetItems.map((g) => ({
+          id: g.id,
+          status: g.status,
+        }));
+        await Promise.all(
+          targetItems.map((g) => updateGame(g.id, { status: collection }))
+        );
+        const destLabel = collectionLabels[collection];
+        showToast(
+          targetItems.length === 1
+            ? isPt
+              ? `“${targetItems[0].title}” movido para ${destLabel}`
+              : `Moved “${targetItems[0].title}” to ${destLabel}`
+            : isPt
+              ? `${targetItems.length} títulos movidos para ${destLabel}`
+              : `Moved ${targetItems.length} titles to ${destLabel}`,
+          {
+            actionLabel: isPt ? 'Desfazer' : 'Undo',
+            onAction: () => {
+              void Promise.all(
+                previousStatuses.map((prev) =>
+                  updateGame(prev.id, { status: prev.status })
+                )
+              );
+            },
+          }
+        );
+      }
+    },
+    [games, updateGame, collectionLabels, isPt, showToast]
+  );
 
   const handleCreateCustomCollection = (name: string) => {
     const { collections: next, created } = createCustomCollection(
@@ -1896,6 +2344,7 @@ function ReplayShell() {
     if (!created) return;
     setCustomCollections(next);
     saveCustomCollections(activeProfile.id, next);
+    setActiveSmartListId(null);
     setActiveCustomCollectionId(created.id);
     setProfileOpen(false);
     setSelectedGameId(null);
@@ -2199,6 +2648,7 @@ function ReplayShell() {
     setGenreFilter('all');
     setActiveCollection('all');
     setActiveCustomCollectionId(null);
+    setActiveSmartListId(null);
   };
 
   const handleOpenNewGame = () => {
@@ -2346,7 +2796,21 @@ function ReplayShell() {
             onCreateCustomCollection={handleCreateCustomCollection}
             onRenameCustomCollection={handleRenameCustomCollection}
             onDeleteCustomCollection={handleDeleteCustomCollection}
+            smartLists={mediaSmartLists}
+            smartListCounts={smartListCounts}
+            activeSmartListId={activeSmartListId}
+            onSelectSmartList={handleSelectSmartList}
+            onOpenCreateSmartList={() => handleOpenCreateSmartList()}
+            onEditSmartList={handleOpenEditSmartList}
+            onDeleteSmartList={handleDeleteSmartList}
+            activeDragPayload={activeDragPayload}
+            onDropOnCollection={(collection, payload) => {
+              void handleDropOnCollection(collection, payload);
+            }}
+            onDropOnCustomCollection={handleDropOnCustomCollection}
             onOpenAiCurator={() => setAiCuratorOpen(true)}
+            onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -2412,6 +2876,15 @@ function ReplayShell() {
               unifiedSearchResults={unifiedSearchResults}
               onSelectSearchHit={handleSelectSearchHit}
               onOpenSpotlight={() => setSpotlightOpen(true)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              collapsedTitle={
+                activeSmartList
+                  ? activeSmartList.name
+                  : activeCustomCollection
+                    ? activeCustomCollection.name
+                    : collectionLabels[activeCollection]
+              }
+              collapsedCount={visibleGames.length}
               pgSync={pgSync}
               onSyncPgNow={() => void flushPgQueue()}
               onClearPgQueue={clearPgQueue}
@@ -2515,6 +2988,10 @@ function ReplayShell() {
                         malOAuthBusy={quickSyncBusy || malOAuth.connecting}
                         onConnectMalOAuth={() => void handleConnectMalOAuth()}
                         onSyncMalOAuth={() => void handleRunMalOAuthSync()}
+                        onOpenRecap={(yr) => {
+                          setRecapInitialPeriod(yr ?? new Date().getFullYear());
+                          setRecapOpen(true);
+                        }}
                       />
                     </div>
                   </ContextMenuTrigger>
@@ -2627,9 +3104,11 @@ function ReplayShell() {
                         <div className="space-y-3 lg:hidden">
                           <div className="flex items-baseline gap-2.5">
                             <h1 className="apple-display truncate text-[28px] font-bold leading-[1.1] tracking-[-0.03em] text-[var(--text-primary)]">
-                              {activeCustomCollection
-                                ? activeCustomCollection.name
-                                : collectionLabels[activeCollection]}
+                              {activeSmartList
+                                ? activeSmartList.name
+                                : activeCustomCollection
+                                  ? activeCustomCollection.name
+                                  : collectionLabels[activeCollection]}
                             </h1>
                             <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
                               {visibleGames.length}
@@ -2673,24 +3152,67 @@ function ReplayShell() {
                         {/* Apple Music-Style Content Header + Compact macOS Tahoe Popup Controls */}
                         <div className="space-y-3">
                           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-                            <div className="hidden lg:flex items-baseline gap-2.5 shrink-0 max-w-full">
-                              <motion.h1
-                                key={`${activeMediaType}-${activeCustomCollection ? activeCustomCollection.id : activeCollection}`}
-                                initial={{ opacity: 0.35, y: 3 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.14, ease: APPLE_EASE }}
-                                className="apple-display truncate whitespace-nowrap text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
-                              >
-                                {activeCustomCollection
-                                  ? activeCustomCollection.name
-                                  : collectionLabels[activeCollection]}
-                              </motion.h1>
-                              <span className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
-                                {visibleGames.length}
-                              </span>
+                            <div className="hidden lg:flex flex-col gap-0.5 min-w-0">
+                              <div className="flex items-baseline gap-2.5 shrink-0 max-w-full">
+                                <motion.h1
+                                  key={`${activeMediaType}-${activeSmartList ? activeSmartList.id : activeCustomCollection ? activeCustomCollection.id : activeCollection}`}
+                                  initial={{ opacity: 0.35, y: 3 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{ duration: 0.14, ease: APPLE_EASE }}
+                                  data-testid="library-heading"
+                                  className="apple-display truncate whitespace-nowrap text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-[var(--text-primary)]"
+                                >
+                                  {activeSmartList
+                                    ? activeSmartList.name
+                                    : activeCustomCollection
+                                      ? activeCustomCollection.name
+                                      : collectionLabels[activeCollection]}
+                                </motion.h1>
+                                <span
+                                  data-testid="library-heading-count"
+                                  className="text-[15px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0"
+                                >
+                                  {visibleGames.length}
+                                </span>
+                              </div>
+                              {activeSmartList && (
+                                <p
+                                  data-testid="smart-list-rule-caption"
+                                  className="text-[12.5px] text-[var(--text-secondary)] truncate"
+                                >
+                                  {describeSmartListRules(
+                                    activeSmartList.rules,
+                                    locale,
+                                    {
+                                      playing: (isAnimeMedia ? t.animeStatuses : t.statuses).playing.label,
+                                      completed: (isAnimeMedia ? t.animeStatuses : t.statuses).completed.label,
+                                      wishlist: (isAnimeMedia ? t.animeStatuses : t.statuses).wishlist.label,
+                                      paused: (isAnimeMedia ? t.animeStatuses : t.statuses).paused.label,
+                                      dropped: (isAnimeMedia ? t.animeStatuses : t.statuses).dropped.label,
+                                    }
+                                  )}
+                                </p>
+                              )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:justify-end">
+                            <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 sm:gap-2 sm:justify-end">
+                              {/* Edit Rules action for custom Smart Lists */}
+                              {activeSmartList && !activeSmartList.isBuiltIn && (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid="smart-list-edit-rules-button"
+                                  onClick={() => handleOpenEditSmartList(activeSmartList)}
+                                  className="h-8 sm:h-8.5 shrink-0 rounded-full px-3 text-[12px] sm:text-[12.5px] whitespace-nowrap"
+                                >
+                                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
+                                  <span>
+                                    {isPt ? 'Editar regras' : 'Edit Rules'}
+                                  </span>
+                                </Button>
+                              )}
+
                               {/* Apple Music-style Library Picker for active Custom List */}
                               {activeCustomCollection && (
                                 <Button
@@ -2905,7 +3427,7 @@ function ReplayShell() {
                                     aria-label={format(t.activeFilters.removeFilter, {
                                       label: activeCustomCollection.name,
                                     })}
-                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-3 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                                   >
                                     <span className="text-[var(--text-tertiary)]">
                                       {t.activeFilters.listLabel}:
@@ -2923,7 +3445,7 @@ function ReplayShell() {
                                     aria-label={format(t.activeFilters.removeFilter, {
                                       label: platformFilter,
                                     })}
-                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-3 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                                   >
                                     <span className="font-medium">{platformFilter}</span>
                                     <X className="h-3 w-3 text-[var(--text-tertiary)]" />
@@ -2936,7 +3458,7 @@ function ReplayShell() {
                                     aria-label={format(t.activeFilters.removeFilter, {
                                       label: translateGenre(genreFilter),
                                     })}
-                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-3 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                                   >
                                     <span className="font-medium">
                                       {translateGenre(genreFilter)}
@@ -2951,7 +3473,7 @@ function ReplayShell() {
                                     aria-label={format(t.activeFilters.removeFilter, {
                                       label: searchQuery.trim(),
                                     })}
-                                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-3 text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                                   >
                                     <span className="text-[var(--text-tertiary)]">
                                       {t.activeFilters.searchLabel}:
@@ -2962,6 +3484,25 @@ function ReplayShell() {
                                     <X className="h-3 w-3 text-[var(--text-tertiary)]" />
                                   </button>
                                 )}
+
+                                {!activeSmartList &&
+                                  !activeCustomCollection &&
+                                  (platformFilter !== 'all' ||
+                                    genreFilter !== 'all') && (
+                                    <button
+                                      type="button"
+                                      data-testid="save-filters-smart-list-button"
+                                      onClick={handleOpenSaveCurrentFiltersAsSmartList}
+                                      className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/16 transition-colors cursor-pointer"
+                                    >
+                                      <Sparkles className="h-3 w-3" strokeWidth={2} />
+                                      <span>
+                                        {isPt
+                                          ? 'Salvar Lista Inteligente'
+                                          : 'Save Smart List'}
+                                      </span>
+                                    </button>
+                                  )}
 
                                 <button
                                   type="button"
@@ -3057,27 +3598,48 @@ function ReplayShell() {
                   {/* Apple TV+ "Up Next" Widescreen Continue Watching Shelf */}
                   {activeMediaType === 'anime' &&
                     activeCollection === 'all' &&
+                    !activeCustomCollectionId &&
+                    !activeSmartListId &&
                     !hasActiveFilters &&
                     !loading &&
+                    uiPrefs.showContinueShelf &&
                     continueWatchingAnime.length > 0 && (
                       <section
                         aria-label={
                           isPt ? 'Continuar assistindo' : 'Continue Watching'
                         }
                         data-testid="continue-watching-shelf"
-                        className="space-y-3.5"
+                        className="mb-8 space-y-3.5"
                       >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <h2 className="apple-display text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-                            {isPt ? 'Continuar assistindo' : 'Continue Watching'}
-                          </h2>
-                          {driveIndexSnapshot && (
-                            <span className="text-[12px] text-[var(--text-tertiary)]">
-                              Drive · {driveIndexSnapshot.rootFolderName}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-2">
+                            <h2 className="apple-display text-[17px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+                              {isPt ? 'Continuar assistindo' : 'Continue Watching'}
+                            </h2>
+                            <span className="text-[12.5px] font-normal text-[var(--text-tertiary)] tabular-nums">
+                              {continueWatchingAnime.length}
                             </span>
-                          )}
+                            {driveIndexSnapshot && (
+                              <span className="hidden sm:inline text-[12px] text-[var(--text-tertiary)]">
+                                · Drive · {driveIndexSnapshot.rootFolderName}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="continue-shelf-hide-button"
+                            onClick={() =>
+                              handleUpdateUiPrefs({ showContinueShelf: false })
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                          >
+                            <EyeOff className="h-3 w-3" strokeWidth={1.9} />
+                            <span>
+                              {isPt ? 'Ocultar' : locale === 'ja' ? '非表示' : 'Hide'}
+                            </span>
+                          </button>
                         </div>
-                        <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
+                        <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pb-1.5 -mx-1 px-1 snap-x snap-mandatory">
                           {continueWatchingAnime.map((anime) => {
                             const malId = extractMalIdFromExternalId(
                               anime.externalId
@@ -3131,17 +3693,49 @@ function ReplayShell() {
                       </section>
                     )}
 
+                  {/* Apple-style "Continue Playing" Editorial Shelf for Games */}
+                  {activeMediaType === 'game' &&
+                    activeCollection === 'all' &&
+                    !activeCustomCollectionId &&
+                    !activeSmartListId &&
+                    !hasActiveFilters &&
+                    !loading &&
+                    uiPrefs.showContinueShelf &&
+                    continuePlayingGames.length > 0 && (
+                      <ContinueShelf
+                        items={continuePlayingGames}
+                        mediaType="game"
+                        activeSessionGameId={liveSession?.gameId ?? null}
+                        onOpenDetail={handleSelectGame}
+                        onQuickLook={
+                          uiPrefs.enableQuickLook
+                            ? (item) => setQuickLookItemId(item.id)
+                            : undefined
+                        }
+                        onStartSession={handleStartPlaySession}
+                        onQuickProgress={handleQuickProgressItem}
+                        onHideShelf={() =>
+                          handleUpdateUiPrefs({ showContinueShelf: false })
+                        }
+                      />
+                    )}
+
                   {/* Library Grid / Loading / Empty State */}
                   {loading ? (
                     <div
                       aria-label={t.library.loadingAria}
-                      className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3.5 gap-y-6 sm:gap-x-5 sm:gap-y-8"
+                      className={getLibraryGridClass(
+                        uiPrefs.gridDensity,
+                        sidebarCollapsed
+                      )}
                     >
-                      {Array.from({ length: 8 }).map((_, idx) => (
-                        <div key={idx} className="space-y-3 animate-pulse">
-                          <div className="aspect-[2/3] w-full rounded-[14px] bg-[var(--bg-subtle)]" />
-                          <div className="h-4 w-3/4 rounded bg-[var(--bg-subtle)]" />
-                          <div className="h-3 w-1/2 rounded bg-[var(--bg-subtle)]" />
+                      {Array.from({ length: 10 }).map((_, idx) => (
+                        <div key={idx} className="space-y-2.5">
+                          <div className="replay-skeleton-shimmer aspect-[2/3] w-full rounded-[16px]" />
+                          <div className="space-y-1.5 px-0.5">
+                            <div className="replay-skeleton-shimmer h-3.5 w-3/4 rounded-full" />
+                            <div className="replay-skeleton-shimmer h-3 w-1/2 rounded-full" />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -3150,7 +3744,8 @@ function ReplayShell() {
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.22, ease: APPLE_EASE }}
-                      className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 px-6 py-20 text-center"
+                      data-testid="library-empty-state"
+                      className="mx-auto flex max-w-md flex-col items-center justify-center px-6 py-24 text-center"
                     >
                       {activeMediaType === 'anime' &&
                       activeCollection === 'drive' ? (
@@ -3284,7 +3879,7 @@ function ReplayShell() {
                         data-testid="game-list"
                         className="space-y-1"
                       >
-                        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.6fr)_140px_110px_152px_74px_76px] items-center gap-4 border-b border-[var(--border-hairline)] px-3 pb-2.5 mb-1.5 text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.7fr)_148px_108px_138px_70px_96px] items-center gap-4 border-b border-[var(--border-hairline)] px-3 pb-2.5 mb-1 text-[11.5px] font-medium text-[var(--text-tertiary)]">
                           <span>{t.library.tableTitle}</span>
                           <span>
                             {isAnimeMedia
@@ -3302,7 +3897,7 @@ function ReplayShell() {
                           <span className="text-right">{t.library.tableRating}</span>
                           <span className="sr-only">{t.library.tableActions}</span>
                         </div>
-                        <div className="divide-y divide-[var(--border-hairline)]">
+                        <div>
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
                           const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
@@ -3330,6 +3925,11 @@ function ReplayShell() {
                               onStartSession={
                                 !isAnimeMedia ? handleStartPlaySession : undefined
                               }
+                              onQuickLook={
+                                uiPrefs.enableQuickLook
+                                  ? (item) => setQuickLookItemId(item.id)
+                                  : undefined
+                              }
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
@@ -3339,6 +3939,8 @@ function ReplayShell() {
                               onUnlinkDriveFolder={
                                 isAnimeMedia ? handleUnlinkDriveFolder : undefined
                               }
+                              onDragStartItem={handleDragStartLibraryItem}
+                              onDragEndItem={() => setActiveDragPayload(null)}
                             />
                           );
                         })}
@@ -3380,11 +3982,10 @@ function ReplayShell() {
                             : t.library.gamesListAria
                         }
                         data-testid="game-grid"
-                        className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7 sm:gap-x-6 sm:gap-y-9 ${
+                        className={getLibraryGridClass(
+                          uiPrefs.gridDensity,
                           sidebarCollapsed
-                            ? 'lg:grid-cols-5 xl:grid-cols-6'
-                            : 'xl:grid-cols-5'
-                        }`}
+                        )}
                       >
                         {pagedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
@@ -3412,6 +4013,14 @@ function ReplayShell() {
                               onUpdate={updateGame}
                               onQuickProgress={handleQuickProgressItem}
                               onSetEpisodeProgress={handleSetEpisodeProgress}
+                              onStartSession={
+                                !isAnimeMedia ? handleStartPlaySession : undefined
+                              }
+                              onQuickLook={
+                                uiPrefs.enableQuickLook
+                                  ? (item) => setQuickLookItemId(item.id)
+                                  : undefined
+                              }
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
@@ -3426,6 +4035,8 @@ function ReplayShell() {
                               onToggleSelect={handleToggleSelectItem}
                               customCollections={mediaCustomCollections}
                               onToggleCustomCollection={handleToggleItemInCustomCollection}
+                              onDragStartItem={handleDragStartLibraryItem}
+                              onDragEndItem={() => setActiveDragPayload(null)}
                             />
                           );
                         })}
@@ -3905,6 +4516,11 @@ function ReplayShell() {
           }}
           onOpenImportExport={() => setImportExportOpen(true)}
           onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenRecap={() => {
+            setRecapInitialPeriod(new Date().getFullYear());
+            setRecapOpen(true);
+          }}
           onToggleTheme={() => toggleTheme()}
           onJumpToCollection={(mediaType, collection) => {
             setActiveMediaType(mediaType);
@@ -3914,10 +4530,94 @@ function ReplayShell() {
           }}
         />
 
+        {/* Editorial REPLAY Recap Studio & HD PNG Exporter */}
+        <ReplayRecapDialog
+          open={recapOpen}
+          onOpenChange={setRecapOpen}
+          allItems={games}
+          completionDates={completionDates}
+          profileName={
+            activeProfile.name ||
+            user?.displayName ||
+            user?.email?.split('@')[0] ||
+            t.profile.localCollector
+          }
+          appTheme={theme}
+          initialPeriod={recapInitialPeriod}
+        />
+
         {/* macOS Desktop Keyboard Shortcuts Reference Sheet (?) */}
         <KeyboardShortcutsDialog
           open={shortcutsOpen}
           onOpenChange={setShortcutsOpen}
+        />
+
+        {/* macOS System Settings Window (⌘,) */}
+        <SystemSettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          activeProfile={activeProfile}
+          theme={theme}
+          onSetTheme={handleSetThemeMode}
+          reduceTransparency={reduceTransparency}
+          onToggleReduceTransparency={toggleReduceTransparency}
+          uiPrefs={uiPrefs}
+          onUpdateUiPrefs={handleUpdateUiPrefs}
+          user={user}
+          authLoading={authLoading}
+          onSignIn={signInWithGoogle}
+          onSignOut={signOut}
+          pgSync={pgSync}
+          onSyncPgNow={() => void flushPgQueue()}
+          onOpenProfileSwitcher={() => {
+            setProfileHubMode('switcher');
+            setProfileHubOpen(true);
+          }}
+          onOpenProfilePreferences={() => {
+            setProfileHubMode('preferences');
+            setProfileHubOpen(true);
+          }}
+          onOpenImportExport={() => setImportExportOpen(true)}
+          onOpenOnboarding={() => setOnboardingOpen(true)}
+          onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
+        />
+
+        {/* Finder-style Quick Look Floating Inspector (Space) */}
+        <QuickLookDialog
+          item={quickLookItem}
+          items={visibleGames}
+          activeSessionGameId={liveSession?.gameId ?? null}
+          onClose={() => setQuickLookItemId(null)}
+          onSelectItem={(next) => setQuickLookItemId(next.id)}
+          onOpenDetail={(target) => {
+            setQuickLookItemId(null);
+            handleSelectGame(target);
+          }}
+          onToggleFavorite={handleToggleFavoriteItem}
+          onUpdate={updateGame}
+          onQuickProgress={handleQuickProgressItem}
+          onStartSession={
+            !isAnimeMedia ? handleStartPlaySession : undefined
+          }
+        />
+
+        {/* macOS Finder / Apple Music Smart List Builder Dialog */}
+        <SmartListDialog
+          open={smartListDialogOpen}
+          onOpenChange={(open) => {
+            setSmartListDialogOpen(open);
+            if (!open) {
+              setEditingSmartList(null);
+              setSmartListDraft(null);
+            }
+          }}
+          mediaType={activeMediaType}
+          items={mediaScopedItems}
+          availablePlatforms={platforms}
+          availableGenres={genres}
+          editingList={editingSmartList}
+          initialDraft={smartListDraft}
+          onSave={handleSaveSmartList}
         />
 
         {/* Delete Confirmation Dialog */}
@@ -4235,6 +4935,53 @@ function ReplayShell() {
 
         {/* Calm Offline Status Pill (shown only when navigator.onLine === false) */}
         <OfflineIndicator />
+
+        {cinemaPreviewOpen && (() => {
+          const sampleAnime =
+            games.find((g) => getItemMediaType(g) === 'anime') ?? games[0] ?? null;
+          const previewEpisodes: CinemaEpisodeItem[] = [
+            {
+              id: 'preview-ep-01',
+              name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 01.mkv`,
+              source: 'local',
+              sizeBytes: 1_180_000_000,
+              episodeNumber: 1,
+              previewDurationSeconds: 1440,
+              previewInitialSeconds: 98,
+              previewSubtitleLine: isPt
+                ? '“A jornada importa tanto quanto o destino.”'
+                : '“The journey matters just as much as the destination.”',
+            },
+            {
+              id: 'preview-ep-02',
+              name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 02.mkv`,
+              source: 'local',
+              sizeBytes: 1_210_000_000,
+              episodeNumber: 2,
+              previewDurationSeconds: 1440,
+              previewInitialSeconds: 1350,
+              previewSubtitleLine: isPt
+                ? '“Até nos momentos silenciosos, a memória permanece.”'
+                : '“Even in quiet moments, the memory remains.”',
+            },
+          ];
+          return (
+            <AnimeCinemaPlayer
+              open={cinemaPreviewOpen}
+              onClose={() => setCinemaPreviewOpen(false)}
+              animeTitle={sampleAnime?.title ?? 'Sousou no Frieren'}
+              coverUrl={sampleAnime?.coverUrl ?? null}
+              episodes={previewEpisodes}
+              activeEpisode={previewEpisodes[0]}
+              onSelectEpisode={() => {}}
+              driveAccessToken={null}
+              profileId={activeProfile.id}
+              episodesWatched={sampleAnime?.episodesWatched ?? 0}
+              totalEpisodes={sampleAnime?.totalEpisodes ?? 28}
+              onMarkEpisodeWatched={() => {}}
+            />
+          );
+        })()}
       </div>
   );
 }

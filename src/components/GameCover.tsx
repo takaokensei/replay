@@ -175,7 +175,7 @@ export function GameCover({
           {!imageLoaded && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-[var(--bg-subtle)]"
+              className="replay-skeleton-shimmer absolute inset-0"
             />
           )}
           <img
@@ -347,7 +347,7 @@ export function GameCover({
       )}
 
       <div
-        className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[inset_0_1px_0_var(--cover-specular)]"
         aria-hidden="true"
       />
     </>

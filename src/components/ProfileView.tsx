@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  BarChart3,
   Camera,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { ActivityHeatmapSection } from '@/src/components/ActivityHeatmapSection';
 import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
 import { GenreHoursChart } from '@/src/components/GenreHoursChart';
@@ -75,6 +77,7 @@ interface ProfileViewProps {
   malOAuthBusy?: boolean;
   onConnectMalOAuth?: () => void;
   onSyncMalOAuth?: () => void;
+  onOpenRecap?: (year?: number) => void;
 }
 
 const STATUS_SEGMENT_ORDER: Array<{
@@ -131,6 +134,7 @@ export function ProfileView({
   malOAuthBusy = false,
   onConnectMalOAuth,
   onSyncMalOAuth,
+  onOpenRecap,
 }: ProfileViewProps) {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
@@ -577,6 +581,17 @@ export function ProfileView({
 
               {/* Liquid Glass Profile Actions */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onOpenRecap && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRecap(selectedGoalYear)}
+                    data-testid="profile-open-recap-button"
+                    className="replay-primary-pill inline-flex h-[38px] items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" strokeWidth={2.1} />
+                    <span>REPLAY Recap</span>
+                  </button>
+                )}
                 {onOpenVisualStudio && (
                   <button
                     type="button"
@@ -1412,6 +1427,16 @@ export function ProfileView({
 
           {/* 4.5. Game Hours by Genre — Apple Health / Screen Time Recharts Breakdown */}
           <GenreHoursChart allItems={allItems} />
+
+          {/* 4.75. Activity Heatmap Calendar — Apple Health 52-Week Daily Tracker */}
+          <ActivityHeatmapSection
+            allItems={allItems}
+            completionDates={completionDates}
+            onSelectItem={onSelectItem}
+            onSelectMediaType={onSelectMediaType}
+            onBackToLibrary={onBack}
+            onOpenRecap={onOpenRecap ? (yr) => onOpenRecap(yr) : undefined}
+          />
 
           {/* 5. Annual Goals & 12-Month Completion Timeline (Apple Health / Screen Time calm aesthetic) */}
           <section

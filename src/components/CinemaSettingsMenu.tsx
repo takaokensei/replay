@@ -20,9 +20,15 @@ import { useI18n } from '@/src/hooks/useI18n';
 import type { DriveAudioTrack } from '@/src/lib/google-drive';
 import { APPLE_EASE } from '@/src/lib/motion';
 import {
+  APPLE_CAPTION_PRESETS,
+  detectActiveCaptionPreset,
+  type AppleCaptionPreset,
+} from '@/src/lib/cinema-pro';
+import {
   SEEK_INTERVAL_OPTIONS,
   SUBTITLE_COLOR_HEX_MAP,
   SUBTITLE_COLOR_OPTIONS,
+  SUBTITLE_FONT_CSS_MAP,
   SUBTITLE_FONT_OPTIONS,
   SUBTITLE_POSITION_OPTIONS,
   SUBTITLE_SIZE_OPTIONS,
@@ -93,6 +99,7 @@ interface CinemaSettingsMenuProps {
   liveTranslateStatusText?: string | null;
   liveTranslateError?: string | null;
   onToggleLiveTranslate?: () => void;
+  onApplyCaptionPreset?: (preset: AppleCaptionPreset) => void;
 }
 
 export function CinemaSettingsMenu({
@@ -138,6 +145,7 @@ export function CinemaSettingsMenu({
   liveTranslateStatusText = null,
   liveTranslateError = null,
   onToggleLiveTranslate,
+  onApplyCaptionPreset,
 }: CinemaSettingsMenuProps) {
   const { locale, t } = useI18n();
 
@@ -519,7 +527,7 @@ export function CinemaSettingsMenu({
                     })}
 
                     {loadingSubtitles && activeSubtitleId && (
-                      <p className="px-2.5 py-1 text-[11px] text-[#64D2FF]">
+                      <p className="px-2.5 py-1 text-[11px] text-[#409CFF]">
                         {t.cinemaPlayer.buffering}
                       </p>
                     )}
@@ -589,6 +597,114 @@ export function CinemaSettingsMenu({
                       )}
                     </div>
                   )}
+
+                  {/* Apple TV Caption Presets + Miniature Live Preview */}
+                  {onApplyCaptionPreset && (() => {
+                    const activePresetId = detectActiveCaptionPreset({
+                      subtitleSize,
+                      subtitleStyle,
+                      subtitleFontFamily,
+                      subtitleColor,
+                      subtitleBottomPosition,
+                    });
+                    const previewSample =
+                      locale === 'pt-BR'
+                        ? '“A jornada importa tanto quanto o destino.”'
+                        : locale === 'ja'
+                          ? '「旅そのものが目的地と同じくらい大切だ。」'
+                          : '“The journey matters as much as the destination.”';
+                    const presetsHeading =
+                      locale === 'pt-BR'
+                        ? 'Estilos Apple TV'
+                        : locale === 'ja'
+                          ? 'Apple TV 字幕プリセット'
+                          : 'Apple TV Styles';
+                    const previewSizeClass =
+                      subtitleSize === 'small'
+                        ? 'text-[11px]'
+                        : subtitleSize === 'large'
+                          ? 'text-[13.5px]'
+                          : subtitleSize === 'xlarge'
+                            ? 'text-[15px]'
+                            : 'text-[12px]';
+                    const previewBoxClass =
+                      subtitleStyle === 'glass'
+                        ? 'rounded-lg bg-black/58 backdrop-blur-md px-2.5 py-1 border border-white/15'
+                        : subtitleStyle === 'high-contrast'
+                          ? 'rounded-md bg-black/92 px-2.5 py-1'
+                          : subtitleStyle === 'outline'
+                            ? '[text-shadow:-1px_-1px_0_#000,1px_-1px_0_#000,-1px_1px_0_#000,1px_1px_0_#000]'
+                            : '[text-shadow:0_1px_5px_rgba(0,0,0,0.95)]';
+                    return (
+                      <div className="border-t border-white/10 pt-2 px-1 space-y-2">
+                        <div className="flex items-center justify-between px-1.5">
+                          <p className="text-[11px] font-semibold text-white/55">
+                            {presetsHeading}
+                          </p>
+                          {activePresetId === null && (
+                            <span className="text-[10.5px] font-medium text-white/45">
+                              {locale === 'pt-BR'
+                                ? 'Personalizado'
+                                : locale === 'ja'
+                                  ? 'カスタム'
+                                  : 'Custom'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          data-testid="cinema-caption-live-preview"
+                          className="relative flex h-[56px] w-full items-center justify-center overflow-hidden rounded-[10px] border border-white/10 bg-[#121215] px-3 text-center"
+                        >
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_15%,rgba(255,255,255,0.1),transparent_60%)]"
+                          />
+                          <span
+                            style={{
+                              fontFamily: SUBTITLE_FONT_CSS_MAP[subtitleFontFamily],
+                              color: SUBTITLE_COLOR_HEX_MAP[subtitleColor],
+                            }}
+                            className={cn(
+                              'relative z-10 line-clamp-2 font-medium leading-tight transition-all duration-150',
+                              previewSizeClass,
+                              previewBoxClass
+                            )}
+                          >
+                            {previewSample}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1">
+                          {APPLE_CAPTION_PRESETS.map((preset) => {
+                            const active = activePresetId === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                aria-pressed={active}
+                                data-testid={`cinema-caption-preset-${preset.id}`}
+                                onClick={() => onApplyCaptionPreset(preset)}
+                                className={cn(
+                                  'flex items-center justify-between gap-1.5 rounded-[9px] px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors cursor-pointer last:odd:col-span-2',
+                                  active
+                                    ? 'bg-[#0A84FF] text-white font-semibold'
+                                    : 'bg-white/[0.08] text-white/80 hover:bg-white/14 hover:text-white'
+                                )}
+                              >
+                                <span className="truncate">
+                                  {preset.labels[locale]}
+                                </span>
+                                {active && (
+                                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.6} />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Subtitle Size */}
                   <div className="border-t border-white/10 pt-2 px-1">
@@ -754,7 +870,7 @@ export function CinemaSettingsMenu({
                           <button
                             type="button"
                             onClick={onResetSubtitleOffset}
-                            className="text-[11px] font-medium text-[#64D2FF] hover:underline cursor-pointer"
+                            className="text-[11px] font-medium text-[#409CFF] hover:underline cursor-pointer"
                           >
                             {t.cinemaPlayer.subtitleOffsetReset}
                           </button>

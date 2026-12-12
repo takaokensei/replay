@@ -11,10 +11,13 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  Bookmark,
   Check,
   Cloud,
+  EyeOff,
   FastForward,
   Film,
+  Gauge,
   Keyboard,
   ListVideo,
   Loader2,
@@ -24,8 +27,11 @@ import {
   Play,
   RefreshCw,
   Settings,
+  SkipBack,
   SkipForward,
   Subtitles,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useI18n } from '@/src/hooks/useI18n';
@@ -79,14 +85,17 @@ import {
   SKIP_INTRO_SECONDS,
   buildTranscodeStreamUrl,
   clampVolume,
+  computeNumberKeySeekTarget,
   computeSeekTarget,
   computeTimelinePercent,
   computeVideoStageBounds,
   formatCleanEpisodeTitle,
+  formatEndsAtClock,
   formatRemainingTime,
   formatVideoTime,
   shouldShowSkipIntro,
   shouldShowUpNext,
+  stepPlaybackSpeed,
   type PlaybackSpeed,
 } from '@/src/lib/player-utils';
 import {
@@ -104,6 +113,20 @@ import {
   SeekBackwardIcon,
   SeekForwardIcon,
 } from '@/src/components/CinemaIcons';
+import {
+  addCustomChapterMark,
+  buildEpisodeChapters,
+  findNextChapter,
+  findPreviousChapter,
+  getActiveChapter,
+  getSkippableChapter,
+  loadCustomChapterMarks,
+  removeCustomChapterMark,
+  type AppleCaptionPreset,
+  type CinemaChapter,
+  type CustomChapterMark,
+} from '@/src/lib/cinema-pro';
+import { CinemaChaptersMenu } from '@/src/components/CinemaChaptersMenu';
 import { CinemaScrubberPreview } from '@/src/components/CinemaScrubberPreview';
 import {
   CinemaSettingsMenu,
@@ -123,6 +146,10 @@ export interface CinemaEpisodeItem {
   sizeBytes: number | null;
   episodeNumber: number | null;
   thumbnailUrl?: string | null;
+  /** Optional synthetic preview metadata used for deterministic stage verification */
+  previewDurationSeconds?: number;
+  previewInitialSeconds?: number;
+  previewSubtitleLine?: string;
 }
 
 interface AnimeCinemaPlayerProps {
@@ -184,6 +211,8 @@ export function AnimeCinemaPlayer({
   const seekBurstTimerRef = useRef<number | null>(null);
   const holdSpeedTimerRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef(false);
+  const lastPointerTypeRef = useRef<string>('mouse');
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const pointerOverControlsRef = useRef(false);
   const focusInsideControlsRef = useRef(false);
 
@@ -345,11 +374,18 @@ export function AnimeCinemaPlayer({
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPercent, setHoverPercent] = useState(0);
   const [episodesOpen, setEpisodesOpen] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [customChapterMarks, setCustomChapterMarks] = useState<CustomChapterMark[]>([]);
+  const [dismissedSkipChapterIds, setDismissedSkipChapterIds] = useState<string[]>([]);
   const [resumeSnapshot, setResumeSnapshot] = useState<Record<string, EpisodeResumeEntry>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsView, setSettingsView] = useState<SettingsMenuView>('root');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [hudFeedback, setHudFeedback] = useState<string | null>(null);
+  const [hudFeedback, setHudFeedback] = useState<{
+    label: string;
+    kind?: 'volume' | 'muted' | 'speed' | 'subtitles' | 'hide' | 'info';
+    meterPercent?: number;
+  } | null>(null);
   const [seekBurst, setSeekBurst] = useState<{ side: 'left' | 'right'; totalDelta: number } | null>(
     null
   );
@@ -360,6 +396,29 @@ export function AnimeCinemaPlayer({
   const episodeResumeKey = useMemo(
     () => getEpisodeResumeKey(activeEpisode, animeTitle),
     [activeEpisode, animeTitle]
+  );
+
+  const chapters = useMemo(
+    () =>
+      buildEpisodeChapters(duration, locale, {
+        customMarks: customChapterMarks,
+      }),
+    [duration, locale, customChapterMarks]
+  );
+
+  const activeChapter = useMemo(
+    () => getActiveChapter(chapters, currentTime),
+    [chapters, currentTime]
+  );
+
+  const hoverChapter = useMemo(
+    () => (hoverTime !== null ? getActiveChapter(chapters, hoverTime) : null),
+    [chapters, hoverTime]
+  );
+
+  const skippableChapter = useMemo(
+    () => getSkippableChapter(chapters, currentTime, dismissedSkipChapterIds),
+    [chapters, currentTime, dismissedSkipChapterIds]
   );
 
   const activeIndex = useMemo(() => {
@@ -663,15 +722,28 @@ export function AnimeCinemaPlayer({
     [profileId]
   );
 
-  const showTransientFeedback = useCallback((label: string) => {
-    setHudFeedback(label);
-    if (feedbackTimerRef.current !== null) {
-      window.clearTimeout(feedbackTimerRef.current);
-    }
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setHudFeedback(null);
-    }, 800);
-  }, []);
+  const showTransientFeedback = useCallback(
+    (
+      label: string,
+      options?: {
+        kind?: 'volume' | 'muted' | 'speed' | 'subtitles' | 'hide' | 'info';
+        meterPercent?: number;
+      }
+    ) => {
+      setHudFeedback({
+        label,
+        kind: options?.kind ?? 'info',
+        meterPercent: options?.meterPercent,
+      });
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setHudFeedback(null);
+      }, 950);
+    },
+    []
+  );
 
   const triggerSeekBurst = useCallback((side: 'left' | 'right', delta: number) => {
     setSeekBurst((prev) =>
@@ -891,6 +963,8 @@ export function AnimeCinemaPlayer({
     setTranscodeOffset(0);
     setTranscodeCompatMode(false);
     setSkipIntroDismissed(false);
+    setDismissedSkipChapterIds([]);
+    setCustomChapterMarks(loadCustomChapterMarks(episodeResumeKey));
     setIsPlaying(false);
     setIsBuffering(false);
     setStreamError(false);
@@ -912,8 +986,46 @@ export function AnimeCinemaPlayer({
     lastActiveSubtitleIdRef.current = null;
     setSettingsOpen(false);
     setSettingsView('root');
+    setChaptersOpen(false);
     setShortcutsOpen(false);
     setOsdVisible(true);
+
+    if (
+      activeEpisode.previewDurationSeconds &&
+      activeEpisode.previewDurationSeconds > 0
+    ) {
+      const initDur = activeEpisode.previewDurationSeconds;
+      const initPos = Math.max(
+        0,
+        Math.min(initDur - 5, activeEpisode.previewInitialSeconds ?? 95)
+      );
+      setDuration(initDur);
+      setCurrentTime(initPos);
+      setBufferedPercent(64);
+      if (activeEpisode.previewSubtitleLine) {
+        const previewTrackId = 'preview-sub-pt';
+        const sampleVtt = `WEBVTT\n\n00:00:00.000 --> 00:59:59.000\n${activeEpisode.previewSubtitleLine}\n`;
+        setExternalSubtitles([
+          {
+            id: previewTrackId,
+            label:
+              locale === 'pt-BR'
+                ? 'Português (BR) · Exemplo'
+                : locale === 'ja'
+                  ? '日本語 · サンプル'
+                  : 'English · Sample',
+            url: '',
+            source: 'external',
+            language: locale === 'pt-BR' ? 'pt' : locale === 'ja' ? 'ja' : 'en',
+            rawText: sampleVtt,
+          },
+        ]);
+        setActiveSubtitleId(previewTrackId);
+        lastActiveSubtitleIdRef.current = previewTrackId;
+      }
+      setLoadingStream(false);
+      return;
+    }
 
     if (activeEpisode.source === 'local') {
       setLoadingStream(false);
@@ -1195,8 +1307,12 @@ export function AnimeCinemaPlayer({
       const video = videoRef.current;
       const total =
         playbackMode === 'transcode' ? duration : video?.duration || duration;
-      if (!video || !Number.isFinite(total) || total <= 0) return;
+      if (!Number.isFinite(total) || total <= 0) return;
       const target = Math.max(0, Math.min(total, seconds));
+      if (!video) {
+        setCurrentTime(target);
+        return;
+      }
       if (playbackMode === 'transcode') {
         setTranscodeOffset(Math.floor(target));
         setCurrentTime(target);
@@ -1252,8 +1368,10 @@ export function AnimeCinemaPlayer({
     setIsMuted((prev) => {
       const next = !prev;
       persistPrefs({ muted: next });
+      const pct = next ? 0 : Math.round(volume * 100);
       showTransientFeedback(
-        next ? t.cinemaPlayer.mute : `${Math.round(volume * 100)}%`
+        next ? t.cinemaPlayer.mute : `${pct}%`,
+        { kind: next ? 'muted' : 'volume', meterPercent: pct }
       );
       return next;
     });
@@ -1265,9 +1383,13 @@ export function AnimeCinemaPlayer({
       setVolume((prev) => {
         const next = clampVolume(prev + delta);
         const muted = next === 0;
+        const pct = Math.round(next * 100);
         setIsMuted(muted);
         persistPrefs({ volume: next, muted });
-        showTransientFeedback(`${Math.round(next * 100)}%`);
+        showTransientFeedback(`${pct}%`, {
+          kind: muted ? 'muted' : 'volume',
+          meterPercent: pct,
+        });
         return next;
       });
       revealOsd();
@@ -1279,7 +1401,7 @@ export function AnimeCinemaPlayer({
     (speed: PlaybackSpeed) => {
       setPlaybackRate(speed);
       persistPrefs({ playbackRate: speed });
-      showTransientFeedback(`${speed}×`);
+      showTransientFeedback(`${speed}×`, { kind: 'speed' });
     },
     [persistPrefs, showTransientFeedback]
   );
@@ -1342,6 +1464,81 @@ export function AnimeCinemaPlayer({
       persistPrefs({ subtitleBottomPosition: position });
     },
     [persistPrefs]
+  );
+
+  const handleApplyCaptionPreset = useCallback(
+    (preset: AppleCaptionPreset) => {
+      const p = preset.patch;
+      setSubtitleSize(p.subtitleSize);
+      setSubtitleStyle(p.subtitleStyle);
+      setSubtitleFontFamily(p.subtitleFontFamily);
+      setSubtitleColor(p.subtitleColor);
+      setSubtitleBottomPosition(p.subtitleBottomPosition);
+      persistPrefs(p);
+      showTransientFeedback(preset.labels[locale], { kind: 'subtitles' });
+    },
+    [locale, persistPrefs, showTransientFeedback]
+  );
+
+  const handleSelectChapter = useCallback(
+    (chapter: CinemaChapter) => {
+      seekToTime(chapter.startSeconds);
+      showTransientFeedback(`${chapter.title} · ${formatVideoTime(chapter.startSeconds)}`);
+      revealOsd();
+    },
+    [revealOsd, seekToTime, showTransientFeedback]
+  );
+
+  const handleJumpRelativeChapter = useCallback(
+    (direction: -1 | 1) => {
+      if (chapters.length === 0) return;
+      const target =
+        direction === 1
+          ? findNextChapter(chapters, currentTime)
+          : findPreviousChapter(chapters, currentTime);
+      if (!target) return;
+      seekToTime(target.startSeconds);
+      showTransientFeedback(`${target.title} · ${formatVideoTime(target.startSeconds)}`);
+      revealOsd();
+    },
+    [chapters, currentTime, revealOsd, seekToTime, showTransientFeedback]
+  );
+
+  const handleBookmarkCurrentMoment = useCallback(
+    (customTitle?: string) => {
+      if (!episodeResumeKey || duration <= 0) return;
+      const defaultTitle =
+        locale === 'pt-BR'
+          ? `Cena ${formatVideoTime(currentTime)}`
+          : locale === 'ja'
+            ? `シーン ${formatVideoTime(currentTime)}`
+            : `Scene ${formatVideoTime(currentTime)}`;
+      const finalTitle = customTitle?.trim() || defaultTitle;
+      const updated = addCustomChapterMark(
+        episodeResumeKey,
+        currentTime,
+        finalTitle
+      );
+      setCustomChapterMarks(updated);
+      showTransientFeedback(
+        locale === 'pt-BR'
+          ? `Marcado · ${finalTitle}`
+          : locale === 'ja'
+            ? `保存 · ${finalTitle}`
+            : `Bookmarked · ${finalTitle}`
+      );
+      revealOsd();
+    },
+    [currentTime, duration, episodeResumeKey, locale, revealOsd, showTransientFeedback]
+  );
+
+  const handleDeleteCustomChapter = useCallback(
+    (chapterId: string) => {
+      if (!episodeResumeKey) return;
+      const updated = removeCustomChapterMark(episodeResumeKey, chapterId);
+      setCustomChapterMarks(updated);
+    },
+    [episodeResumeKey]
   );
 
   const handleAdjustSubtitleOffset = useCallback((deltaSeconds: number) => {
@@ -1527,6 +1724,53 @@ export function AnimeCinemaPlayer({
     onSelectEpisode,
   ]);
 
+  const handleSkipActiveChapter = useCallback(() => {
+    if (skippableChapter) {
+      setDismissedSkipChapterIds((prev) =>
+        prev.includes(skippableChapter.id)
+          ? prev
+          : [...prev, skippableChapter.id]
+      );
+      if (
+        skippableChapter.kind === 'outro' &&
+        duration > 0 &&
+        skippableChapter.endSeconds >= duration - 5 &&
+        nextEpisode
+      ) {
+        handlePlayNext();
+        return;
+      }
+      seekToTime(skippableChapter.endSeconds);
+      showTransientFeedback(
+        skippableChapter.kind === 'outro'
+          ? locale === 'pt-BR'
+            ? 'Encerramento pulado'
+            : locale === 'ja'
+              ? 'エンディングをスキップ'
+              : 'Skipped Ending'
+          : locale === 'pt-BR'
+            ? 'Abertura pulada'
+            : locale === 'ja'
+              ? 'オープニングをスキップ'
+              : 'Skipped Opening'
+      );
+      revealOsd();
+      return;
+    }
+    setSkipIntroDismissed(true);
+    seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`);
+  }, [
+    duration,
+    handlePlayNext,
+    locale,
+    nextEpisode,
+    revealOsd,
+    seekBy,
+    seekToTime,
+    showTransientFeedback,
+    skippableChapter,
+  ]);
+
   const handlePlayPrevious = useCallback(() => {
     if (!previousEpisode) return;
     flushCurrentResume();
@@ -1667,6 +1911,10 @@ export function AnimeCinemaPlayer({
           setSettingsOpen(false);
           return;
         }
+        if (chaptersOpen) {
+          setChaptersOpen(false);
+          return;
+        }
         if (episodesOpen) {
           setEpisodesOpen(false);
           return;
@@ -1679,6 +1927,7 @@ export function AnimeCinemaPlayer({
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
         setSettingsOpen(false);
+        setChaptersOpen(false);
         setEpisodesOpen(false);
         return;
       }
@@ -1704,6 +1953,12 @@ export function AnimeCinemaPlayer({
         }
         e.preventDefault();
         togglePlay();
+      } else if (e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleJumpRelativeChapter(-1);
+      } else if (e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleJumpRelativeChapter(1);
       } else if (
         e.key === 'ArrowLeft' ||
         e.key === 'DPAD_LEFT' ||
@@ -1734,6 +1989,15 @@ export function AnimeCinemaPlayer({
       } else if (lower === 'c') {
         e.preventDefault();
         toggleSubtitlesShortcut();
+      } else if (lower === 'g') {
+        e.preventDefault();
+        setChaptersOpen((prev) => !prev);
+        setSettingsOpen(false);
+        setEpisodesOpen(false);
+        setShortcutsOpen(false);
+      } else if (e.shiftKey && lower === 'b') {
+        e.preventDefault();
+        handleBookmarkCurrentMoment();
       } else if (lower === 'z') {
         e.preventDefault();
         handleToggleVideoFit();
@@ -1742,15 +2006,78 @@ export function AnimeCinemaPlayer({
         void toggleFullscreen();
       } else if (lower === 's') {
         e.preventDefault();
-        seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`);
+        handleSkipActiveChapter();
       } else if (lower === 'e' && episodes.length > 0) {
         e.preventDefault();
         setEpisodesOpen((prev) => !prev);
         setSettingsOpen(false);
+        setChaptersOpen(false);
         setShortcutsOpen(false);
       } else if (lower === 'n' && nextEpisode) {
         e.preventDefault();
         handlePlayNext();
+      } else if ((!e.shiftKey && lower === 'b' || (e.shiftKey && lower === 'p')) && previousEpisode) {
+        e.preventDefault();
+        handlePlayPrevious();
+      } else if (lower === 'p' && !e.shiftKey && canUsePiP) {
+        e.preventDefault();
+        void togglePictureInPicture();
+      } else if (lower === 'h') {
+        e.preventDefault();
+        setOsdVisible((prev) => {
+          const next = !prev;
+          if (next) {
+            scheduleOsdHide(isPlaying);
+          } else {
+            if (hideTimerRef.current !== null) {
+              window.clearTimeout(hideTimerRef.current);
+              hideTimerRef.current = null;
+            }
+            setSettingsOpen(false);
+            setEpisodesOpen(false);
+            showTransientFeedback(
+              locale === 'pt-BR'
+                ? 'Controles ocultos (H)'
+                : locale === 'ja'
+                  ? 'OSD を非表示 (H)'
+                  : 'Controls hidden (H)',
+              { kind: 'hide' }
+            );
+          }
+          return next;
+        });
+      } else if (e.key === '[') {
+        e.preventDefault();
+        const nextSpeed = stepPlaybackSpeed(playbackRate, -1);
+        handleSelectPlaybackRate(nextSpeed);
+      } else if (e.key === ']') {
+        e.preventDefault();
+        const nextSpeed = stepPlaybackSpeed(playbackRate, 1);
+        handleSelectPlaybackRate(nextSpeed);
+      } else if ((e.key === ',' || e.key === '.') && !isPlaying && isNativeOsdMode) {
+        e.preventDefault();
+        const frameDelta = e.key === '.' ? 1 / 24 : -1 / 24;
+        const video = videoRef.current;
+        if (video && playbackMode === 'direct') {
+          const target = Math.max(0, Math.min(duration || Infinity, video.currentTime + frameDelta));
+          video.currentTime = target;
+          setCurrentTime(target);
+          showTransientFeedback(e.key === '.' ? '+1f' : '-1f');
+        }
+      } else if (
+        /^[0-9]$/.test(e.key) &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        isNativeOsdMode &&
+        duration > 0
+      ) {
+        const target = computeNumberKeySeekTarget(Number(e.key), duration);
+        if (target !== null) {
+          e.preventDefault();
+          seekToTime(target);
+          showTransientFeedback(`${Number(e.key) * 10}% · ${formatVideoTime(target)}`);
+        }
       }
     };
 
@@ -1761,19 +2088,37 @@ export function AnimeCinemaPlayer({
     shortcutsOpen,
     settingsOpen,
     settingsView,
+    chaptersOpen,
     episodesOpen,
     handleExitPlayer,
     togglePlay,
     seekBy,
+    seekToTime,
     seekIntervalSeconds,
     adjustVolume,
     toggleMute,
     toggleSubtitlesShortcut,
+    handleJumpRelativeChapter,
+    handleBookmarkCurrentMoment,
+    handleSkipActiveChapter,
     handleToggleVideoFit,
     toggleFullscreen,
+    togglePictureInPicture,
+    canUsePiP,
     episodes.length,
     nextEpisode,
+    previousEpisode,
     handlePlayNext,
+    handlePlayPrevious,
+    scheduleOsdHide,
+    isPlaying,
+    isNativeOsdMode,
+    playbackMode,
+    playbackRate,
+    duration,
+    handleSelectPlaybackRate,
+    showTransientFeedback,
+    locale,
   ]);
 
   // Scrubber pointer math
@@ -1829,8 +2174,9 @@ export function AnimeCinemaPlayer({
     setIsScrubbing(false);
   };
 
-  // Hold-to-2x speed on video stage
-  const handleStagePointerDown = () => {
+  // Hold-to-2x speed on video stage + remember pointer modality (touch vs mouse)
+  const handleStagePointerDown = (e: ReactPointerEvent<HTMLVideoElement>) => {
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
     if (!isNativeOsdMode || !isPlaying || settingsOpen || episodesOpen || shortcutsOpen) {
       return;
     }
@@ -1868,14 +2214,21 @@ export function AnimeCinemaPlayer({
   if (!open || !activeEpisode || typeof document === 'undefined') return null;
 
   const progressPercent = computeTimelinePercent(currentTime, duration);
-  const inSkipIntroBriefEntrance = currentTime >= 3 && currentTime <= 15;
+  const inChapterSkipEntrance = skippableChapter
+    ? currentTime - skippableChapter.startSeconds <= 14
+    : currentTime >= 3 && currentTime <= 15;
   const showSkipIntroPill =
     isNativeOsdMode &&
     !streamError &&
     !episodesOpen &&
+    !chaptersOpen &&
     !settingsOpen &&
-    shouldShowSkipIntro(currentTime, duration, { dismissed: skipIntroDismissed }) &&
-    (osdVisible || inSkipIntroBriefEntrance);
+    (skippableChapter !== null ||
+      (chapters.length === 0 &&
+        shouldShowSkipIntro(currentTime, duration, {
+          dismissed: skipIntroDismissed,
+        }))) &&
+    (osdVisible || inChapterSkipEntrance);
   const showUpNextCard =
     isNativeOsdMode &&
     !streamError &&
@@ -1936,7 +2289,15 @@ export function AnimeCinemaPlayer({
       data-osd-visible={osdVisible ? 'true' : 'false'}
       data-subtitle-active={activeSubtitleOption ? 'true' : 'false'}
       data-video-fit={videoFitMode}
-      onMouseMove={revealOsd}
+      onMouseMove={(e) => {
+        const prev = lastMousePosRef.current;
+        if (prev && !osdVisible) {
+          const dist = Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
+          if (dist < 4) return;
+        }
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        revealOsd();
+      }}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onFocusCapture={(e) => {
@@ -2005,6 +2366,15 @@ export function AnimeCinemaPlayer({
               }
               if (episodesOpen) {
                 setEpisodesOpen(false);
+                return;
+              }
+              // iOS / Apple TV ergonomics: touch tap toggles OSD cleanly without interrupting playback
+              if (lastPointerTypeRef.current === 'touch') {
+                setOsdVisible((prev) => {
+                  const next = !prev;
+                  if (next) scheduleOsdHide(isPlaying);
+                  return next;
+                });
                 return;
               }
               togglePlay();
@@ -2195,6 +2565,39 @@ export function AnimeCinemaPlayer({
               videoFitMode === 'cover' ? 'object-cover' : 'object-contain'
             )}
           />
+        ) : activeEpisode.previewDurationSeconds ? (
+          <div
+            data-testid="cinema-preview-backdrop"
+            onClick={() => {
+              if (settingsOpen) {
+                setSettingsOpen(false);
+                setSettingsView('root');
+                return;
+              }
+              if (chaptersOpen) {
+                setChaptersOpen(false);
+                return;
+              }
+              if (episodesOpen) {
+                setEpisodesOpen(false);
+                return;
+              }
+            }}
+            className="relative h-full w-full overflow-hidden bg-[#0c0d11]"
+          >
+            {coverUrl && (
+              <img
+                src={coverUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover opacity-38 scale-105 blur-[18px]"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(255,255,255,0.08),rgba(0,0,0,0.72)_72%)]"
+            />
+          </div>
         ) : activeEpisode.driveFileId ? (
           <iframe
             key={`cloud-${activeEpisode.driveFileId}`}
@@ -2682,13 +3085,14 @@ export function AnimeCinemaPlayer({
           )}
         </AnimatePresence>
 
-        {/* Transient Action Feedback Pill (1.25×, Muted, Subtitles, Fill) */}
+        {/* macOS Tahoe Liquid Glass Action HUD (Volume Meter, Speed, Subtitles, Seek) */}
         <AnimatePresence>
           {hudFeedback && !holdSpeedActive && (
             <motion.div
-              key={hudFeedback}
+              key={`${hudFeedback.kind}-${hudFeedback.label}`}
               role="status"
               aria-live="polite"
+              data-testid="cinema-hud-feedback"
               initial={
                 prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 4 }
               }
@@ -2703,14 +3107,38 @@ export function AnimeCinemaPlayer({
                   ? { duration: 0.01 }
                   : { duration: 0.16, ease: APPLE_EASE }
               }
-              className="replay-cinema-glass pointer-events-none absolute left-1/2 top-[22%] z-20 -translate-x-1/2 rounded-full px-4 py-1.5 text-[13px] font-semibold tracking-[-0.01em] text-white tabular-nums"
+              className="replay-cinema-glass pointer-events-none absolute left-1/2 top-[20%] z-25 -translate-x-1/2 flex items-center gap-2.5 rounded-full px-4 py-2 text-[13px] font-semibold tracking-[-0.01em] text-white tabular-nums"
             >
-              {hudFeedback}
+              {hudFeedback.kind === 'muted' ? (
+                <VolumeX className="h-4 w-4 text-white/90 shrink-0" strokeWidth={2} />
+              ) : hudFeedback.kind === 'volume' ? (
+                <Volume2 className="h-4 w-4 text-white/90 shrink-0" strokeWidth={2} />
+              ) : hudFeedback.kind === 'speed' ? (
+                <Gauge className="h-4 w-4 text-white/90 shrink-0" strokeWidth={2} />
+              ) : hudFeedback.kind === 'subtitles' ? (
+                <Subtitles className="h-4 w-4 text-white/90 shrink-0" strokeWidth={2} />
+              ) : hudFeedback.kind === 'hide' ? (
+                <EyeOff className="h-4 w-4 text-white/85 shrink-0" strokeWidth={2} />
+              ) : null}
+
+              {typeof hudFeedback.meterPercent === 'number' && (
+                <span
+                  aria-hidden="true"
+                  className="relative h-[5px] w-20 overflow-hidden rounded-full bg-white/22"
+                >
+                  <span
+                    style={{ width: `${Math.max(0, Math.min(100, hudFeedback.meterPercent))}%` }}
+                    className="absolute inset-y-0 left-0 rounded-full bg-white transition-[width] duration-75"
+                  />
+                </span>
+              )}
+
+              <span>{hudFeedback.label}</span>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Contextual Skip Intro (+85s) Floating Control (dismissible & auto-hides with OSD) */}
+        {/* Contextual Skip Opening (OP) / Skip Ending (ED) Floating Liquid Glass Pill */}
         <AnimatePresence>
           {showSkipIntroPill && (
             <motion.div
@@ -2727,19 +3155,40 @@ export function AnimeCinemaPlayer({
             >
               <button
                 type="button"
-                onClick={() => {
-                  setSkipIntroDismissed(true);
-                  seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`);
-                }}
+                onClick={handleSkipActiveChapter}
                 data-testid="cinema-skip-intro-button"
                 className="inline-flex min-h-[34px] items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-white hover:text-black cursor-pointer"
               >
-                <span>{t.cinemaPlayer.skipIntro}</span>
+                <span>
+                  {skippableChapter?.kind === 'outro'
+                    ? locale === 'pt-BR'
+                      ? 'Pular encerramento (ED)'
+                      : locale === 'ja'
+                        ? 'エンディングをスキップ'
+                        : 'Skip Ending (ED)'
+                    : skippableChapter?.kind === 'intro'
+                      ? locale === 'pt-BR'
+                        ? 'Pular abertura (OP)'
+                        : locale === 'ja'
+                          ? 'オープニングをスキップ'
+                          : 'Skip Opening (OP)'
+                      : t.cinemaPlayer.skipIntro}
+                </span>
                 <FastForward className="h-3.5 w-3.5" strokeWidth={2.1} />
               </button>
               <button
                 type="button"
-                onClick={() => setSkipIntroDismissed(true)}
+                onClick={() => {
+                  if (skippableChapter) {
+                    setDismissedSkipChapterIds((prev) =>
+                      prev.includes(skippableChapter.id)
+                        ? prev
+                        : [...prev, skippableChapter.id]
+                    );
+                  } else {
+                    setSkipIntroDismissed(true);
+                  }
+                }}
                 aria-label={t.updater.close}
                 data-testid="cinema-skip-intro-dismiss"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/65 hover:bg-white/14 hover:text-white transition-colors cursor-pointer"
@@ -2857,15 +3306,59 @@ export function AnimeCinemaPlayer({
           >
             {/* Row 1: Editorial Title Lockup (Bottom-Left) + Floating Glass Action Island (Bottom-Right) */}
             <div className="flex items-end justify-between gap-4">
-              <div className="min-w-0 space-y-0.5">
-                <p className="truncate text-[12.5px] sm:text-[13px] font-medium text-white/65">
-                  {animeTitle}
+              <div
+                className={cn(
+                  'min-w-0 space-y-0.5 transition-opacity duration-150',
+                  hoverTime !== null && hoverPercent < 48 && 'opacity-15'
+                )}
+              >
+                <p className="truncate text-[12.5px] sm:text-[13px] font-medium text-white/68 tabular-nums">
+                  <span>{animeTitle}</span>
+                  {activeChapter && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-white/35">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChaptersOpen((prev) => !prev);
+                          setSettingsOpen(false);
+                          setEpisodesOpen(false);
+                          setShortcutsOpen(false);
+                        }}
+                        data-testid="cinema-active-chapter-label"
+                        className="text-white/90 hover:text-white underline-offset-2 hover:underline transition-colors cursor-pointer"
+                      >
+                        {activeChapter.title}
+                      </button>
+                    </>
+                  )}
                   {playbackMode === 'transcode' && (
                     <>
                       <span aria-hidden="true" className="mx-1.5 text-white/35">
                         ·
                       </span>
                       <span>{t.cinemaPlayer.transcodeBadge}</span>
+                    </>
+                  )}
+                  {effectivePlaybackRate !== 1 && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-white/35">
+                        ·
+                      </span>
+                      <span className="text-white/90">{effectivePlaybackRate}×</span>
+                    </>
+                  )}
+                  {subtitleOffsetSeconds !== 0 && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-white/35">
+                        ·
+                      </span>
+                      <span className="text-white/85">
+                        CC {subtitleOffsetSeconds > 0 ? '+' : ''}
+                        {subtitleOffsetSeconds.toFixed(2)}s
+                      </span>
                     </>
                   )}
                 </p>
@@ -2876,12 +3369,38 @@ export function AnimeCinemaPlayer({
 
               {/* Right Floating Liquid Glass Controls Island */}
               <div className="replay-cinema-glass relative inline-flex h-11 sm:h-10 shrink-0 items-center gap-0.5 rounded-full p-1 text-white">
+                {previousEpisode && (
+                  <button
+                    type="button"
+                    onClick={handlePlayPrevious}
+                    aria-label={
+                      locale === 'pt-BR'
+                        ? 'Episódio anterior'
+                        : locale === 'ja'
+                          ? '前のエピソード'
+                          : 'Previous episode'
+                    }
+                    title={
+                      locale === 'pt-BR'
+                        ? 'Episódio anterior (B)'
+                        : locale === 'ja'
+                          ? '前のエピソード (B)'
+                          : 'Previous episode (B)'
+                    }
+                    data-testid="cinema-prev-episode-button"
+                    className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full text-white/90 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <SkipBack className="h-[16.5px] w-[16.5px]" strokeWidth={2} />
+                  </button>
+                )}
+
                 {nextEpisode && (
                   <button
                     type="button"
                     onClick={handlePlayNext}
                     aria-label={t.cinemaPlayer.nextEpisode}
-                    title={t.cinemaPlayer.nextEpisode}
+                    title={`${t.cinemaPlayer.nextEpisode} (N)`}
+                    data-testid="cinema-next-episode-button"
                     className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full text-white/90 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
                   >
                     <SkipForward className="h-[16.5px] w-[16.5px]" strokeWidth={2} />
@@ -2893,6 +3412,7 @@ export function AnimeCinemaPlayer({
                     type="button"
                     onClick={() => {
                       setEpisodesOpen((prev) => !prev);
+                      setChaptersOpen(false);
                       setSettingsOpen(false);
                       setShortcutsOpen(false);
                     }}
@@ -2913,6 +3433,71 @@ export function AnimeCinemaPlayer({
                       {episodes.length}
                     </span>
                   </button>
+                )}
+
+                {/* Interactive Chapters & Scene Bookmarks Popover */}
+                {duration > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChaptersOpen((prev) => !prev);
+                        setSettingsOpen(false);
+                        setEpisodesOpen(false);
+                        setShortcutsOpen(false);
+                      }}
+                      aria-expanded={chaptersOpen}
+                      aria-label={
+                        locale === 'pt-BR'
+                          ? 'Capítulos'
+                          : locale === 'ja'
+                            ? 'チャプター'
+                            : 'Chapters'
+                      }
+                      title={
+                        locale === 'pt-BR'
+                          ? 'Capítulos (G)'
+                          : locale === 'ja'
+                            ? 'チャプター (G)'
+                            : 'Chapters (G)'
+                      }
+                      data-testid="cinema-chapters-button"
+                      className={cn(
+                        'relative inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors whitespace-nowrap cursor-pointer',
+                        chaptersOpen
+                          ? 'bg-white/22 text-white ring-1 ring-inset ring-white/25'
+                          : 'text-white/90 hover:bg-white/15 hover:text-white'
+                      )}
+                    >
+                      <Bookmark className="h-[15.5px] w-[15.5px]" strokeWidth={2} />
+                      <span className="hidden md:inline">
+                        {locale === 'pt-BR'
+                          ? 'Capítulos'
+                          : locale === 'ja'
+                            ? 'チャプター'
+                            : 'Chapters'}
+                      </span>
+                      {customChapterMarks.length > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="h-[5px] w-[5px] rounded-full bg-[#0A84FF]"
+                        />
+                      )}
+                    </button>
+
+                    <CinemaChaptersMenu
+                      open={chaptersOpen}
+                      onClose={() => setChaptersOpen(false)}
+                      chapters={chapters}
+                      activeChapterId={activeChapter?.id ?? null}
+                      currentTime={currentTime}
+                      duration={duration}
+                      onSelectChapter={handleSelectChapter}
+                      onBookmarkCurrentMoment={handleBookmarkCurrentMoment}
+                      onDeleteCustomChapter={handleDeleteCustomChapter}
+                      prefersReducedMotion={prefersReducedMotion}
+                    />
+                  </div>
                 )}
 
                 <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/14" />
@@ -2951,6 +3536,7 @@ export function AnimeCinemaPlayer({
                         if (next) setSettingsView('root');
                         return next;
                       });
+                      setChaptersOpen(false);
                       setEpisodesOpen(false);
                       setShortcutsOpen(false);
                     }}
@@ -3035,6 +3621,7 @@ export function AnimeCinemaPlayer({
                             : 'Legenda original'
                       );
                     }}
+                    onApplyCaptionPreset={handleApplyCaptionPreset}
                   />
                 </div>
 
@@ -3043,6 +3630,7 @@ export function AnimeCinemaPlayer({
                   onClick={() => {
                     setShortcutsOpen((prev) => !prev);
                     setSettingsOpen(false);
+                    setChaptersOpen(false);
                     setEpisodesOpen(false);
                   }}
                   aria-label={t.cinemaPlayer.shortcutsTitle}
@@ -3064,6 +3652,7 @@ export function AnimeCinemaPlayer({
                 directVideoSrc={playbackMode === 'direct' ? resolvedVideoSrc : null}
                 driveThumbBaseUrl={driveSession?.thumbBaseUrl ?? null}
                 playbackMode={playbackMode}
+                hoverChapterTitle={hoverChapter?.title ?? null}
               />
 
               <div
@@ -3104,11 +3693,41 @@ export function AnimeCinemaPlayer({
                     style={{ width: `${bufferedPercent}%` }}
                     className="absolute inset-y-0 left-0 bg-white/25"
                   />
+                  {/* Subtle Hover Target Ghost Track */}
+                  {hoverTime !== null && !isScrubbing && (
+                    <div
+                      style={{ width: `${hoverPercent}%` }}
+                      className="absolute inset-y-0 left-0 rounded-full bg-white/24 transition-[width] duration-75"
+                    />
+                  )}
                   {/* Apple TV+ Crisp White Played Fill */}
                   <div
                     style={{ width: `${progressPercent}%` }}
                     className="absolute inset-y-0 left-0 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.45)]"
                   />
+                  {/* Interactive Chapter Boundary Dividers & Custom Scene Bookmark Ticks */}
+                  {duration > 0 &&
+                    chapters.map((chapter) => {
+                      if (chapter.startSeconds <= 0) return null;
+                      const pct = computeTimelinePercent(
+                        chapter.startSeconds,
+                        duration
+                      );
+                      return (
+                        <span
+                          key={chapter.id}
+                          aria-hidden="true"
+                          data-testid={`cinema-chapter-tick-${chapter.id}`}
+                          style={{ left: `${pct}%` }}
+                          className={cn(
+                            'pointer-events-none absolute inset-y-0 -translate-x-1/2',
+                            chapter.isCustom
+                              ? 'w-[3px] bg-[#0A84FF] shadow-[0_0_6px_rgba(10,132,255,0.85)]'
+                              : 'w-[2.5px] bg-black/65'
+                          )}
+                        />
+                      );
+                    })}
                 </div>
                 {/* Precision Scrubbing Knob */}
                 <span
@@ -3122,18 +3741,42 @@ export function AnimeCinemaPlayer({
                 />
               </div>
 
-              {/* Row 3: Flanking Apple TV+ Tabular Timecodes */}
+              {/* Row 3: Flanking Apple TV+ Tabular Timecodes + Estimated Finish Clock */}
               <div className="flex items-center justify-between text-[12px] font-medium text-white/75 tabular-nums">
                 <span>{formatVideoTime(currentTime)}</span>
-                <button
-                  type="button"
-                  onClick={() => setShowRemaining((prev) => !prev)}
-                  className="rounded-md px-1 py-0.5 text-white/75 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                >
-                  {showRemaining
-                    ? formatRemainingTime(currentTime, duration)
-                    : formatVideoTime(duration)}
-                </button>
+                <div className="flex items-center gap-2">
+                  {(() => {
+                    const endsAt = formatEndsAtClock(
+                      currentTime,
+                      duration,
+                      effectivePlaybackRate,
+                      Date.now(),
+                      locale
+                    );
+                    if (!endsAt) return null;
+                    return (
+                      <span
+                        data-testid="cinema-ends-at-clock"
+                        className="hidden sm:inline text-[11.5px] font-normal text-white/50 tabular-nums"
+                      >
+                        {locale === 'pt-BR'
+                          ? `Termina às ${endsAt}`
+                          : locale === 'ja'
+                            ? `${endsAt} 終了予定`
+                            : `Ends at ${endsAt}`}
+                      </span>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => setShowRemaining((prev) => !prev)}
+                    className="rounded-md px-1 py-0.5 text-white/75 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {showRemaining
+                      ? formatRemainingTime(currentTime, duration)
+                      : formatVideoTime(duration)}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -3301,7 +3944,7 @@ export function AnimeCinemaPlayer({
                           {epWatched && !isCurrent && (
                             <span
                               aria-hidden="true"
-                              className="absolute right-1.5 top-1.5 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#30D158]/90 text-black shadow-xs"
+                              className="absolute right-1.5 top-1.5 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#0A84FF]/92 text-white shadow-xs"
                             >
                               <Check className="h-2.5 w-2.5" strokeWidth={3} />
                             </span>

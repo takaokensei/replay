@@ -91,7 +91,7 @@ export const SelectTrigger = React.forwardRef<
     ref={ref}
     role="combobox"
     className={cn(
-      'group inline-flex h-8.5 w-full items-center justify-between gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] data-[state=open]:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap cursor-pointer',
+      'group inline-flex h-8 w-full items-center justify-between gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/72 px-3 text-[12.5px] font-medium text-[var(--text-primary)] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.06)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] data-[state=open]:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap cursor-pointer',
       className
     )}
     {...props}

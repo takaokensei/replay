@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   Compass,
+  Database,
   EyeOff,
   Folder,
   Gamepad2,
@@ -20,7 +21,9 @@ import {
   PauseCircle,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
+  Settings,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -64,10 +67,11 @@ import type {
 import { useI18n } from '@/src/hooks/useI18n';
 import {
   APPLE_EASE,
-  APPLE_SPRING,
   APPLE_SPRING_SNAPPY,
+  computeCollapsedTitleProgress,
   computeScrollEdgeProgress,
   getScrollEdgeRange,
+  shouldShowSyncBadgeInToolbar,
 } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
@@ -92,6 +96,7 @@ interface ToolbarProps {
   activeProfile: UserProfile;
   onOpenProfileSwitcher: () => void;
   onOpenProfilePreferences: () => void;
+  onOpenSettings?: () => void;
   onOpenOnboarding?: () => void;
   theme: ThemeMode;
   onToggleTheme: (origin?: ThemeTransitionOrigin) => void;
@@ -114,6 +119,8 @@ interface ToolbarProps {
   unifiedSearchResults?: UnifiedSearchResults;
   onSelectSearchHit?: (hit: UnifiedSearchHit) => void;
   onOpenSpotlight?: () => void;
+  collapsedTitle?: string;
+  collapsedCount?: number;
   pgSync?: PgSyncSnapshot;
   onSyncPgNow?: () => void;
   onClearPgQueue?: () => void;
@@ -137,6 +144,7 @@ export function Toolbar({
   activeProfile,
   onOpenProfileSwitcher,
   onOpenProfilePreferences,
+  onOpenSettings,
   onOpenOnboarding,
   theme,
   onToggleTheme,
@@ -159,6 +167,8 @@ export function Toolbar({
   unifiedSearchResults,
   onSelectSearchHit,
   onOpenSpotlight,
+  collapsedTitle,
+  collapsedCount,
   pgSync,
   onSyncPgNow,
   onClearPgQueue,
@@ -170,6 +180,8 @@ export function Toolbar({
   const [activeHitIndex, setActiveHitIndex] = useState(0);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEdgeRef = useRef<HTMLDivElement | null>(null);
+  const collapsedTitleRef = useRef<HTMLDivElement | null>(null);
+  const showToolbarSyncPill = shouldShowSyncBadgeInToolbar(pgSync);
 
   const flatHits = unifiedSearchResults?.flat ?? [];
   const showSearchPopover =
@@ -209,8 +221,6 @@ export function Toolbar({
 
     const applyEdgeOpacity = () => {
       rafId = null;
-      const el = scrollEdgeRef.current;
-      if (!el) return;
       const winTop =
         window.scrollY ||
         document.documentElement.scrollTop ||
@@ -218,9 +228,21 @@ export function Toolbar({
         0;
       const customTop = customScroller ? customScroller.scrollTop : 0;
       const scrollTop = Math.max(winTop, customTop);
-      const progress = computeScrollEdgeProgress(scrollTop, startPx, endPx);
-      el.style.opacity = String(progress);
-      el.dataset.scrollProgress = String(progress);
+
+      const el = scrollEdgeRef.current;
+      if (el) {
+        const progress = computeScrollEdgeProgress(scrollTop, startPx, endPx);
+        el.style.opacity = String(progress);
+        el.dataset.scrollProgress = String(progress);
+      }
+
+      const titleEl = collapsedTitleRef.current;
+      if (titleEl) {
+        const titleProgress = computeCollapsedTitleProgress(scrollTop, mode);
+        titleEl.style.opacity = String(titleProgress);
+        titleEl.style.transform = `translate3d(0, ${(1 - titleProgress) * 5}px, 0)`;
+        titleEl.dataset.titleProgress = String(titleProgress);
+      }
     };
 
     const scheduleSync = () => {
@@ -252,6 +274,7 @@ export function Toolbar({
     mod: true,
     shift: true,
   });
+  const settingsShortcut = formatPlatformShortcut({ key: ',', mod: true });
 
   const renderAccountMenu = () => (
     <DropdownMenu>
@@ -266,7 +289,7 @@ export function Toolbar({
                 })
               : `${activeProfile.name} · ${t.toolbar.accountMenu}`
           }
-          className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-2 rounded-full pl-1.5 pr-1.5 xl:pr-3 cursor-pointer shrink-0"
+          className="replay-glass-pill-interactive inline-flex h-[38px] lg:h-[36px] items-center gap-2 rounded-full pl-1.5 pr-1.5 xl:pr-3 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/75 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-canvas)]"
         >
           <ProfileAvatarBadge profile={activeProfile} size="xs" />
           <span className="hidden xl:inline max-w-[96px] truncate text-[12.5px] font-medium text-[var(--text-primary)]">
@@ -274,7 +297,7 @@ export function Toolbar({
           </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[252px]">
+      <DropdownMenuContent align="end" className="min-w-[260px]">
         <div className="flex items-center gap-2.5 px-2.5 py-2">
           <ProfileAvatarBadge profile={activeProfile} size="sm" />
           <div className="min-w-0 flex-1">
@@ -286,6 +309,61 @@ export function Toolbar({
             </p>
           </div>
         </div>
+        {pgSync && (
+          <DropdownMenuItem
+            data-testid="account-menu-sync-status"
+            onSelect={() => {
+              if (pgSync.isAuthenticated && onSyncPgNow) {
+                onSyncPgNow();
+              } else if (!pgSync.isAuthenticated) {
+                onSignIn();
+              }
+            }}
+            className="text-[12px]"
+          >
+            {pgSync.phase === 'syncing' ? (
+              <RefreshCw className="h-3.5 w-3.5 text-[var(--accent)] animate-spin" />
+            ) : (
+              <Database
+                className={cn(
+                  'h-3.5 w-3.5',
+                  pgSync.phase === 'synced' || pgSync.phase === 'queued'
+                    ? 'text-[var(--accent)]'
+                    : pgSync.phase === 'error'
+                      ? 'text-[var(--danger)]'
+                      : 'text-[var(--text-tertiary)]'
+                )}
+              />
+            )}
+            <span className="flex-1 truncate text-[var(--text-secondary)]">
+              {t.pgSync.title}
+            </span>
+            <span
+              className={cn(
+                'text-[11px] font-medium tabular-nums shrink-0',
+                pgSync.phase === 'error'
+                  ? 'text-[var(--danger)]'
+                  : pgSync.phase === 'synced' ||
+                      pgSync.phase === 'syncing' ||
+                      pgSync.phase === 'queued'
+                    ? 'text-[var(--accent)]'
+                    : 'text-[var(--text-tertiary)]'
+              )}
+            >
+              {pgSync.phase === 'synced'
+                ? t.pgSync.syncedBadge
+                : pgSync.phase === 'syncing'
+                  ? t.pgSync.syncingBadge
+                  : pgSync.phase === 'queued'
+                    ? format(t.pgSync.queuedBadge, { count: pgSync.pendingCount })
+                    : pgSync.phase === 'offline'
+                      ? t.pgSync.offlineBadge
+                      : pgSync.phase === 'error'
+                        ? format(t.pgSync.errorBadge, { count: pgSync.pendingCount })
+                        : t.pgSync.localBadge}
+            </span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
 
         <DropdownMenuItem
@@ -300,6 +378,25 @@ export function Toolbar({
             {profileSwitcherShortcut}
           </span>
         </DropdownMenuItem>
+
+        {onOpenSettings && (
+          <DropdownMenuItem
+            data-testid="menu-open-settings"
+            onSelect={onOpenSettings}
+          >
+            <Settings className="h-4 w-4 text-[var(--accent)]" />
+            <span className="flex-1">
+              {locale === 'pt-BR'
+                ? 'Ajustes…'
+                : locale === 'ja'
+                  ? '設定…'
+                  : 'Settings…'}
+            </span>
+            <span className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
+              {settingsShortcut}
+            </span>
+          </DropdownMenuItem>
+        )}
 
         <DropdownMenuItem
           data-testid="menu-profile-preferences"
@@ -462,7 +559,7 @@ export function Toolbar({
         />
         <div
           data-tauri-drag-region
-          className="relative mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2.5"
+          className="relative mx-auto flex h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2"
         >
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             <AnimatePresence initial={false}>
@@ -478,7 +575,7 @@ export function Toolbar({
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
                   title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
-                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
+                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[36px] w-[36px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
                 </motion.button>
@@ -489,16 +586,28 @@ export function Toolbar({
               type="button"
               whileTap={{ scale: 0.96, x: -2 }}
               onClick={onBackToLibrary}
-              className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1 rounded-full pl-2.5 pr-4 text-[13.5px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+              className="replay-glass-pill-interactive inline-flex h-[38px] lg:h-[36px] items-center gap-1 rounded-full pl-2.5 pr-3.5 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.3} />
               <span>{t.toolbar.backToLibrary}</span>
             </motion.button>
+
+            {/* Scroll-linked macOS Tahoe inline title pill (reveals once hero title scrolls past) */}
+            <div
+              ref={collapsedTitleRef}
+              data-testid="toolbar-collapsed-title"
+              style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
+              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 items-center rounded-full px-3.5 will-change-[opacity,transform]"
+            >
+              <span className="apple-display truncate max-w-[240px] lg:max-w-[360px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+                {selectedGame.title}
+              </span>
+            </div>
           </div>
 
           {/* Floating Liquid Glass Action Group */}
           <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-            {pgSync && (
+            {showToolbarSyncPill && pgSync && (
               <PgSyncStatusBadge
                 sync={pgSync}
                 onSyncNow={onSyncPgNow}
@@ -508,7 +617,7 @@ export function Toolbar({
                 className="hidden sm:inline-flex"
               />
             )}
-            <div className="replay-glass-pill flex h-[38px] items-center gap-0.5 rounded-full p-1 shrink-0">
+            <div className="replay-glass-cluster flex h-[38px] lg:h-[36px] items-center gap-0.5 rounded-full p-1 shrink-0">
               <FavoriteToggleButton
                 isFavorite={selectedGame.isFavorite}
                 onToggle={() => onToggleFavoriteSelected?.()}
@@ -605,7 +714,7 @@ export function Toolbar({
         />
         <div
           data-tauri-drag-region
-          className="relative mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2.5"
+          className="relative mx-auto flex h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2"
         >
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             <AnimatePresence initial={false}>
@@ -621,7 +730,7 @@ export function Toolbar({
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
                   title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
-                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[38px] w-[38px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
+                  className="replay-glass-pill-interactive hidden lg:inline-flex h-[36px] w-[36px] items-center justify-center rounded-full text-[var(--text-primary)] shrink-0 cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
                 </motion.button>
@@ -633,11 +742,22 @@ export function Toolbar({
               data-testid="profile-back-to-library"
               whileTap={{ scale: 0.96, x: -2 }}
               onClick={onCloseProfile ?? onBackToLibrary}
-              className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1 rounded-full pl-2.5 pr-4 text-[13.5px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+              className="replay-glass-pill-interactive inline-flex h-[38px] lg:h-[36px] items-center gap-1 rounded-full pl-2.5 pr-3.5 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.3} />
               <span>{t.toolbar.backToLibrary}</span>
             </motion.button>
+
+            <div
+              ref={collapsedTitleRef}
+              data-testid="toolbar-collapsed-title"
+              style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
+              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 items-center rounded-full px-3.5 will-change-[opacity,transform]"
+            >
+              <span className="apple-display truncate max-w-[240px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+                {activeProfile.name}
+              </span>
+            </div>
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2 shrink-0">
@@ -660,9 +780,9 @@ export function Toolbar({
       />
       <div
         data-tauri-drag-region
-        className="relative z-10 mx-auto flex h-[62px] lg:h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-8"
+        className="relative z-10 mx-auto flex h-[58px] lg:h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-8 lg:pt-2"
       >
-        {/* Left: Collapsed Sidebar Glass Pill (Desktop) or Brand + Collection (Mobile) */}
+        {/* Left: Collapsed Sidebar Pill + Scroll-Revealed Inline Title Pill (Desktop) or Brand + Switcher (Mobile) */}
         <div className="flex items-center gap-2.5 min-w-0">
           <AnimatePresence initial={false}>
             {sidebarCollapsed && (
@@ -672,7 +792,7 @@ export function Toolbar({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.15, ease: APPLE_EASE }}
-                className="replay-glass-pill hidden lg:flex h-[38px] items-center gap-1.5 rounded-full pl-1.5 pr-3 shrink-0"
+                className="replay-glass-pill hidden lg:flex h-[36px] items-center gap-1.5 rounded-full pl-1.5 pr-3 shrink-0"
               >
                 <motion.button
                   type="button"
@@ -680,25 +800,44 @@ export function Toolbar({
                   onClick={onToggleSidebar}
                   aria-label={t.sidebar.expandSidebar}
                   title={`${t.sidebar.expandSidebar} (${sidebarShortcut})`}
-                  className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   <SidebarToggleIcon collapsed />
                 </motion.button>
-                <ReplayLogo size={22} />
-                <span className="apple-display text-[13.5px] font-semibold text-[var(--text-primary)]">
+                <ReplayLogo size={20} />
+                <span className="apple-display text-[13px] font-semibold text-[var(--text-primary)]">
                   REPLAY
                 </span>
               </motion.div>
             )}
           </AnimatePresence>
 
+          {/* macOS Tahoe Scroll-Linked Inline Collection Title Capsule (Desktop — zero re-renders on scroll) */}
+          {collapsedTitle && (
+            <div
+              ref={collapsedTitleRef}
+              data-testid="toolbar-collapsed-title"
+              style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
+              className="replay-glass-pill pointer-events-none hidden lg:inline-flex h-[36px] min-w-0 items-center gap-2 rounded-full px-3.5 will-change-[opacity,transform]"
+            >
+              <span className="apple-display truncate max-w-[240px] xl:max-w-[320px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+                {collapsedTitle}
+              </span>
+              {typeof collapsedCount === 'number' && (
+                <span className="text-[12px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+                  {collapsedCount}
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Mobile Compact Brand + Native iOS Liquid Glass Segmented Media Switcher */}
           <div className="flex items-center gap-2 lg:hidden min-w-0">
-            <ReplayLogo size={26} />
+            <ReplayLogo size={24} />
             <div
               role="tablist"
               aria-label={t.media.switcherAria}
-              className="replay-glass-pill relative inline-flex h-[38px] items-center rounded-full p-1 shrink-0"
+              className="replay-glass-pill relative inline-flex h-[36px] items-center rounded-full p-1 shrink-0"
             >
               <button
                 type="button"
@@ -707,7 +846,7 @@ export function Toolbar({
                 aria-label={t.media.games}
                 onClick={() => onSelectMediaType('game')}
                 className={cn(
-                  'relative inline-flex h-[30px] w-[36px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'game'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
@@ -730,7 +869,7 @@ export function Toolbar({
                 aria-label={t.media.anime}
                 onClick={() => onSelectMediaType('anime')}
                 className={cn(
-                  'relative inline-flex h-[30px] w-[36px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'anime'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
@@ -750,9 +889,10 @@ export function Toolbar({
           </div>
         </div>
 
-        {/* Right: Floating Glass Control Clusters (Sync Badge + View Switcher + Search + CTA + Avatar) */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          {pgSync && (
+        {/* Right: Calm macOS Tahoe Liquid Glass Control Rhythm */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Active Sync Telemetry Capsule (only shown during syncing/queued/offline/error) */}
+          {showToolbarSyncPill && pgSync && (
             <PgSyncStatusBadge
               sync={pgSync}
               onSyncNow={onSyncPgNow}
@@ -761,19 +901,13 @@ export function Toolbar({
               compact
             />
           )}
+
           {/* Finder-style Liquid Glass View Mode Switcher */}
           <div
             role="group"
             aria-label={t.toolbar.viewModeGroup}
-            className="replay-glass-pill relative hidden sm:inline-flex h-[38px] items-center rounded-full p-1"
+            className="replay-glass-cluster relative hidden sm:inline-flex h-[38px] lg:h-[36px] items-center rounded-full p-1"
           >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute top-1 left-1 h-[28px] w-[34px] rounded-full bg-[var(--bg-hover)] dark:bg-white/12 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                viewMode === 'list' ? 'translate-x-[34px]' : 'translate-x-0'
-              )}
-            />
             <button
               type="button"
               onClick={() => onViewModeChange('grid')}
@@ -781,13 +915,21 @@ export function Toolbar({
               aria-pressed={viewMode === 'grid'}
               title={t.toolbar.gridView}
               className={cn(
-                'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors cursor-pointer',
+                'relative inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                 viewMode === 'grid'
                   ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              <LayoutGrid className="relative z-10 h-[15px] w-[15px]" strokeWidth={1.9} />
+              {viewMode === 'grid' && (
+                <motion.span
+                  layoutId="replay-view-mode-pill"
+                  aria-hidden="true"
+                  transition={APPLE_SPRING_SNAPPY}
+                  className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.15] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),inset_0_0.5px_0_rgba(255,255,255,0.72)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
+                />
+              )}
+              <LayoutGrid className="relative z-10 h-[14.5px] w-[14.5px]" strokeWidth={1.95} />
             </button>
 
             <button
@@ -797,20 +939,28 @@ export function Toolbar({
               aria-pressed={viewMode === 'list'}
               title={t.toolbar.listView}
               className={cn(
-                'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors cursor-pointer',
+                'relative inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                 viewMode === 'list'
                   ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              <List className="relative z-10 h-[15.5px] w-[15.5px]" strokeWidth={1.9} />
+              {viewMode === 'list' && (
+                <motion.span
+                  layoutId="replay-view-mode-pill"
+                  aria-hidden="true"
+                  transition={APPLE_SPRING_SNAPPY}
+                  className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.15] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),inset_0_0.5px_0_rgba(255,255,255,0.72)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
+                />
+              )}
+              <List className="relative z-10 h-[15px] w-[15px]" strokeWidth={1.95} />
             </button>
           </div>
 
           {/* Floating Liquid Glass Search Capsule + Calm Spotlight Jump Popover */}
           <div
             ref={searchContainerRef}
-            className="relative hidden md:block md:w-[210px] lg:w-[248px] xl:w-[290px]"
+            className="relative hidden md:block md:w-[216px] lg:w-[252px] xl:w-[296px]"
           >
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-tertiary)]"
@@ -867,7 +1017,7 @@ export function Toolbar({
                   : t.toolbar.searchPlaceholder
               }
               aria-label={t.toolbar.searchAria}
-              className="replay-glass-pill h-[38px] w-full rounded-full pl-9 pr-[60px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
+              className="replay-glass-pill h-[38px] lg:h-[36px] w-full rounded-full pl-9 pr-[60px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
             />
             {searchQuery ? (
               <button
@@ -1128,9 +1278,9 @@ export function Toolbar({
             aria-label={
               activeMediaType === 'anime' ? t.media.newAnime : t.toolbar.newGame
             }
-            className="replay-primary-pill inline-flex h-[38px] w-[38px] sm:w-auto items-center justify-center gap-1.5 rounded-full px-0 sm:px-4 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            className="replay-primary-pill inline-flex h-[38px] w-[38px] lg:h-[36px] sm:w-auto items-center justify-center gap-1.5 rounded-full px-0 sm:px-3.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Plus className="h-[18px] w-[18px] sm:h-4 sm:w-4" strokeWidth={2.35} />
+            <Plus className="h-[17px] w-[17px] sm:h-4 sm:w-4" strokeWidth={2.35} />
             <span className="hidden sm:inline">
               {activeMediaType === 'anime' ? t.media.newAnime : t.toolbar.newGame}
             </span>

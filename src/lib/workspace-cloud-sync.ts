@@ -17,6 +17,12 @@ import {
 } from './mal-favorites.ts';
 import type { DriveIndexSnapshot, IndexedDriveFolder } from './drive-indexer.ts';
 import type { LinkedDriveSource } from './google-drive.ts';
+import type { EpisodeResumeEntry } from './player-prefs.ts';
+import {
+  MAX_CLOUD_EPISODE_RESUMES,
+  mergeEpisodeResumeMaps,
+  sanitizeEpisodeResumeMap,
+} from './cinema-pro.ts';
 
 export enum OperationType {
   CREATE = 'create',
@@ -76,6 +82,7 @@ export interface CloudWorkspaceData {
   favoriteCharactersByProfile: Record<string, FavoriteCharacterItem[]>;
   driveLinks: Record<string, LinkedDriveSource>;
   driveIndexByProfile: Record<string, DriveIndexSnapshot>;
+  episodeResumes?: Record<string, EpisodeResumeEntry>;
 }
 
 const MAX_CLOUD_DATA_URL_LENGTH = 48_000;
@@ -213,12 +220,18 @@ export function prepareWorkspaceForCloudSync(
     };
   }
 
+  const episodeResumes = sanitizeEpisodeResumeMap(
+    input.episodeResumes ?? {},
+    MAX_CLOUD_EPISODE_RESUMES
+  );
+
   return {
     activeProfileId,
     profiles: safeProfiles,
     favoriteCharactersByProfile,
     driveLinks,
     driveIndexByProfile,
+    episodeResumes,
   };
 }
 
@@ -262,6 +275,11 @@ export function mergeCloudWorkspaceWithLocal(
       ...local.driveIndexByProfile,
       ...cloud.driveIndexByProfile,
     },
+    episodeResumes: mergeEpisodeResumeMaps(
+      cloud.episodeResumes,
+      local.episodeResumes,
+      MAX_CLOUD_EPISODE_RESUMES
+    ),
   };
 }
 
@@ -321,6 +339,10 @@ export async function loadUserWorkspaceFromCloud(
         raw.driveIndexByProfile && typeof raw.driveIndexByProfile === 'object'
           ? (raw.driveIndexByProfile as Record<string, DriveIndexSnapshot>)
           : {},
+      episodeResumes:
+        raw.episodeResumes && typeof raw.episodeResumes === 'object'
+          ? (raw.episodeResumes as Record<string, EpisodeResumeEntry>)
+          : {},
     });
     return { exists: true, data: prepared };
   } catch (error) {
@@ -348,6 +370,7 @@ export async function saveUserWorkspaceToCloud(
         favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
         driveLinks: prepared.driveLinks,
         driveIndexByProfile: prepared.driveIndexByProfile,
+        episodeResumes: prepared.episodeResumes ?? {},
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -358,6 +381,7 @@ export async function saveUserWorkspaceToCloud(
         favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
         driveLinks: prepared.driveLinks,
         driveIndexByProfile: prepared.driveIndexByProfile,
+        episodeResumes: prepared.episodeResumes ?? {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

@@ -65,6 +65,62 @@ export function computeTimelinePercent(
   return Math.max(0, Math.min(100, (currentTime / duration) * 100));
 }
 
+/**
+ * Steps playback speed smoothly through PLAYBACK_SPEEDS for `[` and `]` shortcuts.
+ */
+export function stepPlaybackSpeed(
+  current: PlaybackSpeed,
+  direction: -1 | 1
+): PlaybackSpeed {
+  const idx = PLAYBACK_SPEEDS.indexOf(current);
+  const safeIdx = idx >= 0 ? idx : PLAYBACK_SPEEDS.indexOf(1);
+  const nextIdx = Math.max(0, Math.min(PLAYBACK_SPEEDS.length - 1, safeIdx + direction));
+  return PLAYBACK_SPEEDS[nextIdx];
+}
+
+/**
+ * Maps numeric keys 0–9 to percentage seek positions (0%–90%) inside the video.
+ */
+export function computeNumberKeySeekTarget(
+  digit: number,
+  duration: number
+): number | null {
+  if (!Number.isInteger(digit) || digit < 0 || digit > 9) return null;
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  return (digit / 10) * duration;
+}
+
+/**
+ * Computes the local wall-clock time at which the current episode will finish,
+ * adjusted for active playback speed (Apple TV+ / IINA / Infuse OSD signature).
+ */
+export function formatEndsAtClock(
+  currentTime: number,
+  duration: number,
+  playbackRate: number = 1,
+  nowMs: number = Date.now(),
+  locale: string = 'en'
+): string | null {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime)) {
+    return null;
+  }
+  const remainingSec = Math.max(0, duration - Math.max(0, currentTime));
+  if (remainingSec < 5) return null;
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const endDate = new Date(nowMs + (remainingSec / safeRate) * 1000);
+  try {
+    const formatted = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(endDate);
+    return formatted;
+  } catch {
+    const hh = String(endDate.getHours()).padStart(2, '0');
+    const mm = String(endDate.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+}
+
 export interface SkipIntroVisibilityOptions {
   dismissed?: boolean;
 }

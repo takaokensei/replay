@@ -63,6 +63,19 @@ export function LiveSessionCapsule({
     return () => window.clearInterval(id);
   }, [session, running]);
 
+  useEffect(() => {
+    if (!finishOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setFinishOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [finishOpen]);
+
   if (!session) return null;
 
   const elapsedMs = getElapsedSessionMs(session, nowMs);
@@ -77,7 +90,7 @@ export function LiveSessionCapsule({
         finish: 'Encerrar e registrar',
         finishTitle: 'Registrar no Diário',
         hoursLabel: 'Horas',
-        notePlaceholder: 'O que você jogou nesta sessão? (opcional)',
+        notePlaceholder: 'Nota da sessão (opcional)',
         save: 'Salvar sessão',
         discard: 'Descartar',
         cancel: 'Voltar',
@@ -91,7 +104,7 @@ export function LiveSessionCapsule({
           finish: '終了して記録',
           finishTitle: 'プレイ日記に記録',
           hoursLabel: '時間',
-          notePlaceholder: '今回のプレイメモ（任意）',
+          notePlaceholder: 'セッションメモ（任意）',
           save: '保存する',
           discard: '破棄',
           cancel: '戻る',
@@ -104,7 +117,7 @@ export function LiveSessionCapsule({
           finish: 'Finish & log',
           finishTitle: 'Log to Play Diary',
           hoursLabel: 'Hours',
-          notePlaceholder: 'What did you play this session? (optional)',
+          notePlaceholder: 'Session note (optional)',
           save: 'Save session',
           discard: 'Discard',
           cancel: 'Back',
@@ -278,7 +291,7 @@ export function LiveSessionCapsule({
           transition={
             prefersReducedMotion ? { duration: 0.14 } : APPLE_SPRING_SNAPPY
           }
-          className="pointer-events-auto replay-glass-toolbar inline-flex max-w-full items-center gap-2.5 rounded-full border border-[var(--border-strong)] py-1.5 pl-2 pr-2 shadow-[0_14px_38px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.62)]"
+          className="pointer-events-auto replay-glass-toolbar inline-flex max-w-full items-center gap-2.5 rounded-full border border-[var(--border-strong)] ring-1 ring-inset ring-white/45 dark:ring-white/10 py-1.5 pl-2 pr-2 shadow-[0_14px_38px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.62)]"
         >
           {/* Clickable Game Mini Cover + Title */}
           <button
@@ -302,14 +315,23 @@ export function LiveSessionCapsule({
               <p className="truncate text-[12.5px] font-semibold leading-tight text-[var(--text-primary)]">
                 {session.gameTitle}
               </p>
-              <p className="text-[11px] font-medium leading-tight text-[var(--text-secondary)] tabular-nums">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium leading-tight text-[var(--text-secondary)] tabular-nums">
                 {running ? (
-                  <span
-                    data-testid="live-session-clock"
-                    className="text-[var(--accent)]"
-                  >
-                    {formattedClock}
-                  </span>
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]',
+                        !prefersReducedMotion && 'animate-pulse'
+                      )}
+                    />
+                    <span
+                      data-testid="live-session-clock"
+                      className="text-[var(--accent)]"
+                    >
+                      {formattedClock}
+                    </span>
+                  </>
                 ) : (
                   <span data-testid="live-session-clock">
                     {formattedClock} · {labels.paused}

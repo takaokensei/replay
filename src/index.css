@@ -6,29 +6,32 @@
    ========================================================================== */
 
 :root {
-  /* Core Neutral Surfaces (Light — crisp Apple Music gallery canvas) */
+  /* Core Neutral Surfaces (Light — crisp Apple Music / Apple TV gallery canvas) */
   --bg-canvas: #ffffff;
   --bg-sidebar: #f5f5f7;
   --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-inset: #f5f5f7;
   --bg-subtle: #f2f2f5;
   --bg-hover: rgba(0, 0, 0, 0.045);
-  --bg-active: rgba(0, 122, 255, 0.12);
+  --bg-active: rgba(0, 122, 255, 0.11);
 
-  /* Native macOS Split-View Sidebar Tokens (Light — Apple Music / Finder) */
-  --sidebar-surface: rgba(244, 244, 247, 0.9);
-  --sidebar-divider: rgba(0, 0, 0, 0.08);
+  /* Native macOS Tahoe Floating Sidebar Tokens (Light) */
+  --sidebar-surface: rgba(245, 245, 248, 0.84);
+  --sidebar-divider: rgba(0, 0, 0, 0.075);
   --sidebar-item-hover: rgba(0, 0, 0, 0.042);
-  --sidebar-item-active: rgba(0, 0, 0, 0.075);
+  --sidebar-item-active: rgba(0, 0, 0, 0.072);
+  --sidebar-item-active-specular: rgba(255, 255, 255, 0.72);
 
   /* Hairlines & Separators */
-  --border-hairline: rgba(0, 0, 0, 0.075);
-  --border-strong: rgba(0, 0, 0, 0.15);
+  --border-hairline: rgba(0, 0, 0, 0.07);
+  --border-strong: rgba(0, 0, 0, 0.145);
   --separator: #d8d8dc;
 
   /* Typography (WCAG AA >= 4.5:1 verified on canvas and sidebar) */
   --text-primary: #1d1d1f;
-  --text-secondary: #5c5c61;
-  --text-tertiary: #6b6b70;
+  --text-secondary: #5a5a60;
+  --text-tertiary: #6e6e74;
 
   /* Functional Accent & Semantic Colors */
   --accent: #007aff;
@@ -37,24 +40,37 @@
   --danger: #d70015;
   --favorite: #007aff;
 
+  /* Optical Elevation Shadows (Light — crisp contact shadow + diffused gallery spread) */
+  --shadow-optical-sm:
+    0 0.5px 1px rgba(0, 0, 0, 0.05),
+    0 2px 8px -2px rgba(0, 0, 0, 0.06);
+  --shadow-optical-md:
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 8px 24px -6px rgba(0, 0, 0, 0.09);
+  --shadow-optical-lg:
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 20px 48px -12px rgba(0, 0, 0, 0.16);
+
   /* macOS Tahoe Liquid Glass Tokens (Light) */
-  --glass-sidebar-bg: rgba(246, 246, 248, 0.82);
-  --glass-pill-bg: rgba(255, 255, 255, 0.78);
-  --glass-pill-hover-bg: rgba(255, 255, 255, 0.92);
-  --glass-popover-bg: rgba(252, 252, 254, 0.84);
+  --glass-sidebar-bg: rgba(242, 242, 246, 0.88);
+  --glass-pill-bg: rgba(255, 255, 255, 0.82);
+  --glass-pill-hover-bg: rgba(255, 255, 255, 0.93);
+  --glass-popover-bg: rgba(252, 252, 254, 0.86);
   --glass-tabbar-bg: rgba(250, 250, 252, 0.84);
-  --glass-specular-top: rgba(255, 255, 255, 0.92);
-  --glass-specular-edge: rgba(255, 255, 255, 0.65);
-  --glass-outer-ring: rgba(0, 0, 0, 0.075);
+  --glass-specular-top: rgba(255, 255, 255, 0.96);
+  --glass-specular-edge: rgba(255, 255, 255, 0.68);
+  --glass-outer-ring: rgba(0, 0, 0, 0.08);
+  --glass-divider: rgba(0, 0, 0, 0.08);
   --glass-sidebar-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.03),
-    0 12px 34px rgba(0, 0, 0, 0.075);
+    0 0.5px 1px rgba(0, 0, 0, 0.04),
+    0 8px 24px -4px rgba(0, 0, 0, 0.065),
+    0 20px 44px -12px rgba(0, 0, 0, 0.06);
   --glass-pill-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 4px 16px rgba(0, 0, 0, 0.065);
+    0 0.5px 1.5px rgba(0, 0, 0, 0.045),
+    0 4px 14px -2px rgba(0, 0, 0, 0.065);
   --glass-popover-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.05),
-    0 16px 40px rgba(0, 0, 0, 0.14);
+    0 2px 6px rgba(0, 0, 0, 0.055),
+    0 18px 44px -8px rgba(0, 0, 0, 0.15);
 
   /* Opaque Fallbacks (Reduced Transparency / unsupported backdrop-filter) */
   --glass-opaque-sidebar: #f3f3f6;
@@ -62,8 +78,9 @@
   --glass-opaque-popover: #ffffff;
   --glass-opaque-tabbar: #f5f5f7;
 
-  --cover-ring: rgba(0, 0, 0, 0.08);
-  --scrollbar-thumb: rgba(0, 0, 0, 0.18);
+  --cover-ring: rgba(0, 0, 0, 0.085);
+  --cover-specular: rgba(255, 255, 255, 0.42);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.17);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.34);
   color-scheme: light;
 }
@@ -71,21 +88,24 @@
 .dark {
   /* Core Neutral Surfaces (Dark — macOS Tahoe elevated charcoal, never pure black) */
   --bg-canvas: #1c1c1e;
-  --bg-sidebar: #252528;
-  --bg-surface: #252527;
+  --bg-sidebar: #242428;
+  --bg-surface: #252528;
+  --bg-elevated: #2c2c30;
+  --bg-inset: #171719;
   --bg-subtle: #2e2e32;
-  --bg-hover: rgba(255, 255, 255, 0.075);
+  --bg-hover: rgba(255, 255, 255, 0.072);
   --bg-active: rgba(10, 132, 255, 0.2);
 
-  /* Native macOS Split-View Sidebar Tokens (Dark — Apple Music / Finder) */
-  --sidebar-surface: rgba(35, 35, 38, 0.92);
+  /* Native macOS Tahoe Floating Sidebar Tokens (Dark) */
+  --sidebar-surface: rgba(37, 37, 41, 0.84);
   --sidebar-divider: rgba(255, 255, 255, 0.075);
   --sidebar-item-hover: rgba(255, 255, 255, 0.055);
   --sidebar-item-active: rgba(255, 255, 255, 0.115);
+  --sidebar-item-active-specular: rgba(255, 255, 255, 0.14);
 
   /* Hairlines & Separators */
-  --border-hairline: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-hairline: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.175);
   --separator: #414145;
 
   /* Typography (WCAG AA >= 4.5:1 verified on canvas and sidebar) */
@@ -100,24 +120,37 @@
   --danger: #ff453a;
   --favorite: #0a84ff;
 
+  /* Optical Elevation Shadows (Dark — crisp rim separation + deep soft ambient spread) */
+  --shadow-optical-sm:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 4px 12px -4px rgba(0, 0, 0, 0.34);
+  --shadow-optical-md:
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    0 12px 28px -8px rgba(0, 0, 0, 0.48);
+  --shadow-optical-lg:
+    0 4px 12px rgba(0, 0, 0, 0.42),
+    0 24px 56px -12px rgba(0, 0, 0, 0.64);
+
   /* macOS Tahoe Liquid Glass Tokens (Dark) */
-  --glass-sidebar-bg: rgba(40, 40, 44, 0.78);
-  --glass-pill-bg: rgba(44, 44, 49, 0.84);
-  --glass-pill-hover-bg: rgba(58, 58, 64, 0.92);
-  --glass-popover-bg: rgba(42, 42, 46, 0.88);
+  --glass-sidebar-bg: rgba(38, 38, 43, 0.78);
+  --glass-pill-bg: rgba(44, 44, 50, 0.8);
+  --glass-pill-hover-bg: rgba(58, 58, 65, 0.9);
+  --glass-popover-bg: rgba(40, 40, 45, 0.88);
   --glass-tabbar-bg: rgba(36, 36, 40, 0.88);
-  --glass-specular-top: rgba(255, 255, 255, 0.17);
-  --glass-specular-edge: rgba(255, 255, 255, 0.09);
-  --glass-outer-ring: rgba(255, 255, 255, 0.11);
+  --glass-specular-top: rgba(255, 255, 255, 0.175);
+  --glass-specular-edge: rgba(255, 255, 255, 0.085);
+  --glass-outer-ring: rgba(255, 255, 255, 0.115);
+  --glass-divider: rgba(255, 255, 255, 0.11);
   --glass-sidebar-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.28),
-    0 18px 44px rgba(0, 0, 0, 0.36);
+    0 1px 3px rgba(0, 0, 0, 0.32),
+    0 14px 36px -6px rgba(0, 0, 0, 0.42),
+    0 24px 52px -16px rgba(0, 0, 0, 0.36);
   --glass-pill-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.26),
-    0 6px 20px rgba(0, 0, 0, 0.32);
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 6px 20px -4px rgba(0, 0, 0, 0.36);
   --glass-popover-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.34),
-    0 20px 50px rgba(0, 0, 0, 0.56);
+    0 4px 12px rgba(0, 0, 0, 0.36),
+    0 22px 54px -8px rgba(0, 0, 0, 0.58);
 
   /* Opaque Fallbacks */
   --glass-opaque-sidebar: #252528;
@@ -125,7 +158,8 @@
   --glass-opaque-popover: #27272a;
   --glass-opaque-tabbar: #252528;
 
-  --cover-ring: rgba(255, 255, 255, 0.11);
+  --cover-ring: rgba(255, 255, 255, 0.12);
+  --cover-specular: rgba(255, 255, 255, 0.14);
   --scrollbar-thumb: rgba(255, 255, 255, 0.19);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36);
   color-scheme: dark;
@@ -140,19 +174,24 @@
   --bg-canvas: #f8f9fb;
   --bg-sidebar: #eff1f5;
   --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-inset: #eef0f5;
   --bg-subtle: #ebedf2;
-  --sidebar-surface: rgba(239, 241, 245, 0.92);
+  --sidebar-surface: rgba(239, 241, 245, 0.86);
+  --glass-sidebar-bg: rgba(240, 242, 247, 0.82);
 }
 
 .dark[data-surface-theme='midnight'] {
   --bg-canvas: #141518;
   --bg-sidebar: #1c1d21;
   --bg-surface: #1e1f24;
+  --bg-elevated: #25262c;
+  --bg-inset: #101114;
   --bg-subtle: #27282e;
-  --sidebar-surface: rgba(26, 27, 32, 0.94);
+  --sidebar-surface: rgba(26, 27, 32, 0.86);
   --glass-sidebar-bg: rgba(28, 29, 34, 0.78);
-  --glass-pill-bg: rgba(34, 35, 41, 0.76);
-  --glass-popover-bg: rgba(30, 31, 36, 0.86);
+  --glass-pill-bg: rgba(34, 35, 41, 0.78);
+  --glass-popover-bg: rgba(30, 31, 36, 0.88);
   --glass-opaque-sidebar: #1c1d21;
   --glass-opaque-pill: #23242a;
   --glass-opaque-popover: #1f2025;
@@ -162,19 +201,24 @@
   --bg-canvas: #f7f9fb;
   --bg-sidebar: #edf1f6;
   --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-inset: #ecf0f5;
   --bg-subtle: #e7edf4;
-  --sidebar-surface: rgba(237, 241, 246, 0.92);
+  --sidebar-surface: rgba(237, 241, 246, 0.86);
+  --glass-sidebar-bg: rgba(238, 242, 248, 0.82);
 }
 
 .dark[data-surface-theme='nord'] {
   --bg-canvas: #1e232c;
   --bg-sidebar: #252b36;
   --bg-surface: #272e3a;
+  --bg-elevated: #2f3745;
+  --bg-inset: #181c24;
   --bg-subtle: #303846;
-  --sidebar-surface: rgba(35, 41, 52, 0.94);
-  --glass-sidebar-bg: rgba(37, 43, 54, 0.76);
-  --glass-pill-bg: rgba(44, 51, 64, 0.74);
-  --glass-popover-bg: rgba(39, 46, 58, 0.84);
+  --sidebar-surface: rgba(35, 41, 52, 0.86);
+  --glass-sidebar-bg: rgba(37, 43, 54, 0.78);
+  --glass-pill-bg: rgba(44, 51, 64, 0.76);
+  --glass-popover-bg: rgba(39, 46, 58, 0.86);
   --glass-opaque-sidebar: #252b36;
   --glass-opaque-pill: #2c3340;
   --glass-opaque-popover: #272e3a;
@@ -184,19 +228,24 @@
   --bg-canvas: #faf9f7;
   --bg-sidebar: #f2f0ec;
   --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-inset: #f1efe9;
   --bg-subtle: #ece9e3;
-  --sidebar-surface: rgba(242, 240, 236, 0.92);
+  --sidebar-surface: rgba(242, 240, 236, 0.86);
+  --glass-sidebar-bg: rgba(244, 242, 238, 0.82);
 }
 
 .dark[data-surface-theme='stone'] {
   --bg-canvas: #1d1c1a;
   --bg-sidebar: #262522;
   --bg-surface: #282623;
+  --bg-elevated: #302e2a;
+  --bg-inset: #171614;
   --bg-subtle: #32302c;
-  --sidebar-surface: rgba(37, 35, 32, 0.94);
-  --glass-sidebar-bg: rgba(40, 38, 35, 0.76);
-  --glass-pill-bg: rgba(48, 46, 42, 0.74);
-  --glass-popover-bg: rgba(42, 40, 37, 0.84);
+  --sidebar-surface: rgba(37, 35, 32, 0.86);
+  --glass-sidebar-bg: rgba(40, 38, 35, 0.78);
+  --glass-pill-bg: rgba(48, 46, 42, 0.76);
+  --glass-popover-bg: rgba(42, 40, 37, 0.86);
   --glass-opaque-sidebar: #262522;
   --glass-opaque-pill: #2f2d29;
   --glass-opaque-popover: #282623;
@@ -365,7 +414,57 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
    Game covers, cards, notes, and main content stay 100% sharp and unblurred.
    ========================================================================== */
 
-/* Integrated macOS Split-View Source-List Sidebar (Apple Music / Finder / Apple TV) */
+/* macOS Tahoe Floating Inset Liquid Glass Sidebar (Apple Music / Apple TV / Finder 26) */
+.replay-tahoe-sidebar {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.3) 0%,
+      rgba(255, 255, 255, 0.08) 26%,
+      rgba(255, 255, 255, 0) 100%
+    ),
+    var(--glass-sidebar-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--glass-outer-ring);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular-top),
+    inset 0 0 0 0.5px var(--glass-specular-edge),
+    var(--glass-sidebar-shadow);
+  contain: layout style;
+}
+
+.dark .replay-tahoe-sidebar {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.065) 0%,
+      rgba(255, 255, 255, 0.015) 26%,
+      rgba(0, 0, 0, 0.04) 100%
+    ),
+    var(--glass-sidebar-bg);
+}
+
+/* Soft top/bottom optical feather inside floating Tahoe sidebar scroll list */
+.replay-sidebar-scroll-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 10px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 10px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+}
+
+/* Integrated macOS Split-View Source-List Sidebar (compatibility token) */
 .replay-macos-sidebar {
   background-color: var(--sidebar-surface);
   -webkit-backdrop-filter: blur(24px) saturate(150%);
@@ -377,8 +476,8 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
 /* Legacy Floating Inset Liquid Glass Sidebar token retained for compatibility */
 .replay-glass-sidebar-panel {
   background-color: var(--glass-sidebar-bg);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
-  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: blur(18px) saturate(175%);
   border: 1px solid var(--glass-outer-ring);
   box-shadow:
     inset 0 1px 0 var(--glass-specular-top),
@@ -387,24 +486,51 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
   contain: layout style;
 }
 
-/* Floating Liquid Glass Toolbar Capsule (Finder / Apple Music Tahoe) */
-.replay-glass-pill {
-  background-color: var(--glass-pill-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(165%);
-  backdrop-filter: blur(14px) saturate(165%);
+/* Floating Liquid Glass Toolbar Capsule & Unified Control Island (Finder / Apple Music Tahoe) */
+.replay-glass-pill,
+.replay-glass-cluster {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.62) 0%,
+      rgba(255, 255, 255, 0.14) 100%
+    ),
+    var(--glass-pill-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid var(--glass-outer-ring);
   box-shadow:
     inset 0 1px 0 var(--glass-specular-top),
+    inset 0 0 0 0.5px var(--glass-specular-edge),
     var(--glass-pill-shadow);
 }
 
+.dark .replay-glass-pill,
+.dark .replay-glass-cluster {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.085) 0%,
+      rgba(255, 255, 255, 0.015) 52%,
+      rgba(0, 0, 0, 0.05) 100%
+    ),
+    var(--glass-pill-bg);
+}
+
 .replay-glass-pill-interactive {
-  background-color: var(--glass-pill-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(165%);
-  backdrop-filter: blur(14px) saturate(165%);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.62) 0%,
+      rgba(255, 255, 255, 0.14) 100%
+    ),
+    var(--glass-pill-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid var(--glass-outer-ring);
   box-shadow:
     inset 0 1px 0 var(--glass-specular-top),
+    inset 0 0 0 0.5px var(--glass-specular-edge),
     var(--glass-pill-shadow);
   transition:
     background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
@@ -413,9 +539,21 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
     box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+.dark .replay-glass-pill-interactive {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.085) 0%,
+      rgba(255, 255, 255, 0.015) 52%,
+      rgba(0, 0, 0, 0.05) 100%
+    ),
+    var(--glass-pill-bg);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .replay-glass-pill-interactive:hover {
     background-color: var(--glass-pill-hover-bg);
+    border-color: var(--border-strong);
   }
 }
 
@@ -438,25 +576,25 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
 .replay-scroll-edge-blur {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--bg-canvas) 94%, transparent) 0%,
-    color-mix(in srgb, var(--bg-canvas) 76%, transparent) 44%,
-    color-mix(in srgb, var(--bg-canvas) 28%, transparent) 78%,
+    color-mix(in srgb, var(--bg-canvas) 96%, transparent) 0%,
+    color-mix(in srgb, var(--bg-canvas) 84%, transparent) 46%,
+    color-mix(in srgb, var(--bg-canvas) 36%, transparent) 78%,
     transparent 100%
   );
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
-  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  backdrop-filter: blur(20px) saturate(165%);
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 0.92) 48%,
-    rgba(0, 0, 0, 0.36) 78%,
+    rgba(0, 0, 0, 0.96) 54%,
+    rgba(0, 0, 0, 0.42) 82%,
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 0.92) 48%,
-    rgba(0, 0, 0, 0.36) 78%,
+    rgba(0, 0, 0, 0.96) 54%,
+    rgba(0, 0, 0, 0.42) 82%,
     transparent 100%
   );
   -webkit-mask-repeat: no-repeat;
@@ -592,15 +730,91 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
 /* Museum-grade optical cover art framing (zero blur on art, layered gallery elevation + top specular rim) */
 .replay-cover-frame {
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.08),
-    0 6px 18px -5px rgba(0, 0, 0, 0.14);
-  transition: box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1);
+    0 1px 2px rgba(0, 0, 0, 0.07),
+    0 6px 18px -6px rgba(0, 0, 0, 0.14);
+  transition:
+    box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .dark .replay-cover-frame {
   box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.36),
-    0 12px 26px -8px rgba(0, 0, 0, 0.54);
+    0 1.5px 4px rgba(0, 0, 0, 0.34),
+    0 12px 28px -8px rgba(0, 0, 0, 0.56);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .replay-cover-frame {
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.09),
+      0 14px 32px -8px rgba(0, 0, 0, 0.2);
+  }
+
+  .dark .group:hover .replay-cover-frame {
+    box-shadow:
+      0 3px 8px rgba(0, 0, 0, 0.44),
+      0 18px 40px -10px rgba(0, 0, 0, 0.7);
+  }
+}
+
+/* Apple Music / Finder inset hairline list divider aligned right of cover artwork */
+.replay-list-row-divider {
+  position: relative;
+}
+
+.replay-list-row-divider::after {
+  content: '';
+  position: absolute;
+  left: 64px;
+  right: 12px;
+  bottom: 0;
+  height: 1px;
+  background-color: var(--border-hairline);
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.replay-list-row-divider:last-child::after,
+.replay-list-row-divider:hover::after {
+  opacity: 0;
+}
+
+/* Calm Apple-style neutral shimmer skeleton (honors prefers-reduced-motion) */
+@keyframes replay-shimmer {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -180% 0;
+  }
+}
+
+.replay-skeleton-shimmer {
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.5) 48%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: replay-shimmer 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .replay-skeleton-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.075) 48%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay-skeleton-shimmer {
+    animation: none;
+    background-image: none;
+  }
 }
 
 /* Architectural macOS Inspector & Bento Metrics Strip (single calm elevation, hairline top specular) */
@@ -653,13 +867,15 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
 
 /* Opaque fallbacks when backdrop-filter is unsupported */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .replay-tahoe-sidebar,
   .replay-macos-sidebar,
   .replay-glass-sidebar-panel {
-    background-color: var(--glass-opaque-sidebar);
+    background: var(--glass-opaque-sidebar);
   }
   .replay-glass-pill,
+  .replay-glass-cluster,
   .replay-glass-pill-interactive {
-    background-color: var(--glass-opaque-pill);
+    background: var(--glass-opaque-pill);
   }
   .replay-glass-popover,
   .liquid-glass-elevated {
@@ -672,6 +888,14 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
 }
 
 /* Explicit User Accessibility Toggle: Reduce Transparency */
+html[data-reduce-transparency='true'] .replay-tahoe-sidebar {
+  background: var(--glass-opaque-sidebar);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
 html[data-reduce-transparency='true'] .replay-macos-sidebar {
   background-color: var(--glass-opaque-sidebar);
   -webkit-backdrop-filter: none;
@@ -687,8 +911,9 @@ html[data-reduce-transparency='true'] .replay-glass-sidebar-panel {
 }
 
 html[data-reduce-transparency='true'] .replay-glass-pill,
+html[data-reduce-transparency='true'] .replay-glass-cluster,
 html[data-reduce-transparency='true'] .replay-glass-pill-interactive {
-  background-color: var(--glass-opaque-pill);
+  background: var(--glass-opaque-pill);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: var(--border-strong);
@@ -714,6 +939,13 @@ html[data-reduce-transparency='true'] .replay-ios-tabbar {
 
 /* Native System Accessibility: Reduce Transparency */
 @media (prefers-reduced-transparency: reduce) {
+  .replay-tahoe-sidebar {
+    background: var(--glass-opaque-sidebar);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--border-strong);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  }
   .replay-macos-sidebar {
     background-color: var(--glass-opaque-sidebar);
     -webkit-backdrop-filter: none;
@@ -727,8 +959,9 @@ html[data-reduce-transparency='true'] .replay-ios-tabbar {
     border-color: var(--border-strong);
   }
   .replay-glass-pill,
+  .replay-glass-cluster,
   .replay-glass-pill-interactive {
-    background-color: var(--glass-opaque-pill);
+    background: var(--glass-opaque-pill);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     border-color: var(--border-strong);
@@ -780,15 +1013,17 @@ html[data-reduce-transparency='true'] .replay-ios-tabbar {
     --accent-hover: #64b0ff;
   }
 
+  .replay-tahoe-sidebar,
   .replay-glass-sidebar-panel {
-    background-color: var(--glass-opaque-sidebar);
+    background: var(--glass-opaque-sidebar);
   }
   .replay-glass-pill,
+  .replay-glass-cluster,
   .replay-glass-pill-interactive {
-    background-color: var(--glass-opaque-pill);
+    background: var(--glass-opaque-pill);
   }
   .replay-glass-popover {
-    background-color: var(--glass-opaque-popover);
+    background: var(--glass-opaque-popover);
   }
 }
 

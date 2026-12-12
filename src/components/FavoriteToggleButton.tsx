@@ -152,17 +152,17 @@ export function FavoriteToggleButton({
         className={cn(
           'replay-tv-secondary-action absolute right-0.5 top-0.5 sm:right-2 sm:top-2 inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
           isFavorite
-            ? 'opacity-100'
-            : 'opacity-85 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100',
+            ? 'opacity-95 hover:opacity-100'
+            : 'opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100',
           className
         )}
       >
         <span
           className={cn(
-            'inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition-colors duration-150',
+            'inline-flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition-[background-color,box-shadow] duration-150',
             isFavorite
-              ? 'bg-[var(--accent)] ring-1 ring-inset ring-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_rgba(0,113,227,0.4)]'
-              : 'bg-black/48 ring-1 ring-inset ring-white/24 shadow-[0_4px_14px_rgba(0,0,0,0.3)] hover:bg-black/64'
+              ? 'bg-black/46 ring-1 ring-inset ring-white/24 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_3px_10px_rgba(0,0,0,0.34)] hover:bg-black/62'
+              : 'bg-black/42 ring-1 ring-inset ring-white/20 shadow-[0_3px_10px_rgba(0,0,0,0.28)] hover:bg-black/62'
           )}
         >
           {heartElement}

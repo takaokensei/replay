@@ -81,6 +81,7 @@ export interface StorageLike {
 
 const PREFS_STORAGE_KEY = 'replay:player-prefs:v1';
 const RESUME_STORAGE_KEY = 'replay:player-resume:v1';
+export const EPISODE_RESUME_CHANGE_EVENT = 'replay:episode-resume-changed';
 const MAX_RESUME_ENTRIES = 120;
 const MIN_RESUME_SECONDS = 8;
 const COMPLETION_RATIO_THRESHOLD = 0.92;
@@ -312,7 +313,8 @@ function readResumeMap(
 
 function writeResumeMap(
   map: Record<string, EpisodeResumeEntry>,
-  storage?: StorageLike | null
+  storage?: StorageLike | null,
+  notify = true
 ): void {
   const store = getBrowserStorage(storage);
   if (!store) return;
@@ -324,6 +326,9 @@ function writeResumeMap(
 
   try {
     store.setItem(RESUME_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    if (notify && storage === undefined && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(EPISODE_RESUME_CHANGE_EVENT));
+    }
   } catch {
     // Ignore storage quota errors
   }
@@ -333,6 +338,13 @@ export function loadAllEpisodeResumes(
   storage?: StorageLike | null
 ): Record<string, EpisodeResumeEntry> {
   return readResumeMap(storage);
+}
+
+export function replaceAllEpisodeResumes(
+  map: Record<string, EpisodeResumeEntry>,
+  storage?: StorageLike | null
+): void {
+  writeResumeMap(map, storage, false);
 }
 
 export function loadEpisodeResume(

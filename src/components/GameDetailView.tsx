@@ -1179,12 +1179,12 @@ export function GameDetailView({
                       data-testid="game-start-session-button"
                       aria-pressed={activeSessionGameId === game.id}
                       className={cn(
-                        'h-11 sm:h-10 rounded-full px-4 text-[13px] font-medium whitespace-nowrap',
+                        'h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium whitespace-nowrap',
                         activeSessionGameId === game.id &&
                           'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
                       )}
                     >
-                      <Timer className="h-3.5 w-3.5" strokeWidth={2} />
+                      <Timer className="h-3.5 w-3.5" strokeWidth={1.9} />
                       <span>
                         {activeSessionGameId === game.id
                           ? locale === 'pt-BR'
@@ -1207,9 +1207,9 @@ export function GameDetailView({
                     onClick={() => setLauncherPanelOpen((prev) => !prev)}
                     data-testid="game-launcher-config-button"
                     aria-expanded={launcherPanelOpen}
-                    className="h-11 sm:h-10 rounded-full px-4 text-[13px] font-medium"
+                    className="h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                     <span>
                       {launchConfig
                         ? LAUNCHER_PROVIDER_LABELS[launchConfig.provider]
@@ -1227,7 +1227,7 @@ export function GameDetailView({
                         ? 'Abrir galeria de wallpapers'
                         : 'Open wallpaper gallery'
                     }
-                    className="h-11 sm:h-10 rounded-full px-3.5 text-[13px] font-medium"
+                    className="h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium"
                   >
                     <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                     <span>Wallpapers</span>
@@ -1252,7 +1252,7 @@ export function GameDetailView({
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[13px] font-semibold text-[var(--text-primary)]">
                         {locale === 'pt-BR'
-                          ? 'Configuração do Launcher (estilo Playnite)'
+                          ? 'Configuração do Launcher'
                           : 'Game Launcher Configuration'}
                       </p>
                       <button

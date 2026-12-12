@@ -33,6 +33,10 @@
           "type": "object",
           "description": "Map of profileId to indexed Google Drive root folder snapshot."
         },
+        "episodeResumes": {
+          "type": "object",
+          "description": "Bounded map (up to 80 entries) of episode resume keys to { positionSeconds, durationSeconds, updatedAt } for cross-device Cinema Player resumption."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

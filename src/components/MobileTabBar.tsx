@@ -44,10 +44,10 @@ export function MobileTabBar({
       {/* Soft scroll edge dissolve beneath floating iOS 26 Liquid Glass capsule */}
       <div
         aria-hidden="true"
-        className="replay-ios-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 h-[92px]"
+        className="replay-ios-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 h-[78px]"
       />
 
-      <div className="relative mx-auto w-full max-w-[428px] px-3.5 pb-[max(10px,env(safe-area-inset-bottom,0px))]">
+      <div className="relative mx-auto w-full max-w-[420px] px-3.5 pb-[max(8px,env(safe-area-inset-bottom,0px))]">
         <nav
           aria-label={t.sidebar.navLabel}
           data-testid="mobile-tab-bar"
@@ -65,7 +65,7 @@ export function MobileTabBar({
                   onClick={() => onSelectCollection(tab.id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'relative flex min-h-[48px] flex-col items-center justify-center gap-[3px] rounded-full px-1 py-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                    'relative flex min-h-[44px] flex-col items-center justify-center gap-[2px] rounded-full px-1 py-1 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                     isActive
                       ? 'text-[var(--accent)]'
                       : 'text-[var(--text-secondary)]'

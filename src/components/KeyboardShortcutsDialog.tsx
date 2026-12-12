@@ -34,6 +34,7 @@ export function KeyboardShortcutsDialog({
 
   const spotlightKey = formatPlatformShortcut({ key: 'K', mod: true });
   const sidebarKey = formatPlatformShortcut({ key: '\\', mod: true });
+  const settingsKey = formatPlatformShortcut({ key: ',', mod: true });
   const profileKey = formatPlatformShortcut({
     key: 'P',
     mod: true,
@@ -50,12 +51,14 @@ export function KeyboardShortcutsDialog({
             { keys: ['1'], label: 'Alternar para Jogos' },
             { keys: ['2'], label: 'Alternar para Animes' },
             { keys: [sidebarKey], label: 'Recolher ou expandir barra lateral' },
+            { keys: ['Space'], label: 'Visualização rápida (card focado)' },
           ],
         },
         {
-          title: 'Biblioteca e conta',
+          title: 'Biblioteca e ajustes',
           items: [
             { keys: ['N'], label: 'Adicionar novo título' },
+            { keys: [settingsKey], label: 'Abrir Ajustes do REPLAY' },
             { keys: [profileKey], label: 'Trocar de perfil' },
             { keys: ['?'], label: 'Mostrar ou ocultar este guia' },
             { keys: ['Esc'], label: 'Voltar ou fechar painel aberto' },
@@ -72,12 +75,14 @@ export function KeyboardShortcutsDialog({
               { keys: ['1'], label: 'ゲームタブに切り替え' },
               { keys: ['2'], label: 'アニメタブに切り替え' },
               { keys: [sidebarKey], label: 'サイドバーを切り替え' },
+              { keys: ['Space'], label: 'クイックルック（選択中）' },
             ],
           },
           {
-            title: 'ライブラリとアカウント',
+            title: 'ライブラリと設定',
             items: [
               { keys: ['N'], label: '新しい作品を追加' },
+              { keys: [settingsKey], label: 'REPLAY の設定を開く' },
               { keys: [profileKey], label: 'プロフィールを切り替え' },
               { keys: ['?'], label: 'ショートカット一覧を表示' },
               { keys: ['Esc'], label: '戻る / パネルを閉じる' },
@@ -93,12 +98,14 @@ export function KeyboardShortcutsDialog({
               { keys: ['1'], label: 'Switch to Games' },
               { keys: ['2'], label: 'Switch to Anime' },
               { keys: [sidebarKey], label: 'Toggle sidebar' },
+              { keys: ['Space'], label: 'Quick Look (focused title)' },
             ],
           },
           {
-            title: 'Library & Account',
+            title: 'Library & Settings',
             items: [
               { keys: ['N'], label: 'Add new title' },
+              { keys: [settingsKey], label: 'Open REPLAY Settings' },
               { keys: [profileKey], label: 'Switch profile' },
               { keys: ['?'], label: 'Show or hide shortcuts' },
               { keys: ['Esc'], label: 'Go back or close sheet' },
