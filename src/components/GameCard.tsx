@@ -16,6 +16,7 @@ import {
   Sparkles,
   Star,
   Tag,
+  Timer,
   Trash2,
   Unlink,
 } from 'lucide-react';
@@ -75,6 +76,7 @@ interface GameCardProps {
   onUpdate?: (gameId: number, patch: Partial<GameFormInput>) => Promise<GameItem | null> | void;
   onQuickProgress?: (game: GameItem) => void;
   onSetEpisodeProgress?: (game: GameItem, targetEpisodes: number) => void;
+  onStartSession?: (game: GameItem) => void;
   onRequestDelete?: (game: GameItem) => void;
   onFilterPlatform?: (platform: string) => void;
   onFilterGenre?: (genre: string) => void;
@@ -99,6 +101,7 @@ export const GameCard = memo(function GameCard({
   onUpdate,
   onQuickProgress,
   onSetEpisodeProgress,
+  onStartSession,
   onRequestDelete,
   onFilterPlatform,
   onFilterGenre,
@@ -622,6 +625,14 @@ export const GameCard = memo(function GameCard({
                 {isAnime ? t.media.addOneEpisode : t.gameActions.addOneHour}
               </span>
             </ContextMenuItem>
+            {!isAnime && onStartSession && (
+              <ContextMenuItem onSelect={() => onStartSession(game)}>
+                <Timer className="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.85} />
+                <span>
+                  {isPt ? 'Iniciar sessão de jogo' : 'Start Play Session'}
+                </span>
+              </ContextMenuItem>
+            )}
           </>
         )}
 

@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -134,6 +135,8 @@ interface GameDetailViewProps {
     gameId: number,
     patch: Partial<GameFormInput>
   ) => Promise<GameItem | null>;
+  activeSessionGameId?: number | null;
+  onStartSession?: (game: GameItem) => void;
   onEdit?: () => void;
   onRequestDelete?: () => void;
 }
@@ -156,6 +159,8 @@ export function GameDetailView({
   onToggleFavoriteCharacter,
   onApplyProfileWallpaper,
   onUpdate,
+  activeSessionGameId = null,
+  onStartSession,
   onEdit,
   onRequestDelete,
 }: GameDetailViewProps) {
@@ -1165,6 +1170,36 @@ export function GameDetailView({
                     <Play className="h-4 w-4 fill-current" />
                     <span>{locale === 'pt-BR' ? 'Jogar' : 'Play'}</span>
                   </Button>
+
+                  {onStartSession && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => onStartSession(game)}
+                      data-testid="game-start-session-button"
+                      aria-pressed={activeSessionGameId === game.id}
+                      className={cn(
+                        'h-11 sm:h-10 rounded-full px-4 text-[13px] font-medium whitespace-nowrap',
+                        activeSessionGameId === game.id &&
+                          'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                      )}
+                    >
+                      <Timer className="h-3.5 w-3.5" strokeWidth={2} />
+                      <span>
+                        {activeSessionGameId === game.id
+                          ? locale === 'pt-BR'
+                            ? 'Sessão ativa'
+                            : locale === 'ja'
+                              ? '計測中'
+                              : 'Session Active'
+                          : locale === 'pt-BR'
+                            ? 'Iniciar sessão'
+                            : locale === 'ja'
+                              ? 'セッション開始'
+                              : 'Start Session'}
+                      </span>
+                    </Button>
+                  )}
 
                   <Button
                     type="button"

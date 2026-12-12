@@ -59,8 +59,21 @@ import { CustomCollectionPickerDialog } from '@/src/components/CustomCollectionP
 import { OfflineIndicator } from '@/src/components/OfflineIndicator';
 import { OnboardingWizard } from '@/src/components/OnboardingWizard';
 import { SpotlightPalette } from '@/src/components/SpotlightPalette';
+import { KeyboardShortcutsDialog } from '@/src/components/KeyboardShortcutsDialog';
+import { LiveSessionCapsule } from '@/src/components/LiveSessionCapsule';
 import { UpdateDialog } from '@/src/components/UpdateDialog';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
+import {
+  buildLoggedGameSession,
+  getElapsedSessionMs,
+  isSessionRunning,
+  loadLivePlaySession,
+  pausePlaySession,
+  resumePlaySession,
+  saveLivePlaySession,
+  startPlaySession,
+  type LivePlaySession,
+} from '@/src/lib/session-timer';
 import {
   buildPlayerPrefsPatchFromOnboarding,
   loadOnboardingState,
@@ -117,6 +130,8 @@ import {
   getItemMediaType,
   pickSmartWatchRecommendation,
   type AnimeCatalogSearchResult,
+  type CatalogGameDetails,
+  type CatalogSearchResult,
   type GameFormInput,
   type GameItem,
   type GameStatus,
@@ -486,6 +501,10 @@ function ReplayShell() {
   const [visualStudioTab, setVisualStudioTab] =
     useState<VisualStudioTab>('wallpaper');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [liveSession, setLiveSession] = useState<LivePlaySession | null>(() =>
+    loadLivePlaySession()
+  );
   const [aiCuratorOpen, setAiCuratorOpen] = useState(false);
   const smartPickSeedRef = useRef(0);
   const toastCounterRef = useRef(0);
@@ -975,14 +994,33 @@ function ReplayShell() {
         target instanceof HTMLTextAreaElement ||
         target?.isContentEditable;
 
-      if (
-        e.key === '/' &&
-        !isEditable &&
-        !formOpen &&
-        !importExportOpen &&
-        !spotlightOpen &&
-        !profileHubOpen
-      ) {
+      const modalBlocked =
+        formOpen ||
+        importExportOpen ||
+        spotlightOpen ||
+        profileHubOpen ||
+        shortcutsOpen;
+
+      if (e.key === '?' && !isEditable && !formOpen && !importExportOpen && !spotlightOpen && !profileHubOpen) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape' && !isEditable && !modalBlocked) {
+        if (selectedGameId !== null) {
+          e.preventDefault();
+          setSelectedGameId(null);
+          return;
+        }
+        if (profileOpen) {
+          e.preventDefault();
+          setProfileOpen(false);
+          return;
+        }
+      }
+
+      if (e.key === '/' && !isEditable && !modalBlocked) {
         e.preventDefault();
         if (selectedGameId !== null || profileOpen) {
           setSpotlightOpen(true);
@@ -990,6 +1028,31 @@ function ReplayShell() {
           window.requestAnimationFrame(() => {
             searchInputRef.current?.focus();
           });
+        }
+        return;
+      }
+
+      if (!isEditable && !modalBlocked && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === '1') {
+          e.preventDefault();
+          setActiveMediaType('game');
+          setSelectedGameId(null);
+          setProfileOpen(false);
+          return;
+        }
+        if (e.key === '2') {
+          e.preventDefault();
+          setActiveMediaType('anime');
+          setSelectedGameId(null);
+          setProfileOpen(false);
+          return;
+        }
+        if (e.key.toLowerCase() === 'n') {
+          e.preventDefault();
+          setEditingGame(null);
+          setFormPreset(null);
+          setFormOpen(true);
+          return;
         }
       }
     };
@@ -1000,6 +1063,7 @@ function ReplayShell() {
     importExportOpen,
     spotlightOpen,
     profileHubOpen,
+    shortcutsOpen,
     selectedGameId,
     profileOpen,
   ]);
@@ -1528,6 +1592,122 @@ function ReplayShell() {
       );
     },
     [addGame, isPt, showToast]
+  );
+
+  const handleAddOnlineGameFromSpotlight = useCallback(
+    async (result: CatalogSearchResult) => {
+      let details: CatalogGameDetails | null = null;
+      try {
+        const res = await fetch(
+          buildApiUrl(`/api/catalog/details?appId=${result.appId}`)
+        );
+        if (res.ok) {
+          details = (await res.json()) as CatalogGameDetails;
+        }
+      } catch {
+        // Fallback cleanly to basic Steam search payload
+      }
+      const created = await addGame({
+        mediaType: 'game',
+        title: details?.title || result.title,
+        developer: details?.developer || 'Steam',
+        platform: 'PC',
+        genre: details?.genre || 'Action',
+        releaseYear: details?.releaseYear || new Date().getFullYear(),
+        status: 'wishlist',
+        rating: null,
+        hoursPlayed: 0,
+        isFavorite: false,
+        coverUrl: details?.coverUrl || result.coverUrl || result.fallbackCoverUrl,
+        accentTone: 'slate',
+        summary: details?.summary || '',
+        notes: '',
+      });
+      setActiveMediaType('game');
+      setProfileOpen(false);
+      setIsDetailExiting(false);
+      setSelectedGameId(created.id);
+      showToast(
+        isPt
+          ? `${created.title} adicionado à sua biblioteca.`
+          : `Added ${created.title} to your library.`
+      );
+    },
+    [addGame, isPt, showToast]
+  );
+
+  const handleStartPlaySession = useCallback(
+    (game: GameItem) => {
+      if (getItemMediaType(game) !== 'game') return;
+      if (liveSession && liveSession.gameId === game.id) {
+        if (!isSessionRunning(liveSession)) {
+          const resumed = resumePlaySession(liveSession);
+          setLiveSession(resumed);
+          saveLivePlaySession(resumed);
+        }
+        return;
+      }
+      const started = startPlaySession(game, activeProfile.id);
+      setLiveSession(started);
+      saveLivePlaySession(started);
+      dismissToast();
+    },
+    [activeProfile.id, dismissToast, liveSession]
+  );
+
+  const handleToggleLiveSessionPause = useCallback(() => {
+    setLiveSession((prev) => {
+      if (!prev) return null;
+      const next = isSessionRunning(prev)
+        ? pausePlaySession(prev)
+        : resumePlaySession(prev);
+      saveLivePlaySession(next);
+      return next;
+    });
+  }, []);
+
+  const handleDiscardLiveSession = useCallback(() => {
+    setLiveSession(null);
+    saveLivePlaySession(null);
+    showToast(isPt ? 'Sessão descartada.' : 'Play session discarded.');
+  }, [isPt, showToast]);
+
+  const handleFinishLiveSession = useCallback(
+    async (options: { hours: number; note: string }) => {
+      if (!liveSession) return;
+      const targetGame = games.find((g) => g.id === liveSession.gameId) ?? null;
+      const elapsedMs = getElapsedSessionMs(liveSession);
+      const { session: loggedSession, addedWholeHours } = buildLoggedGameSession({
+        elapsedMs,
+        overrideHours: options.hours,
+        note: options.note,
+        defaultNote: t.detail.defaultSessionNote,
+      });
+
+      if (targetGame) {
+        const existingSessions = Array.isArray(targetGame.sessions)
+          ? targetGame.sessions
+          : [];
+        const nextTotalHours =
+          addedWholeHours > 0
+            ? Math.min(99999, Math.round(targetGame.hoursPlayed + addedWholeHours))
+            : targetGame.hoursPlayed;
+        await updateGame(targetGame.id, {
+          sessions: [loggedSession, ...existingSessions],
+          hoursPlayed: nextTotalHours,
+        });
+      }
+
+      const loggedTitle = liveSession.gameTitle;
+      setLiveSession(null);
+      saveLivePlaySession(null);
+      showToast(
+        isPt
+          ? `Sessão registrada no Diário de ${loggedTitle} (${loggedSession.hours} h).`
+          : `Logged ${loggedSession.hours} h session for ${loggedTitle}.`
+      );
+    },
+    [games, isPt, liveSession, showToast, t.detail.defaultSessionNote, updateGame]
   );
 
   const handleDeleteProfile = useCallback(
@@ -2283,6 +2463,8 @@ function ReplayShell() {
                   onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
                   onApplyProfileWallpaper={handleApplyProfileWallpaper}
                   onUpdate={updateGame}
+                  activeSessionGameId={liveSession?.gameId ?? null}
+                  onStartSession={handleStartPlaySession}
                   onEdit={() => handleOpenEditGame(selectedGame)}
                   onRequestDelete={() => setDeleteTarget(selectedGame)}
                 />
@@ -3145,6 +3327,9 @@ function ReplayShell() {
                               onUpdate={updateGame}
                               onQuickProgress={handleQuickProgressItem}
                               onSetEpisodeProgress={handleSetEpisodeProgress}
+                              onStartSession={
+                                !isAnimeMedia ? handleStartPlaySession : undefined
+                              }
                               onRequestDelete={handleRequestDeleteItem}
                               onFilterPlatform={handleFilterPlatform}
                               onFilterGenre={handleFilterGenre}
@@ -3699,6 +3884,7 @@ function ReplayShell() {
           theme={theme}
           onSelectHit={handleSelectSearchHit}
           onAddOnlineAnime={handleAddOnlineAnimeFromSpotlight}
+          onAddOnlineGame={handleAddOnlineGameFromSpotlight}
           onOpenSmartRecommendation={handleOpenSmartRecommendation}
           onOpenProfile={handleOpenProfile}
           onOpenVisualStudio={() => {
@@ -3718,6 +3904,7 @@ function ReplayShell() {
             handleOpenNewGameWithPreset({ mediaType });
           }}
           onOpenImportExport={() => setImportExportOpen(true)}
+          onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
           onToggleTheme={() => toggleTheme()}
           onJumpToCollection={(mediaType, collection) => {
             setActiveMediaType(mediaType);
@@ -3725,6 +3912,12 @@ function ReplayShell() {
             setSelectedGameId(null);
             setProfileOpen(false);
           }}
+        />
+
+        {/* macOS Desktop Keyboard Shortcuts Reference Sheet (?) */}
+        <KeyboardShortcutsDialog
+          open={shortcutsOpen}
+          onOpenChange={setShortcutsOpen}
         />
 
         {/* Delete Confirmation Dialog */}
@@ -4018,12 +4211,26 @@ function ReplayShell() {
           onBatchDelete={() => void handleBatchDelete()}
         />
 
+        {/* Floating macOS Tahoe Liquid Glass Live Play Session Capsule */}
+        <LiveSessionCapsule
+          session={liveSession}
+          hasBottomOffset={!selectedGame && !profileOpen}
+          onOpenGame={(gameId) => {
+            const target = games.find((g) => g.id === gameId);
+            if (target) handleSelectGame(target);
+          }}
+          onTogglePause={handleToggleLiveSessionPause}
+          onFinishSession={handleFinishLiveSession}
+          onDiscardSession={handleDiscardLiveSession}
+          onOpenFinishPopover={dismissToast}
+        />
+
         {/* Sonner-style macOS Liquid Glass Undoable Toast */}
         <ActionToast
           toast={appToast}
           closeLabel={t.library.closeNotice}
           onDismiss={dismissToast}
-          elevated={selectedIds.size > 0}
+          elevated={selectedIds.size > 0 || Boolean(liveSession)}
         />
 
         {/* Calm Offline Status Pill (shown only when navigator.onLine === false) */}

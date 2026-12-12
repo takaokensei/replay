@@ -15,6 +15,7 @@ import {
   Gamepad2,
   Heart,
   Image as ImageIcon,
+  Keyboard,
   Loader2,
   Moon,
   Plus,
@@ -30,8 +31,10 @@ import {
 import { buildApiUrl, formatPlatformShortcut } from '@/src/lib/api';
 import { extractMalIdFromExternalId } from '@/src/lib/anime-details-cache';
 import {
+  extractSteamAppId,
   getItemMediaType,
   type AnimeCatalogSearchResult,
+  type CatalogSearchResult,
   type GameItem,
   type MediaType,
 } from '@/src/lib/games-logic';
@@ -66,6 +69,7 @@ interface SpotlightPaletteProps {
   theme: ThemeMode;
   onSelectHit: (hit: UnifiedSearchHit) => void;
   onAddOnlineAnime: (result: AnimeCatalogSearchResult) => Promise<void>;
+  onAddOnlineGame?: (result: CatalogSearchResult) => Promise<void>;
   onOpenSmartRecommendation: () => void;
   onOpenProfile: () => void;
   onOpenVisualStudio: () => void;
@@ -73,6 +77,7 @@ interface SpotlightPaletteProps {
   onOpenProfileSwitcher: () => void;
   onOpenNewItem: (mediaType: MediaType) => void;
   onOpenImportExport: () => void;
+  onOpenKeyboardShortcuts?: () => void;
   onToggleTheme: () => void;
   onJumpToCollection: (
     mediaType: MediaType,
@@ -87,6 +92,12 @@ type FlatSpotlightEntry =
       kind: 'online_anime';
       id: string;
       result: AnimeCatalogSearchResult;
+      existingItem: GameItem | null;
+    }
+  | {
+      kind: 'online_game';
+      id: string;
+      result: CatalogSearchResult;
       existingItem: GameItem | null;
     };
 
@@ -106,6 +117,7 @@ export function SpotlightPalette({
   theme,
   onSelectHit,
   onAddOnlineAnime,
+  onAddOnlineGame,
   onOpenSmartRecommendation,
   onOpenProfile,
   onOpenVisualStudio,
@@ -113,6 +125,7 @@ export function SpotlightPalette({
   onOpenProfileSwitcher,
   onOpenNewItem,
   onOpenImportExport,
+  onOpenKeyboardShortcuts,
   onToggleTheme,
   onJumpToCollection,
 }: SpotlightPaletteProps) {
@@ -123,8 +136,12 @@ export function SpotlightPalette({
   const [onlineResults, setOnlineResults] = useState<
     AnimeCatalogSearchResult[]
   >([]);
+  const [onlineGameResults, setOnlineGameResults] = useState<
+    CatalogSearchResult[]
+  >([]);
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [addingMalId, setAddingMalId] = useState<number | null>(null);
+  const [addingSteamAppId, setAddingSteamAppId] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pointerMovedRef = useRef(false);
@@ -138,6 +155,7 @@ export function SpotlightPalette({
     if (!open) {
       setQuery('');
       setOnlineResults([]);
+      setOnlineGameResults([]);
       setOnlineLoading(false);
       setActiveIndex(0);
       pointerMovedRef.current = false;
@@ -151,11 +169,12 @@ export function SpotlightPalette({
   }, [open]);
 
   // Live debounced online catalog search when query >= 3 characters
+  // Searches Steam in Games mode and MyAnimeList/Tenrai in Anime mode
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
-    // Always clear previous query's online results immediately so stale entries never linger
     setOnlineResults([]);
+    setOnlineGameResults([]);
     if (trimmed.length < 3) {
       setOnlineLoading(false);
       return;
@@ -166,21 +185,37 @@ export function SpotlightPalette({
 
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(
-          buildApiUrl(`/api/anime/search?q=${encodeURIComponent(trimmed)}`),
-          { signal: controller.signal }
-        );
-        if (!res.ok) {
-          setOnlineResults([]);
-          return;
+        if (activeMediaType === 'game' && onAddOnlineGame) {
+          const res = await fetch(
+            buildApiUrl(`/api/catalog/search?q=${encodeURIComponent(trimmed)}`),
+            { signal: controller.signal }
+          );
+          if (!res.ok) {
+            setOnlineGameResults([]);
+            return;
+          }
+          const data = (await res.json()) as {
+            results?: CatalogSearchResult[];
+          };
+          setOnlineGameResults((data.results ?? []).slice(0, 5));
+        } else {
+          const res = await fetch(
+            buildApiUrl(`/api/anime/search?q=${encodeURIComponent(trimmed)}`),
+            { signal: controller.signal }
+          );
+          if (!res.ok) {
+            setOnlineResults([]);
+            return;
+          }
+          const data = (await res.json()) as {
+            results?: AnimeCatalogSearchResult[];
+          };
+          setOnlineResults((data.results ?? []).slice(0, 5));
         }
-        const data = (await res.json()) as {
-          results?: AnimeCatalogSearchResult[];
-        };
-        setOnlineResults((data.results ?? []).slice(0, 5));
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           setOnlineResults([]);
+          setOnlineGameResults([]);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -193,7 +228,7 @@ export function SpotlightPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query]);
+  }, [open, query, activeMediaType, onAddOnlineGame]);
 
   const actions = useMemo<SpotlightAction[]>(
     () => [
@@ -380,6 +415,33 @@ export function SpotlightPalette({
           onOpenImportExport();
         },
       },
+      ...(onOpenKeyboardShortcuts
+        ? [
+            {
+              id: 'cmd-keyboard-shortcuts',
+              label: isPt ? 'Atalhos de teclado' : 'Keyboard Shortcuts',
+              subtitle: isPt
+                ? 'Ver todos os atalhos de navegação'
+                : 'View all desktop navigation shortcuts',
+              shortcut: '?',
+              keywords: [
+                'atalhos',
+                'teclado',
+                'shortcuts',
+                'keyboard',
+                'keys',
+                'ajuda',
+                'help',
+              ],
+              category: 'navigation' as const,
+              icon: <Keyboard className="h-4 w-4" strokeWidth={1.9} />,
+              onSelect: () => {
+                closePalette();
+                onOpenKeyboardShortcuts();
+              },
+            },
+          ]
+        : []),
     ],
     [
       activeMediaType,
@@ -387,6 +449,7 @@ export function SpotlightPalette({
       isPt,
       onJumpToCollection,
       onOpenImportExport,
+      onOpenKeyboardShortcuts,
       onOpenNewItem,
       onOpenPreferences,
       onOpenProfile,
@@ -435,6 +498,18 @@ export function SpotlightPalette({
     return map;
   }, [allItems]);
 
+  const existingGameLookup = useMemo(() => {
+    const byAppId = new Map<number, GameItem>();
+    const byTitle = new Map<string, GameItem>();
+    for (const item of allItems) {
+      if (getItemMediaType(item) !== 'game') continue;
+      const appId = extractSteamAppId(item.coverUrl);
+      if (appId) byAppId.set(appId, item);
+      byTitle.set(item.title.trim().toLowerCase(), item);
+    }
+    return { byAppId, byTitle };
+  }, [allItems]);
+
   const flatEntries = useMemo<FlatSpotlightEntry[]>(() => {
     const list: FlatSpotlightEntry[] = [];
     for (const hit of localResults.titles) {
@@ -450,6 +525,18 @@ export function SpotlightPalette({
       list.push({ kind: 'hit', id: hit.id, hit });
     }
     if (query.trim().length >= 3) {
+      for (const result of onlineGameResults) {
+        const existingItem =
+          existingGameLookup.byAppId.get(result.appId) ??
+          existingGameLookup.byTitle.get(result.title.trim().toLowerCase()) ??
+          null;
+        list.push({
+          kind: 'online_game',
+          id: `online-steam-${result.appId}`,
+          result,
+          existingItem,
+        });
+      }
       for (const result of onlineResults) {
         const existingItem =
           existingAnimeByMalId.get(String(result.malId)) ?? null;
@@ -467,7 +554,9 @@ export function SpotlightPalette({
     localResults.characters,
     localResults.driveFolders,
     filteredCommands,
+    onlineGameResults,
     onlineResults,
+    existingGameLookup,
     existingAnimeByMalId,
     query,
   ]);
@@ -494,6 +583,28 @@ export function SpotlightPalette({
         entry.action.onSelect();
         return;
       }
+      if (entry.kind === 'online_game') {
+        if (entry.existingItem) {
+          closePalette();
+          onSelectHit({
+            kind: 'title',
+            id: `title-${entry.existingItem.id}`,
+            item: entry.existingItem,
+            mediaType: 'game',
+            score: 100,
+          });
+          return;
+        }
+        if (!onAddOnlineGame || addingSteamAppId === entry.result.appId) return;
+        setAddingSteamAppId(entry.result.appId);
+        try {
+          await onAddOnlineGame(entry.result);
+          closePalette();
+        } finally {
+          setAddingSteamAppId(null);
+        }
+        return;
+      }
       if (entry.existingItem) {
         closePalette();
         onSelectHit({
@@ -514,7 +625,14 @@ export function SpotlightPalette({
         setAddingMalId(null);
       }
     },
-    [addingMalId, closePalette, onAddOnlineAnime, onSelectHit]
+    [
+      addingMalId,
+      addingSteamAppId,
+      closePalette,
+      onAddOnlineAnime,
+      onAddOnlineGame,
+      onSelectHit,
+    ]
   );
 
   // Scroll active keyboard option into view smoothly
@@ -949,19 +1067,30 @@ export function SpotlightPalette({
             </div>
           )}
 
-          {/* 5. Live Online Catalog Discovery (MyAnimeList) */}
-          {trimmedQuery.length >= 3 && (onlineLoading || onlineResults.length > 0) && (
+          {/* 5. Live Online Catalog Discovery (Steam in Games mode, MyAnimeList in Anime mode) */}
+          {trimmedQuery.length >= 3 &&
+            (onlineLoading ||
+              onlineGameResults.length > 0 ||
+              onlineResults.length > 0) && (
             <div className="border-t border-[var(--border-hairline)] pt-2">
               <div className="flex items-center justify-between px-2.5 pb-1">
                 <span className="text-[11px] font-semibold text-[var(--text-tertiary)]">
-                  {isPt ? 'Descobrir no catálogo' : 'Discover in Catalog'}
+                  {activeMediaType === 'game' && onAddOnlineGame
+                    ? isPt
+                      ? 'Descobrir na Steam'
+                      : 'Discover on Steam'
+                    : isPt
+                      ? 'Descobrir no catálogo'
+                      : 'Discover in Catalog'}
                 </span>
                 {onlineLoading && (
                   <Loader2 className="h-3 w-3 animate-spin text-[var(--text-tertiary)]" />
                 )}
               </div>
 
-              {onlineLoading && onlineResults.length === 0 ? (
+              {onlineLoading &&
+              onlineGameResults.length === 0 &&
+              onlineResults.length === 0 ? (
                 <div className="space-y-1.5 px-2 py-1">
                   {[0, 1].map((row) => (
                     <div
@@ -976,6 +1105,113 @@ export function SpotlightPalette({
                     </div>
                   ))}
                 </div>
+              ) : onlineGameResults.length > 0 ? (
+                onlineGameResults.map((result) => {
+                  const id = `online-steam-${result.appId}`;
+                  const idx = findFlatIndex(id);
+                  const active = idx === activeIndex;
+                  const existingItem =
+                    existingGameLookup.byAppId.get(result.appId) ??
+                    existingGameLookup.byTitle.get(
+                      result.title.trim().toLowerCase()
+                    ) ??
+                    null;
+                  const isAdding = addingSteamAppId === result.appId;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-spotlight-index={idx}
+                      data-testid={`spotlight-online-game-${result.appId}`}
+                      onMouseEnter={() => handleHoverIndex(idx)}
+                      onClick={() =>
+                        void executeEntry({
+                          kind: 'online_game',
+                          id,
+                          result,
+                          existingItem,
+                        })
+                      }
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                        active
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                      )}
+                    >
+                      {result.coverUrl || result.thumbnailUrl ? (
+                        <img
+                          src={result.coverUrl || result.thumbnailUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-7 shrink-0 rounded-[5px] object-cover ring-1 ring-inset ring-[var(--cover-ring)]"
+                        />
+                      ) : (
+                        <span
+                          className={cn(
+                            'flex h-10 w-7 shrink-0 items-center justify-center rounded-[5px]',
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-tertiary)]'
+                          )}
+                        >
+                          <Gamepad2 className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium">
+                          {result.title}
+                        </span>
+                        <span
+                          className={cn(
+                            'block truncate text-[12px] tabular-nums',
+                            active
+                              ? 'text-white/80'
+                              : 'text-[var(--text-secondary)]'
+                          )}
+                        >
+                          Steam · App {result.appId}
+                        </span>
+                      </span>
+                      {existingItem ? (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium shrink-0',
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                          )}
+                        >
+                          <Check
+                            className={cn(
+                              'h-3 w-3',
+                              active ? 'text-white' : 'text-[var(--accent)]'
+                            )}
+                          />
+                          <span>{isPt ? 'Na biblioteca' : 'In Library'}</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold shrink-0',
+                            active
+                              ? 'bg-white/22 text-white'
+                              : 'bg-[var(--accent)]/12 text-[var(--accent)]'
+                          )}
+                        >
+                          {isAdding ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Plus className="h-3 w-3" strokeWidth={2.4} />
+                          )}
+                          <span>{isPt ? 'Adicionar' : 'Add'}</span>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
               ) : (
                 onlineResults.map((result) => {
                   const id = `online-mal-${result.malId}`;
