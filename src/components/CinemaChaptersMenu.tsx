@@ -183,7 +183,7 @@ export function CinemaChaptersMenu({
                   onChange={(e) => setBookmarkTitle(e.target.value)}
                   placeholder={copy.markPlaceholder}
                   data-testid="cinema-bookmark-title-input"
-                  className="h-7 min-w-0 flex-1 rounded-lg border border-white/16 bg-black/35 px-2.5 text-[12px] text-white placeholder:text-white/40 focus:border-[#0A84FF] focus:outline-none"
+                  className="h-7 min-w-0 flex-1 rounded-lg border border-white/16 bg-black/35 px-2.5 text-[12px] text-white placeholder:text-white/40 focus:border-[#0A84FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF]/50"
                 />
               </div>
               <div className="flex items-center justify-end gap-1.5">

@@ -3318,8 +3318,32 @@ export function interpolate(
   );
 }
 
+const ENGLISH_GENRE_FALLBACK: Record<string, Record<AppLocale, string>> = {
+  Action: { 'pt-BR': 'Ação', en: 'Action', ja: 'アクション' },
+  Adventure: { 'pt-BR': 'Aventura', en: 'Adventure', ja: 'アドベンチャー' },
+  Comedy: { 'pt-BR': 'Comédia', en: 'Comedy', ja: 'コメディ' },
+  Drama: { 'pt-BR': 'Drama', en: 'Drama', ja: 'ドラマ' },
+  Fantasy: { 'pt-BR': 'Fantasia', en: 'Fantasy', ja: 'ファンタジー' },
+  Horror: { 'pt-BR': 'Terror', en: 'Horror', ja: 'ホラー' },
+  'Mahou Shoujo': { 'pt-BR': 'Garota Mágica', en: 'Mahou Shoujo', ja: '魔法少女' },
+  Mecha: { 'pt-BR': 'Mecha', en: 'Mecha', ja: 'メカ' },
+  Music: { 'pt-BR': 'Música', en: 'Music', ja: '音楽' },
+  Mystery: { 'pt-BR': 'Mistério', en: 'Mystery', ja: 'ミステリー' },
+  Psychological: { 'pt-BR': 'Psicológico', en: 'Psychological', ja: '心理' },
+  Romance: { 'pt-BR': 'Romance', en: 'Romance', ja: 'ロマンス' },
+  'Sci-Fi': { 'pt-BR': 'Ficção Científica', en: 'Sci-Fi', ja: 'SF' },
+  'Slice of Life': { 'pt-BR': 'Slice of Life', en: 'Slice of Life', ja: '日常' },
+  Sports: { 'pt-BR': 'Esportes', en: 'Sports', ja: 'スポーツ' },
+  Supernatural: { 'pt-BR': 'Sobrenatural', en: 'Supernatural', ja: '超常現象' },
+  Thriller: { 'pt-BR': 'Suspense', en: 'Thriller', ja: 'サスペンス' },
+};
+
 export function translateGenre(genre: string, locale: AppLocale): string {
-  return TRANSLATIONS[locale].genres[genre] ?? genre;
+  return (
+    TRANSLATIONS[locale].genres[genre] ??
+    ENGLISH_GENRE_FALLBACK[genre]?.[locale] ??
+    genre
+  );
 }
 
 export function formatLocalizedDate(

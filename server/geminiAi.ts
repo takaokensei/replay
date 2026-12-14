@@ -5,9 +5,11 @@ import {
   normalizeAnimeTitleForExclusion,
   parseNegativeConstraintsFromPrompt,
   scoreAndFilterCandidates,
+  selectDiverseTopCandidates,
   verifyZeroRepeatRecommendations,
   type AiRecommendationPick,
   type AnimeCandidate,
+  type CuratorQuickFilterId,
   type HardExclusionIndex,
   type HierarchicalTasteProfile,
   type RecommendationMoodId,
@@ -287,24 +289,29 @@ query FranchiseAndGraph($malIds: [Int], $page: Int) {
 
 const DISCOVERY_QUERY = `
 query DiscoverCandidates(
+  $page: Int,
   $excludeMalIds: [Int],
   $genresIn: [String],
   $genresNotIn: [String],
+  $formats: [MediaFormat],
   $minYearInt: FuzzyDateInt,
+  $maxYearInt: FuzzyDateInt,
   $maxEpisodes: Int,
+  $minScore: Int,
   $sort: [MediaSort]
 ) {
-  Page(page: 1, perPage: 36) {
+  Page(page: $page, perPage: 40) {
     media(
       type: ANIME
       isAdult: false
       idMal_not_in: $excludeMalIds
       genre_in: $genresIn
       genre_not_in: $genresNotIn
+      format_in: $formats
       startDate_greater: $minYearInt
+      startDate_lesser: $maxYearInt
       episodes_lesser: $maxEpisodes
-      averageScore_greater: 70
-      format_in: [TV, MOVIE, ONA, OVA]
+      averageScore_greater: $minScore
       sort: $sort
     ) {
       id
@@ -323,6 +330,41 @@ query DiscoverCandidates(
       studios(isMain: true) { nodes { name } }
       description(asHtml: false)
       siteUrl
+    }
+  }
+}
+`;
+
+const REFERENCE_TITLE_GRAPH_QUERY = `
+query ReferenceTitleGraph($search: String) {
+  Page(page: 1, perPage: 1) {
+    media(type: ANIME, isAdult: false, search: $search, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+      id
+      idMal
+      title { romaji english }
+      recommendations(sort: RATING_DESC, perPage: 14) {
+        nodes {
+          rating
+          mediaRecommendation {
+            id
+            idMal
+            isAdult
+            title { romaji english native }
+            coverImage { extraLarge large }
+            bannerImage
+            format
+            episodes
+            seasonYear
+            averageScore
+            popularity
+            genres
+            tags { name rank isAdult }
+            studios(isMain: true) { nodes { name } }
+            description(asHtml: false)
+            siteUrl
+          }
+        }
+      }
     }
   }
 }
@@ -541,10 +583,12 @@ export function registerGeminiAiRoutes(app: Express): void {
     const body = req.body as {
       prompt?: unknown;
       mood?: unknown;
+      quickFilters?: unknown;
       locale?: unknown;
       includeWebSearch?: unknown;
       excludedMalIds?: unknown;
       excludedAnilistIds?: unknown;
+      sessionExcludedAnilistIds?: unknown;
       excludedTitles?: unknown;
       seedMalIds?: unknown;
       tasteProfile?: unknown;
@@ -555,9 +599,24 @@ export function registerGeminiAiRoutes(app: Express): void {
       body.mood === 'dna_hidden_gems' ||
       body.mood === 'fresh_contrast' ||
       body.mood === 'short_complete' ||
-      body.mood === 'recent_seasonal'
+      body.mood === 'recent_seasonal' ||
+      body.mood === 'movies'
         ? body.mood
         : 'custom';
+    const validQuickFilterSet = new Set<CuratorQuickFilterId>([
+      'no_isekai',
+      'under_13',
+      'high_rated',
+      'classic_era',
+      'movies_only',
+    ]);
+    const quickFilters: CuratorQuickFilterId[] = Array.isArray(body.quickFilters)
+      ? body.quickFilters.filter(
+          (f): f is CuratorQuickFilterId =>
+            typeof f === 'string' && validQuickFilterSet.has(f as CuratorQuickFilterId)
+        )
+      : [];
+
     const locale =
       body.locale === 'en' || body.locale === 'ja' ? body.locale : 'pt-BR';
     const includeWebSearch = Boolean(body.includeWebSearch);
@@ -572,6 +631,13 @@ export function registerGeminiAiRoutes(app: Express): void {
           .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
           .slice(0, 2500)
       : [];
+    const sessionExcludedIds = new Set<number>(
+      Array.isArray(body.sessionExcludedAnilistIds)
+        ? body.sessionExcludedAnilistIds
+            .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
+            .slice(0, 200)
+        : []
+    );
     const excludedTitlesArr = Array.isArray(body.excludedTitles)
       ? body.excludedTitles
           .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
@@ -615,43 +681,60 @@ export function registerGeminiAiRoutes(app: Express): void {
       ),
     };
 
-    const constraints = parseNegativeConstraintsFromPrompt(prompt, mood);
+    const constraints = parseNegativeConstraintsFromPrompt(prompt, mood, quickFilters);
 
-    // Stage 1 + 2: Expand Franchise Relations (Hard Block) + Graph RAG from user's top favorite seeds
+    // Stage 1 + 2: Franchise Relation Blocking (up to 105 MAL IDs) + Graph RAG
+    // from top favorites + current watching momentum + explicit reference title
     const franchiseBlockedIds = new Set<number>();
     const rawCandidateMap = new Map<number, AnimeCandidate>();
 
-    const graphBatches: number[][] = [];
-    // Batch 1: top seeds + sample of watched MAL IDs for relation expansion
+    const momentumMalIds = (tasteProfile.currentMomentum ?? [])
+      .map((item) => item.malId)
+      .filter((id): id is number => typeof id === 'number' && id > 0)
+      .slice(0, 6);
+
     const combinedForGraph = [
-      ...new Set([...seedMalIdsArr, ...excludedMalIdsArr.slice(0, 70)]),
-    ].slice(0, 70);
+      ...new Set([...seedMalIdsArr, ...momentumMalIds, ...excludedMalIdsArr.slice(0, 105)]),
+    ].slice(0, 105);
+
+    const graphBatches: number[][] = [];
     for (let i = 0; i < combinedForGraph.length; i += 35) {
       graphBatches.push(combinedForGraph.slice(i, i + 35));
     }
 
-    const seedSet = new Set(seedMalIdsArr.slice(0, 14));
+    const seedSet = new Set([...seedMalIdsArr.slice(0, 14), ...momentumMalIds]);
 
+    // Build discovery genres prioritizing explicit prompt intent first, then DNA
     const discoveryGenres = new Set<string>();
-    for (const g of tasteProfile.enduringDna?.weightedGenres?.slice(0, 3) ?? []) {
-      const mapped = PT_TO_ANILIST_GENRE[g.genre] ?? g.genre;
-      if (mapped && !constraints.excludeGenres.includes(mapped)) {
-        discoveryGenres.add(mapped);
-      }
-    }
-    for (const vibe of tasteProfile.enduringDna?.onboardingVibes?.slice(0, 3) ?? []) {
-      for (const mapped of VIBE_TO_ANILIST_GENRE[vibe] ?? []) {
-        if (!constraints.excludeGenres.includes(mapped)) {
+    if (constraints.includeGenres.length > 0) {
+      constraints.includeGenres.forEach((g) => discoveryGenres.add(g));
+    } else if (mood === 'fresh_contrast') {
+      const top2Lower = new Set(
+        (tasteProfile.enduringDna?.weightedGenres ?? [])
+          .slice(0, 2)
+          .map((g) => (PT_TO_ANILIST_GENRE[g.genre] ?? g.genre).toLowerCase())
+      );
+      ['Mystery', 'Psychological', 'Sci-Fi', 'Drama', 'Thriller', 'Slice of Life'].forEach(
+        (g) => {
+          if (!constraints.excludeGenres.includes(g) && !top2Lower.has(g.toLowerCase())) {
+            discoveryGenres.add(g);
+          }
+        }
+      );
+    } else {
+      for (const g of tasteProfile.enduringDna?.weightedGenres?.slice(0, 3) ?? []) {
+        const mapped = PT_TO_ANILIST_GENRE[g.genre] ?? g.genre;
+        if (mapped && !constraints.excludeGenres.includes(mapped)) {
           discoveryGenres.add(mapped);
         }
       }
-    }
-    if (mood === 'fresh_contrast') {
-      // Intentionally explore adjacent acclaimed genres outside top-2 repetitive picks
-      discoveryGenres.clear();
-      ['Mystery', 'Psychological', 'Sci-Fi', 'Drama', 'Thriller'].forEach((g) => {
-        if (!constraints.excludeGenres.includes(g)) discoveryGenres.add(g);
-      });
+      for (const vibe of tasteProfile.enduringDna?.onboardingVibes?.slice(0, 3) ?? []) {
+        for (const mapped of VIBE_TO_ANILIST_GENRE[vibe] ?? []) {
+          if (!constraints.excludeGenres.includes(mapped)) {
+            discoveryGenres.add(mapped);
+          }
+        }
+      }
     }
 
     const discoveryGenresNotIn = [
@@ -659,9 +742,22 @@ export function registerGeminiAiRoutes(app: Express): void {
         ...constraints.excludeGenres,
         ...(tasteProfile.negativePreferences?.dislikedGenres ?? [])
           .map((g) => PT_TO_ANILIST_GENRE[g] ?? g)
-          .filter(Boolean),
+          .filter((g) => Boolean(g) && !discoveryGenres.has(g)),
       ]),
     ].slice(0, 8);
+
+    const discoveryFormats =
+      constraints.preferredFormat === 'MOVIE'
+        ? ['MOVIE']
+        : ['TV', 'MOVIE', 'ONA', 'OVA'];
+
+    const discoverySort = constraints.wantRecentSeasonal
+      ? ['START_DATE_DESC', 'SCORE_DESC']
+      : constraints.preferHiddenGems
+        ? ['SCORE_DESC', 'FAVOURITES_DESC']
+        : ['SCORE_DESC', 'POPULARITY_DESC'];
+
+    const discoveryPage = sessionExcludedIds.size > 0 ? Math.min(4, 1 + Math.floor(sessionExcludedIds.size / 6)) : 1;
 
     const graphPromises = graphBatches.map((batch) =>
       fetchAniListGraphQL<{
@@ -687,20 +783,36 @@ export function registerGeminiAiRoutes(app: Express): void {
       }>(FRANCHISE_AND_GRAPH_QUERY, { malIds: batch, page: 1 })
     );
 
-    const discoverySort = constraints.wantRecentSeasonal
-      ? ['START_DATE_DESC', 'SCORE_DESC']
-      : constraints.preferHiddenGems
-        ? ['SCORE_DESC', 'FAVOURITES_DESC']
-        : ['SCORE_DESC', 'POPULARITY_DESC'];
+    const referenceGraphPromise = constraints.referenceTitle
+      ? fetchAniListGraphQL<{
+          Page?: {
+            media?: Array<{
+              id?: number;
+              idMal?: number | null;
+              title?: { romaji?: string | null; english?: string | null };
+              recommendations?: {
+                nodes?: Array<{
+                  rating?: number;
+                  mediaRecommendation?: AniListRawMedia | null;
+                }>;
+              };
+            }>;
+          };
+        }>(REFERENCE_TITLE_GRAPH_QUERY, { search: constraints.referenceTitle }, 6500)
+      : Promise.resolve(null);
 
     const discoveryPromise = fetchAniListGraphQL<{
       Page?: { media?: AniListRawMedia[] };
     }>(DISCOVERY_QUERY, {
-      excludeMalIds: excludedMalIdsArr.slice(0, 500),
+      page: discoveryPage,
+      excludeMalIds: excludedMalIdsArr.slice(0, 800),
       genresIn: discoveryGenres.size > 0 ? [...discoveryGenres].slice(0, 4) : undefined,
       genresNotIn: discoveryGenresNotIn.length > 0 ? discoveryGenresNotIn : undefined,
+      formats: discoveryFormats,
       minYearInt: constraints.minYear ? constraints.minYear * 10000 : undefined,
+      maxYearInt: constraints.maxYear ? constraints.maxYear * 10000 + 1231 : undefined,
       maxEpisodes: constraints.maxEpisodes ? constraints.maxEpisodes + 1 : undefined,
+      minScore: constraints.minScore ?? 70,
       sort: discoverySort,
     });
 
@@ -713,8 +825,14 @@ export function registerGeminiAiRoutes(app: Express): void {
               const webPrompt = [
                 'Find 8 acclaimed anime titles (official romaji or English titles) matching this request:',
                 prompt || `Mood: ${mood}`,
+                constraints.includeGenres.length > 0
+                  ? `Genres: ${constraints.includeGenres.join(', ')}`
+                  : '',
                 constraints.excludeTags.length > 0
                   ? `Avoid: ${constraints.excludeTags.join(', ')}`
+                  : '',
+                constraints.preferredFormat === 'MOVIE'
+                  ? 'ONLY anime feature films (movies).'
                   : '',
                 constraints.wantRecentSeasonal
                   ? 'Prioritize standout anime released in 2024, 2025, or 2026.'
@@ -753,11 +871,37 @@ export function registerGeminiAiRoutes(app: Express): void {
           })()
         : Promise.resolve<string[]>([]);
 
-    const [graphResults, discoveryResult, webTitles] = await Promise.all([
-      Promise.all(graphPromises),
-      discoveryPromise,
-      webDiscoveryPromise,
-    ]);
+    const [graphResults, referenceGraphResult, discoveryResult, webTitles] =
+      await Promise.all([
+        Promise.all(graphPromises),
+        referenceGraphPromise,
+        discoveryPromise,
+        webDiscoveryPromise,
+      ]);
+
+    // Expand explicit "parecido com X" reference title neighbors with strong relevance weight
+    let referenceMatchedTitle: string | undefined;
+    const refMedia = referenceGraphResult?.Page?.media?.[0];
+    if (refMedia) {
+      referenceMatchedTitle =
+        refMedia.title?.romaji?.trim() || refMedia.title?.english?.trim() || undefined;
+      // Don't recommend the exact reference anime they asked for something *like*
+      if (refMedia.id) franchiseBlockedIds.add(refMedia.id);
+      if (refMedia.idMal) franchiseBlockedIds.add(refMedia.idMal);
+
+      for (const rec of refMedia.recommendations?.nodes ?? []) {
+        const vote = Number(rec?.rating) || 1;
+        if (vote <= 0) continue;
+        const mapped = mapAniListMediaToCandidate(
+          rec?.mediaRecommendation,
+          'graph',
+          Math.min(14, Math.log2(vote + 1) + 4.5),
+          referenceMatchedTitle
+        );
+        if (!mapped) continue;
+        rawCandidateMap.set(mapped.anilistId, mapped);
+      }
+    }
 
     // Populate franchiseBlockedIds and Graph RAG candidates
     for (const page of graphResults) {
@@ -776,7 +920,6 @@ export function registerGeminiAiRoutes(app: Express): void {
           }
         }
 
-        // Only expand recommendation graph edges from user's top favorite/liked seeds!
         const isSeed =
           (typeof media.idMal === 'number' && seedSet.has(media.idMal)) ||
           seedSet.size === 0;
@@ -837,28 +980,65 @@ export function registerGeminiAiRoutes(app: Express): void {
     }
 
     // Stage 4: Deterministic Hard Exclusion + Negative Constraints + Hybrid Scoring
-    const allRawCandidates = [...rawCandidateMap.values()];
-    const scoredPool = scoreAndFilterCandidates(
-      allRawCandidates,
+    let scoredPool = scoreAndFilterCandidates(
+      [...rawCandidateMap.values()],
       exclusionIndex,
       franchiseBlockedIds,
       tasteProfile,
-      constraints
+      constraints,
+      sessionExcludedIds
     );
 
-    const topPool = scoredPool.slice(0, 32);
+    // Wave-2 Automatic Resilience Fallback for large libraries or strict filter combos
+    if (scoredPool.length < 14) {
+      const fallbackDiscovery = await fetchAniListGraphQL<{
+        Page?: { media?: AniListRawMedia[] };
+      }>(DISCOVERY_QUERY, {
+        page: discoveryPage + 1,
+        excludeMalIds: excludedMalIdsArr.slice(0, 800),
+        genresIn: constraints.includeGenres.length > 0 ? constraints.includeGenres.slice(0, 2) : undefined,
+        genresNotIn: discoveryGenresNotIn.length > 0 ? discoveryGenresNotIn : undefined,
+        formats: discoveryFormats,
+        minYearInt: constraints.minYear ? constraints.minYear * 10000 : undefined,
+        maxYearInt: constraints.maxYear ? constraints.maxYear * 10000 + 1231 : undefined,
+        maxEpisodes: constraints.maxEpisodes ? constraints.maxEpisodes + 1 : undefined,
+        minScore: 66,
+        sort: ['SCORE_DESC', 'FAVOURITES_DESC'],
+      });
+      for (const media of fallbackDiscovery?.Page?.media ?? []) {
+        const mapped = mapAniListMediaToCandidate(media, 'discovery', 0);
+        if (mapped && !rawCandidateMap.has(mapped.anilistId)) {
+          rawCandidateMap.set(mapped.anilistId, mapped);
+        }
+      }
+      scoredPool = scoreAndFilterCandidates(
+        [...rawCandidateMap.values()],
+        exclusionIndex,
+        franchiseBlockedIds,
+        tasteProfile,
+        constraints,
+        sessionExcludedIds
+      );
+    }
+
+    const allRawCount = rawCandidateMap.size;
+    const topPool = selectDiverseTopCandidates(scoredPool, 34, 2);
+
     if (topPool.length === 0) {
       res.json({
         summary:
           locale === 'en'
-            ? 'Every candidate matched your watched library or active exclusion filters. Try relaxing one constraint.'
-            : 'Todos os candidatos encontrados já estavam na sua biblioteca ou bloqueados pelos filtros negativos. Tente flexibilizar alguma restrição.',
+            ? 'Every candidate matched your watched library or active filters. Try relaxing one quick filter or starting a fresh batch.'
+            : locale === 'ja'
+              ? '候補がすべて視聴済みまたは現在のフィルターに一致しました。条件を少し緩めてお試しください。'
+              : 'Todos os candidatos encontrados já estavam na sua biblioteca ou bloqueados pelos filtros ativos. Tente flexibilizar um filtro rápido.',
         recommendations: [],
         diagnostics: {
           excludedLibraryCount: excludedTitlesArr.length,
           blockedFranchiseCount: franchiseBlockedIds.size,
-          graphCandidatesScanned: allRawCandidates.length,
+          graphCandidatesScanned: allRawCount,
           unseenPoolSize: 0,
+          referenceMatchedTitle,
         },
         groundingSources,
       });
@@ -895,15 +1075,17 @@ export function registerGeminiAiRoutes(app: Express): void {
       `You are REPLAY's elite anime curator speaking in ${responseLanguage}.`,
       'CRITICAL RULES:',
       '1. You MUST ONLY select `anilistId` values that exist verbatim in the provided `candidates` JSON list. Every candidate in that list is already verified unseen and franchise-free.',
-      '2. Pick between 6 and 8 diverse, high-conviction recommendations tailored to the user’s request, enduring taste DNA, current momentum, and explicit negative preferences.',
+      '2. Pick between 6 and 7 diverse, high-conviction recommendations ordered from strongest #1 spotlight match downward. Avoid picking multiple titles with the exact same plot formula.',
       '3. NEVER spoil plot twists or late-episode reveals if avoidSpoilers is true.',
-      '4. For each pick, explain concretely WHY it fits their specific DNA (e.g., narrative pacing, thematic resonance, studio craft, or link to their favorites), never generic filler.',
-      '5. Write a concise 1–2 sentence curator summary acknowledging their request and taste nuances.',
+      '4. For each pick, write a sharp editorial `headline` (3-7 words) and concrete `whyItFits` explaining WHY it matches their exact DNA, studios, pacing, or request — zero generic hype.',
+      '5. Write a concise 1-2 sentence curator summary acknowledging their request, active filters, and taste nuances.',
     ].join('\n');
 
     const promptPayload = JSON.stringify({
       userRequest: prompt || `Curated mood: ${mood}`,
       mood,
+      quickFilters,
+      referenceMatchedTitle,
       constraints,
       tasteProfile: {
         topFavorites: tasteProfile.enduringDna?.topFavorites?.slice(0, 12),
@@ -973,7 +1155,8 @@ export function registerGeminiAiRoutes(app: Express): void {
         parsed.picks ?? [],
         allowedMap,
         exclusionIndex,
-        franchiseBlockedIds
+        franchiseBlockedIds,
+        sessionExcludedIds
       );
 
       res.json({
@@ -982,8 +1165,9 @@ export function registerGeminiAiRoutes(app: Express): void {
         diagnostics: {
           excludedLibraryCount: excludedTitlesArr.length,
           blockedFranchiseCount: franchiseBlockedIds.size,
-          graphCandidatesScanned: allRawCandidates.length,
+          graphCandidatesScanned: allRawCount,
           unseenPoolSize: topPool.length,
+          referenceMatchedTitle,
         },
         groundingSources,
       });

@@ -50,6 +50,10 @@ import {
 import { useI18n } from '@/src/hooks/useI18n';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { APPLE_EASE } from '@/src/lib/motion';
+import {
+  buildProfileIdentitySegments,
+  computeMetricSharePercent,
+} from '@/src/lib/sheet-chrome';
 import { cn } from '@/src/lib/utils';
 
 interface ProfileViewProps {
@@ -448,6 +452,15 @@ export function ProfileView({
     t.profile.localCollector;
   const subtitle = user?.email || t.toolbar.localDemoMode;
   const syncLabel = user ? t.profile.syncedAccount : t.toolbar.localDemoMode;
+  const identitySegments = useMemo(
+    () =>
+      buildProfileIdentitySegments({
+        subtitle,
+        malUsername: activeProfile.malUsername,
+        syncLabel,
+      }),
+    [subtitle, activeProfile.malUsername, syncLabel]
+  );
 
   const wallpaperStyle = activeProfile.wallpaperUrl
     ? { backgroundImage: `url("${activeProfile.wallpaperUrl}")` }
@@ -514,7 +527,14 @@ export function ProfileView({
               className="absolute inset-x-0 top-0 h-[38%]"
               style={{
                 background:
-                  'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 20%, transparent) 0%, transparent 100%)',
+                  'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 22%, transparent) 0%, transparent 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-x-0 -bottom-0.5 h-[56%]"
+              style={{
+                background:
+                  'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg-canvas) 45%, transparent) 44%, var(--bg-canvas) 94%, var(--bg-canvas) 100%)',
               }}
             />
           </div>
@@ -531,7 +551,7 @@ export function ProfileView({
                     aria-label={
                       isPt ? 'Alterar foto de perfil' : 'Change profile photo'
                     }
-                    className="group/avatar relative shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] shadow-[0_16px_40px_rgba(0,0,0,0.26)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                    className="group/avatar relative shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] replay-hero-poster-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                   >
                     <ProfileAvatarBadge profile={activeProfile} size="xl" />
                     <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-black/45 opacity-0 transition-opacity duration-200 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100">
@@ -539,7 +559,7 @@ export function ProfileView({
                     </span>
                   </button>
                 ) : (
-                  <div className="shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] shadow-[0_16px_40px_rgba(0,0,0,0.26)]">
+                  <div className="shrink-0 rounded-full ring-2 ring-[var(--bg-canvas)] replay-hero-poster-shadow">
                     <ProfileAvatarBadge profile={activeProfile} size="xl" />
                   </div>
                 )}
@@ -548,105 +568,121 @@ export function ProfileView({
                     {displayName}
                   </h1>
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px] sm:text-[14px] text-[var(--text-secondary)]">
-                    <span className="truncate">{subtitle}</span>
-                    {activeProfile.malUsername ? (
-                      <>
+                    {identitySegments.map((segment, idx) => (
+                      <span
+                        key={segment.id}
+                        className="inline-flex items-center gap-2 min-w-0"
+                      >
+                        {idx > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="text-[var(--text-tertiary)]"
+                          >
+                            ·
+                          </span>
+                        )}
                         <span
-                          aria-hidden="true"
-                          className="text-[var(--text-tertiary)]"
+                          className={cn(
+                            'truncate',
+                            segment.tone === 'primary' &&
+                              'font-medium text-[var(--text-primary)]',
+                            segment.tone === 'accent' &&
+                              'font-medium text-[var(--accent)]'
+                          )}
                         >
-                          ·
+                          {segment.text}
                         </span>
-                        <span className="font-medium text-[var(--text-primary)]">
-                          MAL @{activeProfile.malUsername}
-                        </span>
-                      </>
-                    ) : null}
-                    {syncLabel && syncLabel !== subtitle ? (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="text-[var(--text-tertiary)]"
-                        >
-                          ·
-                        </span>
-                        <span className="font-medium text-[var(--accent)]">
-                          {syncLabel}
-                        </span>
-                      </>
-                    ) : null}
+                      </span>
+                    ))}
                   </p>
                 </div>
               </div>
 
-              {/* Liquid Glass Profile Actions */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Single Dominant Primary CTA + Unified Tahoe Liquid Glass Action Island */}
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 {onOpenRecap && (
                   <button
                     type="button"
                     onClick={() => onOpenRecap(selectedGoalYear)}
                     data-testid="profile-open-recap-button"
-                    className="replay-primary-pill inline-flex h-[38px] items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+                    className="replay-primary-pill inline-flex h-[40px] sm:h-[38px] items-center gap-1.5 rounded-full px-4.5 text-[13px] font-semibold active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
                   >
                     <BarChart3 className="h-3.5 w-3.5" strokeWidth={2.1} />
                     <span>REPLAY Recap</span>
                   </button>
                 )}
-                {onOpenVisualStudio && (
+
+                <div
+                  role="group"
+                  aria-label={isPt ? 'Ações do perfil' : 'Profile actions'}
+                  className="replay-glass-cluster inline-flex max-w-full items-center rounded-full p-1"
+                >
+                  {onOpenVisualStudio && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenVisualStudio('wallpaper')}
+                        data-testid="profile-visual-studio-button"
+                        className="inline-flex h-8 items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      >
+                        <ImageIcon
+                          className="h-3.5 w-3.5 text-[var(--accent)] shrink-0"
+                          strokeWidth={1.95}
+                        />
+                        <span>{isPt ? 'Personalizar' : 'Customize'}</span>
+                      </button>
+                      <span
+                        aria-hidden="true"
+                        className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-divider)]"
+                      />
+                    </>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onOpenVisualStudio('wallpaper')}
-                    data-testid="profile-visual-studio-button"
-                    className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+                    onClick={onOpenProfileSwitcher}
+                    data-testid="profile-switch-profile-button"
+                    className="inline-flex h-8 items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
-                    <ImageIcon
-                      className="h-3.5 w-3.5 text-[var(--accent)]"
-                      strokeWidth={2}
+                    <Users
+                      className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0"
+                      strokeWidth={1.95}
                     />
-                    <span>{isPt ? 'Personalizar' : 'Customize'}</span>
+                    <span>{isPt ? 'Trocar perfil' : 'Switch profile'}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenProfileSwitcher}
-                  data-testid="profile-switch-profile-button"
-                  className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
-                >
-                  <Users
-                    className="h-3.5 w-3.5 text-[var(--text-secondary)]"
-                    strokeWidth={2}
+                  <span
+                    aria-hidden="true"
+                    className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-divider)]"
                   />
-                  <span>{isPt ? 'Trocar perfil' : 'Switch profile'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenPreferences}
-                  data-testid="profile-preferences-button"
-                  className="replay-glass-pill-interactive inline-flex h-[38px] items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
-                >
-                  <SlidersHorizontal
-                    className="h-3.5 w-3.5 text-[var(--text-secondary)]"
-                    strokeWidth={2}
-                  />
-                  <span>{isPt ? 'Preferências' : 'Preferences'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={onOpenPreferences}
+                    data-testid="profile-preferences-button"
+                    className="inline-flex h-8 items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    <SlidersHorizontal
+                      className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0"
+                      strokeWidth={1.95}
+                    />
+                    <span>{isPt ? 'Preferências' : 'Preferences'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Architectural Bento Metrics Strip (Apple Music Replay / Apple Health precision) */}
-            <div className="replay-inspector-strip grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] rounded-2xl overflow-hidden">
+            {/* Apple Music Replay / Apple Health Editorial Metrics Strip */}
+            <div className="replay-editorial-inspector grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] rounded-[20px] overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
                   onSelectMediaType('anime');
                   onBack();
                 }}
-                className="group flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                className="group flex flex-col items-start px-5 py-4.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               >
                 <span className="text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
                   {t.profile.animeStat}
                 </span>
-                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-2 apple-display text-[32px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                   {stats.animeCount.toLocaleString(locale)}
                 </p>
                 <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
@@ -657,12 +693,12 @@ export function ProfileView({
 
               <div
                 data-testid="profile-episodes-card"
-                className="flex flex-col items-start px-5 py-4"
+                className="flex flex-col items-start px-5 py-4.5"
               >
                 <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                   {t.profile.episodesWatched}
                 </span>
-                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-2 apple-display text-[32px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                   {stats.totalEpisodesWatched.toLocaleString(locale)}
                 </p>
                 <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
@@ -681,12 +717,12 @@ export function ProfileView({
                   onSelectMediaType('game');
                   onBack();
                 }}
-                className="group flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                className="group flex flex-col items-start px-5 py-4.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               >
                 <span className="text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
                   {t.profile.gamesStat}
                 </span>
-                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-2 apple-display text-[32px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                   {stats.gamesCount.toLocaleString(locale)}
                 </p>
                 <span className="mt-1.5 text-[12px] text-[var(--text-tertiary)] tabular-nums">
@@ -695,11 +731,11 @@ export function ProfileView({
                 </span>
               </button>
 
-              <div className="flex flex-col items-start px-5 py-4">
+              <div className="flex flex-col items-start px-5 py-4.5">
                 <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                   {t.profile.averageRating}
                 </span>
-                <p className="mt-1.5 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-2 apple-display text-[32px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                   {stats.averageRating ? `${stats.averageRating}` : '—'}
                   {stats.averageRating ? (
                     <span className="ml-0.5 text-[15px] font-medium text-[var(--text-tertiary)]">
@@ -715,13 +751,13 @@ export function ProfileView({
               <button
                 type="button"
                 onClick={onOpenDriveCollection}
-                className="group col-span-2 sm:col-span-1 flex flex-col items-start px-5 py-4 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                className="group col-span-2 sm:col-span-1 flex flex-col items-start px-5 py-4.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]/75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               >
                 <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--accent)] transition-colors">
                   <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
                   <span>{isPt ? 'No Drive' : 'In Drive'}</span>
                 </span>
-                <p className="mt-1.5 inline-flex items-baseline gap-1 apple-display text-[30px] font-bold leading-none text-[var(--text-primary)] tabular-nums">
+                <p className="mt-2 inline-flex items-baseline gap-1 apple-display text-[32px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                   <span>{driveAvailableAnimeCount}</span>
                   <ChevronRight className="h-4 w-4 text-[var(--text-tertiary)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]" />
                 </p>
@@ -777,9 +813,9 @@ export function ProfileView({
                       onSelectItem(fav);
                       onBack();
                     }}
-                    className="group relative text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                    className="group relative rounded-xl text-left space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] cursor-pointer"
                   >
-                    <div className="replay-hover-lift aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
+                    <div className="replay-hover-lift replay-cover-frame aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
                       <GameCover
                         coverUrl={fav.coverUrl}
                         title={fav.title}
@@ -801,7 +837,7 @@ export function ProfileView({
                     {fav.title.length > 20 && (
                       <span
                         role="tooltip"
-                        className="pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[230px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] shadow-[0_12px_28px_rgba(0,0,0,0.28)] backdrop-blur-xl opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+                        className="replay-glass-popover pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[230px] rounded-xl px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
                       >
                         {fav.title}
                       </span>
@@ -850,9 +886,9 @@ export function ProfileView({
                         : `View details for ${char.name}`
                     }
                     data-testid={`profile-favorite-character-${char.id}`}
-                    className="group relative text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                    className="group relative rounded-xl text-left space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] cursor-pointer"
                   >
-                    <div className="replay-hover-lift aspect-[3/4] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
+                    <div className="replay-hover-lift replay-cover-frame aspect-[3/4] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]">
                       {char.imageUrl ? (
                         <img
                           src={char.imageUrl}
@@ -880,7 +916,7 @@ export function ProfileView({
                     {char.name.length > 17 && (
                       <span
                         role="tooltip"
-                        className="pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[220px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] shadow-[0_12px_28px_rgba(0,0,0,0.28)] backdrop-blur-xl opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+                        className="replay-glass-popover pointer-events-none absolute left-1/2 -top-2 z-20 -translate-x-1/2 -translate-y-full max-w-[220px] rounded-xl px-2.5 py-1.5 text-center text-[11.5px] font-medium leading-snug text-[var(--text-primary)] opacity-0 scale-95 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
                       >
                         {char.name}
                       </span>
@@ -915,9 +951,9 @@ export function ProfileView({
                       onSelectItem(fav);
                       onBack();
                     }}
-                    className="group text-left space-y-2.5 focus-visible:outline-none cursor-pointer"
+                    className="group rounded-xl text-left space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] cursor-pointer"
                   >
-                    <div className="replay-hover-lift aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.18)] dark:group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.48)]">
+                    <div className="replay-hover-lift replay-cover-frame aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)]">
                       <GameCover
                         coverUrl={fav.coverUrl}
                         title={fav.title}
@@ -1091,7 +1127,7 @@ export function ProfileView({
                               }
                               transition={{ duration: 0.16, ease: APPLE_EASE }}
                               className={cn(
-                                'pointer-events-none absolute left-0 z-30 w-[min(264px,calc(100vw-2.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-3.5 py-3 shadow-[0_18px_42px_rgba(0,0,0,0.32)] backdrop-blur-xl',
+                                'replay-glass-popover pointer-events-none absolute left-0 z-30 w-[min(264px,calc(100vw-2.5rem))] rounded-2xl px-3.5 py-3',
                                 placeBelow
                                   ? 'top-full mt-2.5'
                                   : 'bottom-full mb-2.5'
@@ -1220,10 +1256,9 @@ export function ProfileView({
                       >
                         {statusLabels[hoveredStatus].shortLabel} ·{' '}
                         {libraryBreakdown.statusCounts[hoveredStatus]} (
-                        {Math.round(
-                          (libraryBreakdown.statusCounts[hoveredStatus] /
-                            libraryBreakdown.total) *
-                            100
+                        {computeMetricSharePercent(
+                          libraryBreakdown.statusCounts[hoveredStatus],
+                          libraryBreakdown.total
                         )}
                         %)
                       </span>
@@ -1263,7 +1298,7 @@ export function ProfileView({
                           aria-label={`${statusLabels[seg.key].shortLabel}: ${count} (${Math.round(pct)}%)`}
                           style={{ width: `${Math.max(pct, 1.8)}%` }}
                           className={cn(
-                            'h-full first:rounded-l-full last:rounded-r-full transition-opacity duration-150 focus-visible:outline-none cursor-pointer',
+                            'h-full first:rounded-l-full last:rounded-r-full transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer',
                             seg.barClass,
                             isDimmed && 'opacity-30'
                           )}
@@ -1331,10 +1366,10 @@ export function ProfileView({
                         6,
                         Math.round((count / libraryBreakdown.maxGenreCount) * 100)
                       );
-                      const sharePct =
-                        libraryBreakdown.total > 0
-                          ? Math.round((count / libraryBreakdown.total) * 100)
-                          : 0;
+                      const sharePct = computeMetricSharePercent(
+                        count,
+                        libraryBreakdown.total
+                      );
                       const isHovered = hoveredGenre === genre;
                       const isDimmed = Boolean(
                         hoveredGenre && hoveredGenre !== genre
@@ -1461,7 +1496,7 @@ export function ProfileView({
                       data-testid="annual-goal-year-select"
                       value={selectedGoalYear}
                       onChange={(e) => setSelectedGoalYear(Number(e.target.value))}
-                      className="h-7 appearance-none rounded-[8px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-2.5 pr-6.5 text-[12px] font-medium text-[var(--text-primary)] tabular-nums transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                      className="h-7 appearance-none rounded-[8px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-2.5 pr-6.5 text-[12px] font-medium text-[var(--text-primary)] tabular-nums transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                     >
                       {annualStats.availableYears.map((yr) => (
                         <option key={yr} value={yr}>
@@ -1500,7 +1535,7 @@ export function ProfileView({
                       value={draftAnimeTarget}
                       onChange={(e) => setDraftAnimeTarget(e.target.value)}
                       data-testid="annual-goal-anime-input"
-                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none"
+                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                     />
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
@@ -1512,7 +1547,7 @@ export function ProfileView({
                       value={draftGamesTarget}
                       onChange={(e) => setDraftGamesTarget(e.target.value)}
                       data-testid="annual-goal-games-input"
-                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none"
+                      className="h-7.5 w-16 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-colors focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                     />
                   </label>
                   <button
@@ -1667,7 +1702,7 @@ export function ProfileView({
               (onConnectMalOAuth || onSyncMalOAuth) && (
                 <div
                   data-testid="annual-goals-undated-banner"
-                  className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-4 py-3"
+                  className="replay-editorial-inspector flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-[16px] px-4 py-3"
                 >
                   <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
                     {format(t.annualGoals.undatedNotice, {

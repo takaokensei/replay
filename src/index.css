@@ -254,7 +254,7 @@
 @layer base {
   html {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-      "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+      "Segoe UI", system-ui, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
@@ -325,6 +325,21 @@
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* WCAG 2.4.11 Focus Not Obscured: clear sticky floating toolbars & bottom docks */
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  [tabindex],
+  [role='button'],
+  [role='tab'],
+  [role='option'],
+  [role='menuitem'] {
+    scroll-margin-top: 84px;
+    scroll-margin-bottom: 56px;
   }
 }
 
@@ -398,11 +413,34 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
   }
 }
 
-.apple-display {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter Variable",
-    "Inter", "Segoe UI", system-ui, sans-serif;
-  letter-spacing: -0.026em;
-  text-wrap: balance;
+@layer components {
+  .apple-display {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+      "Segoe UI", system-ui, sans-serif;
+    letter-spacing: -0.026em;
+    text-wrap: balance;
+  }
+}
+
+@keyframes replay-media-stage-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.replay-media-stage-enter {
+  animation: replay-media-stage-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay-media-stage-enter {
+    animation: none;
+  }
 }
 
 .tabular-nums {
@@ -634,15 +672,103 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
   }
 }
 
-/* Liquid Glass Popover (DropdownMenu, ContextMenu, SelectContent) */
+/* Liquid Glass Popover (DropdownMenu, ContextMenu, SelectContent, Hover Tooltips) */
 .replay-glass-popover {
-  background-color: var(--glass-popover-bg);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
-  backdrop-filter: blur(18px) saturate(170%);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.56) 0%,
+      rgba(255, 255, 255, 0.14) 36%,
+      rgba(255, 255, 255, 0) 100%
+    ),
+    var(--glass-popover-bg);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
   border: 1px solid var(--glass-outer-ring);
   box-shadow:
     inset 0 1px 0 var(--glass-specular-top),
+    inset 0 0 0 0.5px var(--glass-specular-edge),
     var(--glass-popover-shadow);
+}
+
+.dark .replay-glass-popover {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.085) 0%,
+      rgba(255, 255, 255, 0.015) 36%,
+      rgba(0, 0, 0, 0.05) 100%
+    ),
+    var(--glass-popover-bg);
+}
+
+/* macOS Tahoe Native Sheet Container (Dialogs, System Settings, Quick Look, Recap Studio) */
+.replay-tahoe-sheet {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--glass-outer-ring);
+  overscroll-behavior: contain;
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular-top),
+    0 2px 6px rgba(0, 0, 0, 0.07),
+    0 24px 64px -12px rgba(0, 0, 0, 0.26);
+}
+
+.dark .replay-tahoe-sheet {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.05),
+    0 4px 12px rgba(0, 0, 0, 0.42),
+    0 32px 84px -14px rgba(0, 0, 0, 0.72);
+}
+
+/* Translucent Scroll-Reactive Sheet Header & Footer Chrome (macOS Tahoe Sheets) */
+.replay-sheet-chrome-top,
+.replay-sheet-chrome-bottom {
+  background-color: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  transition: border-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.replay-sheet-chrome-top {
+  border-bottom: 1px solid transparent;
+}
+
+.replay-sheet-chrome-top[data-scrolled='true'] {
+  border-bottom-color: var(--border-hairline);
+}
+
+.replay-sheet-chrome-bottom {
+  border-top: 1px solid transparent;
+}
+
+.replay-sheet-chrome-bottom[data-scrolled='true'] {
+  border-top-color: var(--border-hairline);
+}
+
+/* macOS System Settings Grouped Canvas & Elevated Inset List Group */
+.replay-settings-canvas {
+  background-color: color-mix(in srgb, var(--bg-inset) 78%, var(--bg-canvas));
+}
+
+.dark .replay-settings-canvas {
+  background-color: var(--bg-canvas);
+}
+
+.replay-settings-group {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 2px rgba(0, 0, 0, 0.035);
+}
+
+.dark .replay-settings-group {
+  background-color: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-surface));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.065),
+    0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 /* iOS 26 Floating Liquid Glass Capsule Tab Bar */
@@ -829,6 +955,37 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 
+/* Single cohesive macOS Tahoe detail inspector surface (replaces stacked cards) */
+.replay-editorial-inspector {
+  background-color: color-mix(in srgb, var(--bg-inset) 74%, var(--bg-surface));
+  border: 1px solid var(--border-hairline);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    var(--shadow-optical-sm);
+}
+
+.dark .replay-editorial-inspector {
+  background-color: color-mix(in srgb, var(--bg-surface) 88%, var(--bg-canvas));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    var(--shadow-optical-sm);
+}
+
+/* Deep Apple TV+ physical contact + ambient shadow for detail hero poster art */
+.replay-hero-poster-shadow {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.12),
+    0 14px 32px -8px rgba(0, 0, 0, 0.2),
+    0 32px 64px -16px rgba(0, 0, 0, 0.24);
+}
+
+.dark .replay-hero-poster-shadow {
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.45),
+    0 20px 44px -10px rgba(0, 0, 0, 0.64),
+    0 36px 76px -16px rgba(0, 0, 0, 0.78);
+}
+
 /* Floating Elevated Liquid Glass Bar (Finder / Apple Photos batch dock) */
 .liquid-glass-elevated {
   background:
@@ -881,6 +1038,10 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
   .liquid-glass-elevated {
     background: var(--glass-opaque-popover);
   }
+  .replay-sheet-chrome-top,
+  .replay-sheet-chrome-bottom {
+    background-color: var(--bg-surface);
+  }
   .replay-glass-tabbar,
   .replay-ios-tabbar {
     background: var(--glass-opaque-tabbar);
@@ -929,6 +1090,17 @@ html[data-reduce-transparency='true'] .liquid-glass-elevated {
   box-shadow: var(--glass-popover-shadow);
 }
 
+html[data-reduce-transparency='true'] .replay-sheet-chrome-top,
+html[data-reduce-transparency='true'] .replay-sheet-chrome-bottom {
+  background-color: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-reduce-transparency='true'] .replay-tahoe-sheet {
+  border-color: var(--border-strong);
+}
+
 html[data-reduce-transparency='true'] .replay-glass-tabbar,
 html[data-reduce-transparency='true'] .replay-ios-tabbar {
   background: var(--glass-opaque-tabbar);
@@ -972,6 +1144,15 @@ html[data-reduce-transparency='true'] .replay-ios-tabbar {
     background: var(--glass-opaque-popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+    border-color: var(--border-strong);
+  }
+  .replay-sheet-chrome-top,
+  .replay-sheet-chrome-bottom {
+    background-color: var(--bg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .replay-tahoe-sheet {
     border-color: var(--border-strong);
   }
   .replay-glass-tabbar,

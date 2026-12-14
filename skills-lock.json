@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "apple-design": {
+      "commit": "8660acef2380863cd8a6f40febd208e4f396d0d2",
+      "computedHash": "51f46a0bb090131ec3eaff35e66e931564d9064aaf053a0498e4667471627fee",
+      "skillPath": "skills/apple-design/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "apple-launch-film": {
+      "commit": "229022ebca76972e119e36ada23a1648d51665ab",
+      "computedHash": "9d6c49377921c1607fadf188a28d7e863f64ad83ac06962b058b076795f5f90b",
+      "skillPath": "skills/apple-launch-film/SKILL.md",
+      "source": "charlie947/motion-graphics-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

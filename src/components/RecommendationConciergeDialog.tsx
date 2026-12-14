@@ -12,8 +12,10 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   ThumbsDown,
+  Trash2,
   X,
 } from 'lucide-react';
 import { GameCover } from '@/src/components/GameCover';
@@ -22,7 +24,7 @@ import { useI18n } from '@/src/hooks/useI18n';
 import { prefetchAnimeDetails } from '@/src/lib/anime-details-cache';
 import { buildApiUrl } from '@/src/lib/api';
 import { ANIME_GENRES, type GameItem, type GameFormInput } from '@/src/lib/games-logic';
-import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
+import { APPLE_EASE } from '@/src/lib/motion';
 import type { UserTasteProfileSeed } from '@/src/lib/onboarding';
 import {
   buildHardExclusionIndex,
@@ -30,6 +32,7 @@ import {
   loadConciergeFeedback,
   saveConciergeFeedback,
   type ConciergeFeedbackItem,
+  type CuratorQuickFilterId,
   type RecommendationMoodId,
   type VerifiedRecommendationCard,
 } from '@/src/lib/recommender-engine';
@@ -44,15 +47,18 @@ interface RecommendationConciergeDialogProps {
   onAddAnimeToLibrary: (input: GameFormInput) => Promise<void> | void;
 }
 
+interface ConciergeDiagnostics {
+  excludedLibraryCount: number;
+  blockedFranchiseCount: number;
+  graphCandidatesScanned: number;
+  unseenPoolSize: number;
+  referenceMatchedTitle?: string;
+}
+
 interface ConciergeResponsePayload {
   summary?: string;
   recommendations?: VerifiedRecommendationCard[];
-  diagnostics?: {
-    excludedLibraryCount: number;
-    blockedFranchiseCount: number;
-    graphCandidatesScanned: number;
-    unseenPoolSize: number;
-  };
+  diagnostics?: ConciergeDiagnostics;
   groundingSources?: Array<{ title: string; uri: string }>;
   error?: string;
 }
@@ -62,6 +68,20 @@ interface LastDismissedState {
   index: number;
   reason: 'already_watched' | 'not_interested';
 }
+
+interface CuratorSessionSnapshot {
+  mood: RecommendationMoodId;
+  prompt: string;
+  quickFilters: CuratorQuickFilterId[];
+  includeWebSearch: boolean;
+  summary: string;
+  cards: VerifiedRecommendationCard[];
+  diagnostics: ConciergeDiagnostics | null;
+  groundingSources: Array<{ title: string; uri: string }>;
+  sessionSeenIds: number[];
+}
+
+const CURATOR_SESSION_CACHE = new Map<string, CuratorSessionSnapshot>();
 
 function mapAniListGenresToLibraryGenre(genres: string[]): string {
   const joined = genres.join(' ').toLowerCase();
@@ -82,6 +102,16 @@ function mapAniListGenresToLibraryGenre(genres: string[]): string {
   return ANIME_GENRES[0];
 }
 
+function formatFormatLabel(format: string | null | undefined, locale: string): string | null {
+  if (!format) return null;
+  if (format === 'MOVIE') {
+    if (locale === 'en') return 'Film';
+    if (locale === 'ja') return '映画';
+    return 'Filme';
+  }
+  return format;
+}
+
 export function RecommendationConciergeDialog({
   open,
   onClose,
@@ -90,41 +120,116 @@ export function RecommendationConciergeDialog({
   onboardingTaste,
   onAddAnimeToLibrary,
 }: RecommendationConciergeDialogProps) {
-  const { locale } = useI18n();
+  const { locale, translateGenre } = useI18n();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
-  const [mood, setMood] = useState<RecommendationMoodId>('dna_hidden_gems');
-  const [prompt, setPrompt] = useState('');
-  const [includeWebSearch, setIncludeWebSearch] = useState(false);
+  const initialSession = CURATOR_SESSION_CACHE.get(profileId);
+  const [mood, setMood] = useState<RecommendationMoodId>(
+    initialSession?.mood ?? 'dna_hidden_gems'
+  );
+  const [prompt, setPrompt] = useState(initialSession?.prompt ?? '');
+  const [quickFilters, setQuickFilters] = useState<CuratorQuickFilterId[]>(
+    initialSession?.quickFilters ?? []
+  );
+  const [includeWebSearch, setIncludeWebSearch] = useState(
+    initialSession?.includeWebSearch ?? false
+  );
   const [loading, setLoading] = useState(false);
   const [loadingStageIndex, setLoadingStageIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [summary, setSummary] = useState<string>('');
-  const [cards, setCards] = useState<VerifiedRecommendationCard[]>([]);
-  const [diagnostics, setDiagnostics] =
-    useState<ConciergeResponsePayload['diagnostics'] | null>(null);
+  const [summary, setSummary] = useState<string>(initialSession?.summary ?? '');
+  const [cards, setCards] = useState<VerifiedRecommendationCard[]>(
+    initialSession?.cards ?? []
+  );
+  const [diagnostics, setDiagnostics] = useState<ConciergeDiagnostics | null>(
+    initialSession?.diagnostics ?? null
+  );
   const [groundingSources, setGroundingSources] = useState<
     Array<{ title: string; uri: string }>
-  >([]);
+  >(initialSession?.groundingSources ?? []);
+  const [sessionSeenIds, setSessionSeenIds] = useState<number[]>(
+    initialSession?.sessionSeenIds ?? []
+  );
   const [addedIds, setAddedIds] = useState<Record<number, boolean>>({});
-  const [selectedCard, setSelectedCard] =
-    useState<VerifiedRecommendationCard | null>(null);
+  const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [lastDismissed, setLastDismissed] = useState<LastDismissedState | null>(null);
+  const [showFeedbackManager, setShowFeedbackManager] = useState(false);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [feedback, setFeedback] = useState<ConciergeFeedbackItem[]>(() =>
     loadConciergeFeedback(profileId)
   );
-  const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Sync profile-specific feedback & cached session on profile switch
   useEffect(() => {
     setFeedback(loadConciergeFeedback(profileId));
+    const cached = CURATOR_SESSION_CACHE.get(profileId);
+    setMood(cached?.mood ?? 'dna_hidden_gems');
+    setPrompt(cached?.prompt ?? '');
+    setQuickFilters(cached?.quickFilters ?? []);
+    setIncludeWebSearch(cached?.includeWebSearch ?? false);
+    setSummary(cached?.summary ?? '');
+    setCards(cached?.cards ?? []);
+    setDiagnostics(cached?.diagnostics ?? null);
+    setGroundingSources(cached?.groundingSources ?? []);
+    setSessionSeenIds(cached?.sessionSeenIds ?? []);
+    setSelectedCardId(null);
+    setLastDismissed(null);
+    setShowFeedbackManager(false);
+    setError(null);
   }, [profileId]);
+
+  // Persist session snapshot in memory while dialog is mounted
+  useEffect(() => {
+    CURATOR_SESSION_CACHE.set(profileId, {
+      mood,
+      prompt,
+      quickFilters,
+      includeWebSearch,
+      summary,
+      cards,
+      diagnostics,
+      groundingSources,
+      sessionSeenIds,
+    });
+  }, [
+    cards,
+    diagnostics,
+    groundingSources,
+    includeWebSearch,
+    mood,
+    profileId,
+    prompt,
+    quickFilters,
+    sessionSeenIds,
+    summary,
+  ]);
 
   useEffect(() => {
     if (!open) {
-      setSelectedCard(null);
+      setSelectedCardId(null);
+      setShowFeedbackManager(false);
     }
   }, [open]);
+
+  // Abort any in-flight request on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const selectedIndex = useMemo(
+    () =>
+      selectedCardId === null
+        ? -1
+        : cards.findIndex((item) => item.anilistId === selectedCardId),
+    [cards, selectedCardId]
+  );
+  const selectedCard = selectedIndex >= 0 ? cards[selectedIndex] ?? null : null;
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -133,8 +238,10 @@ export function RecommendationConciergeDialog({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (selectedCard) {
-          setSelectedCard(null);
+        if (selectedCardId !== null) {
+          setSelectedCardId(null);
+        } else if (showFeedbackManager) {
+          setShowFeedbackManager(false);
         } else {
           onClose();
         }
@@ -145,9 +252,8 @@ export function RecommendationConciergeDialog({
       document.body.style.overflow = prev;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose, selectedCard]);
+  }, [open, onClose, selectedCardId, showFeedbackManager]);
 
-  // Cycle contextual progress stages while curating (Apple HIG Generative AI feedback)
   useEffect(() => {
     if (!loading) {
       setLoadingStageIndex(0);
@@ -155,181 +261,9 @@ export function RecommendationConciergeDialog({
     }
     const timer = window.setInterval(() => {
       setLoadingStageIndex((prev) => (prev < 2 ? prev + 1 : prev));
-    }, 2200);
+    }, 2100);
     return () => window.clearInterval(timer);
   }, [loading]);
-
-  const copy = useMemo(() => {
-    if (locale === 'en') {
-      return {
-        title: 'AI Curator',
-        subtitle:
-          'Spoiler-free anime recommendations filtered against your watched history, sequels, and taste profile.',
-        placeholder:
-          'Describe what you want (e.g., psychological mystery under 24 eps, no isekai)…',
-        searchBtn: 'Curate',
-        searchingBtn: 'Curating',
-        loadingStages: [
-          'Blocking watched titles and related franchises…',
-          'Cross-checking MyAnimeList IDs with the AniList graph…',
-          'Selecting unseen matches without spoilers…',
-        ],
-        webToggle: 'Web search',
-        moods: [
-          { id: 'dna_hidden_gems' as const, label: 'DNA Gems' },
-          { id: 'fresh_contrast' as const, label: 'New Horizons' },
-          { id: 'short_complete' as const, label: 'Short (≤ 24 ep)' },
-          { id: 'recent_seasonal' as const, label: 'Recent (24–26)' },
-        ],
-        moodGroupAria: 'Curation mode',
-        guardrail: (libCount: number, feedbackCount: number) =>
-          `${libCount} library titles & franchises excluded${feedbackCount > 0 ? ` · ${feedbackCount} ${feedbackCount === 1 ? 'taste note' : 'taste notes'}` : ''}`,
-        diagnosticsLine: (blockedFranchises: number, scanned: number) =>
-          `${blockedFranchises} franchise entries blocked · ${scanned} candidates evaluated · 0 repeats`,
-        addToList: 'Plan to Watch',
-        added: 'In Library',
-        alreadySeen: 'Seen',
-        alreadySeenTitle: 'Mark as already seen',
-        notInterested: 'Skip',
-        notInterestedTitle: 'Not for me',
-        viewDetails: 'Details',
-        connectedLabel: 'Because you liked',
-        matchSuffix: '% match',
-        emptyTitle: 'Ready to discover something new',
-        emptyHint:
-          'Pick a mode above or describe a mood, pacing, or themes to avoid. Every watched entry, sequel, spin-off, and dropped pattern is excluded automatically.',
-        quickPrompts: [
-          'Tight psychological thriller under 24 eps',
-          'Atmospheric fantasy with mature writing',
-          'Quiet slice of life, no melodrama',
-        ],
-        sourcesLabel: 'Web sources',
-        closeAria: 'Close AI Curator',
-        clearPromptAria: 'Clear prompt',
-        dnaSummaryLabel: 'DNA',
-        undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
-          reason === 'already_watched'
-            ? `“${title}” marked as already seen`
-            : `“${title}” hidden from future recommendations`,
-        undoAction: 'Undo',
-        retry: 'Try again',
-        aiDisclosure:
-          'AI-generated suggestions cross-referencing your library (MyAnimeList IDs) with the AniList recommendation graph and MyAnimeList details · May occasionally contain inaccuracies.',
-      };
-    }
-    if (locale === 'ja') {
-      return {
-        title: 'AI キュレーター',
-        subtitle:
-          '視聴済み作品や関連シリーズを自動除外し、あなたの好みからネタバレなしで厳選します。',
-        placeholder:
-          '気分や条件を入力（例：24話以内の心理サスペンス、異世界なし）…',
-        searchBtn: '探す',
-        searchingBtn: '分析中',
-        loadingStages: [
-          '視聴済み作品と関連シリーズを除外しています…',
-          'MyAnimeList ID と AniList 推薦グラフを照合しています…',
-          '未視聴の作品をネタバレなしで厳選しています…',
-        ],
-        webToggle: 'Web 検索',
-        moods: [
-          { id: 'dna_hidden_gems' as const, label: '隠れた名作' },
-          { id: 'fresh_contrast' as const, label: '新しい切り口' },
-          { id: 'short_complete' as const, label: '短期完結' },
-          { id: 'recent_seasonal' as const, label: '最新作' },
-        ],
-        moodGroupAria: 'キュレーションモード',
-        guardrail: (libCount: number, feedbackCount: number) =>
-          `${libCount} 作品と関連作を除外済み${feedbackCount > 0 ? ` · 調整 ${feedbackCount} 件` : ''}`,
-        diagnosticsLine: (blockedFranchises: number, scanned: number) =>
-          `関連作 ${blockedFranchises} 件を除外 · 候補 ${scanned} 件を解析 · 重複 0 件`,
-        addToList: '見たいに追加',
-        added: 'ライブラリ済み',
-        alreadySeen: '視聴済み',
-        alreadySeenTitle: '視聴済みとして除外',
-        notInterested: '除外',
-        notInterestedTitle: '興味なし',
-        viewDetails: '詳細を見る',
-        connectedLabel: '関連作品',
-        matchSuffix: '% 一致',
-        emptyTitle: 'まだ見ぬ作品を見つけましょう',
-        emptyHint:
-          'モードを選ぶか見たい気分を入力してください。視聴済み・続編・スピンオフ・視聴中止の傾向は自動で除外されます。',
-        quickPrompts: [
-          '24話以内で完結する心理サスペンス',
-          '世界観が深い大人向けファンタジー',
-          '落ち着いた雰囲気の日常作品',
-        ],
-        sourcesLabel: '参照元',
-        closeAria: 'AI キュレーターを閉じる',
-        clearPromptAria: '入力をクリア',
-        dnaSummaryLabel: '傾向',
-        undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
-          reason === 'already_watched'
-            ? `「${title}」を視聴済みとして除外しました`
-            : `「${title}」を今後の候補から除外しました`,
-        undoAction: '元に戻す',
-        retry: '再試行',
-        aiDisclosure:
-          'ライブラリの MyAnimeList ID と AniList の推薦グラフ・MyAnimeList 作品データを照合した AI 提案です。内容に誤りが含まれる場合があります。',
-      };
-    }
-    return {
-      title: 'Curadoria IA',
-      subtitle:
-        'Recomendações sem spoilers com bloqueio automático de franquias já assistidas e respeito ao seu DNA.',
-      placeholder:
-        'Descreva o que busca (ex: suspense psicológico até 24 eps, sem isekai)…',
-      searchBtn: 'Curar',
-      searchingBtn: 'Curando',
-      loadingStages: [
-        'Bloqueando títulos da biblioteca e franquias relacionadas…',
-        'Cruzando IDs do MyAnimeList com o grafo do AniList…',
-        'Selecionando obras inéditas sem spoilers…',
-      ],
-      webToggle: 'Busca web',
-      moods: [
-        { id: 'dna_hidden_gems' as const, label: 'Joias do DNA' },
-        { id: 'fresh_contrast' as const, label: 'Fora da bolha' },
-        { id: 'short_complete' as const, label: 'Curtos (≤ 24)' },
-        { id: 'recent_seasonal' as const, label: 'Recentes' },
-      ],
-      moodGroupAria: 'Modo de curadoria',
-      guardrail: (libCount: number, feedbackCount: number) =>
-        `${libCount} títulos e franquias excluídos${feedbackCount > 0 ? ` · ${feedbackCount} ${feedbackCount === 1 ? 'ajuste' : 'ajustes'}` : ''}`,
-      diagnosticsLine: (blockedFranchises: number, scanned: number) =>
-        `${blockedFranchises} franquias bloqueadas · ${scanned} candidatos analisados · 0 repetições`,
-      addToList: 'Quero assistir',
-      added: 'Na biblioteca',
-      alreadySeen: 'Já vi',
-      alreadySeenTitle: 'Marcar como já assistido',
-      notInterested: 'Ignorar',
-      notInterestedTitle: 'Não me interessa',
-      viewDetails: 'Ver detalhes',
-      connectedLabel: 'Relacionado a',
-      matchSuffix: '% compatível',
-      emptyTitle: 'Descubra sua próxima história',
-      emptyHint:
-        'Escolha um modo acima ou descreva o clima e o que prefere evitar. Sua biblioteca inteira, continuações, OVAs e padrões abandonados são filtrados automaticamente.',
-      quickPrompts: [
-        'Suspense psicológico fechado em até 24 eps',
-        'Fantasia atmosférica com roteiro maduro',
-        'Slice of life calmo sem melodrama',
-      ],
-      sourcesLabel: 'Fontes',
-      closeAria: 'Fechar Curadoria IA',
-      clearPromptAria: 'Limpar busca',
-      dnaSummaryLabel: 'DNA',
-      undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
-        reason === 'already_watched'
-          ? `“${title}” marcado como já assistido`
-          : `“${title}” ocultado de futuras curadorias`,
-      undoAction: 'Desfazer',
-      retry: 'Tentar novamente',
-      aiDisclosure:
-        'Sugestões geradas por IA cruzando sua biblioteca (IDs do MyAnimeList) com o grafo de recomendações do AniList e fichas do MyAnimeList · Podem conter imprecisões.',
-    };
-  }, [locale]);
 
   const exclusionIndex = useMemo(
     () => buildHardExclusionIndex(library, feedback),
@@ -341,16 +275,300 @@ export function RecommendationConciergeDialog({
     [library, onboardingTaste, feedback]
   );
 
+  const copy = useMemo(() => {
+    const topFavoriteTitle = tasteProfile.enduringDna.topFavorites[0]?.title;
+
+    if (locale === 'en') {
+      const quickPrompts = [
+        ...(topFavoriteTitle
+          ? [`Similar to ${topFavoriteTitle}, no spoilers`]
+          : []),
+        'Tight psychological mystery under 12 eps',
+        'Atmospheric fantasy, no isekai',
+        'Acclaimed standalone anime film',
+      ].slice(0, 4);
+
+      return {
+        title: 'AI Curator',
+        subtitle:
+          'Spoiler-free picks tailored to your taste DNA with watched titles and related franchises automatically blocked.',
+        placeholder:
+          'Describe a mood or reference (e.g., like Steins;Gate, mystery under 12 eps, no isekai)…',
+        searchBtn: 'Curate',
+        searchingBtn: 'Curating',
+        freshBatchBtn: 'Fresh batch',
+        freshBatchTitle: 'Generate a new set without repeating these picks',
+        loadingStages: [
+          'Blocking watched titles and franchise relations…',
+          'Traversing your taste DNA on the AniList graph…',
+          'Ranking unseen matches without spoilers…',
+        ],
+        webToggle: 'Web search',
+        moods: [
+          { id: 'dna_hidden_gems' as const, label: 'DNA Gems' },
+          { id: 'fresh_contrast' as const, label: 'New Horizons' },
+          { id: 'short_complete' as const, label: 'Short' },
+          { id: 'recent_seasonal' as const, label: 'Recent' },
+          { id: 'movies' as const, label: 'Films' },
+        ],
+        quickFilterOptions: [
+          { id: 'no_isekai' as const, label: 'No isekai' },
+          { id: 'under_13' as const, label: '≤ 13 eps' },
+          { id: 'high_rated' as const, label: 'Score ≥ 8' },
+          { id: 'classic_era' as const, label: 'Classics' },
+        ],
+        moodGroupAria: 'Curation mode',
+        filtersGroupAria: 'Quick filters',
+        guardrail: (libCount: number) =>
+          `${libCount} library titles & franchises blocked`,
+        adjustmentsBtn: (count: number) =>
+          `Adjustments (${count})`,
+        adjustmentsTitle: 'Saved curation adjustments',
+        adjustmentsResetAll: 'Clear all',
+        adjustmentsSeenTag: 'Already seen',
+        adjustmentsSkipTag: 'Skipped',
+        removeAdjustmentAria: (title: string) => `Remove ${title} from adjustments`,
+        diagnosticsLine: (
+          blockedFranchises: number,
+          scanned: number,
+          refTitle?: string
+        ) =>
+          `${refTitle ? `Anchor: ${refTitle} · ` : ''}${blockedFranchises} franchise entries blocked · ${scanned} evaluated · 0 repeats`,
+        spotlightKicker: 'Top Curator Match',
+        addToList: 'Plan to Watch',
+        added: 'In Library',
+        alreadySeen: 'Seen',
+        alreadySeenTitle: 'Mark as already seen',
+        notInterested: 'Skip',
+        notInterestedTitle: 'Not for me',
+        viewDetails: 'Details',
+        connectedLabel: 'Because you liked',
+        matchSuffix: '% match',
+        emptyTitle: 'Discover your next favorite',
+        emptyHint:
+          'Pick a mode, combine quick filters, or ask for something like a title you love. Every watched anime, sequel, spin-off, and dropped pattern is filtered out automatically.',
+        dnaGenresLabel: 'Top genres',
+        dnaStudiosLabel: 'Recurring studios',
+        dnaMomentumLabel: 'Watching now',
+        dnaEmptyFallback: 'Import or rate titles to refine',
+        quickPrompts,
+        sourcesLabel: 'Web sources',
+        closeAria: 'Close AI Curator',
+        clearPromptAria: 'Clear prompt',
+        undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
+          reason === 'already_watched'
+            ? `“${title}” marked as already seen`
+            : `“${title}” hidden from future recommendations`,
+        undoAction: 'Undo',
+        retry: 'Try again',
+        aiDisclosure:
+          'AI-curated suggestions cross-referencing your MyAnimeList IDs with the AniList graph · May occasionally contain inaccuracies.',
+      };
+    }
+
+    if (locale === 'ja') {
+      const quickPrompts = [
+        ...(topFavoriteTitle ? [`${topFavoriteTitle}に似た雰囲気の作品`] : []),
+        '12話以内で完結する心理ミステリー',
+        '異世界なしで世界観が深いファンタジー',
+        '評価の高い劇場版アニメ',
+      ].slice(0, 4);
+
+      return {
+        title: 'AI キュレーター',
+        subtitle:
+          '視聴済み作品や関連シリーズを自動除外し、あなたの好みからネタバレなしで厳選します。',
+        placeholder:
+          '気分や参考作品を入力（例：Steins;Gate風、12話以内、異世界なし）…',
+        searchBtn: '探す',
+        searchingBtn: '分析中',
+        freshBatchBtn: '別の候補',
+        freshBatchTitle: '今回の候補を除外して新しい作品を提案',
+        loadingStages: [
+          '視聴済み作品と関連シリーズを除外しています…',
+          'AniList 推薦グラフから候補を探索しています…',
+          '未視聴の作品をネタバレなしで厳選しています…',
+        ],
+        webToggle: 'Web 検索',
+        moods: [
+          { id: 'dna_hidden_gems' as const, label: '隠れた名作' },
+          { id: 'fresh_contrast' as const, label: '新しい切り口' },
+          { id: 'short_complete' as const, label: '短期完結' },
+          { id: 'recent_seasonal' as const, label: '最新作' },
+          { id: 'movies' as const, label: '劇場版' },
+        ],
+        quickFilterOptions: [
+          { id: 'no_isekai' as const, label: '異世界なし' },
+          { id: 'under_13' as const, label: '13話以内' },
+          { id: 'high_rated' as const, label: '高評価' },
+          { id: 'classic_era' as const, label: '名作年代' },
+        ],
+        moodGroupAria: 'キュレーションモード',
+        filtersGroupAria: 'クイックフィルター',
+        guardrail: (libCount: number) => `${libCount} 作品と関連作を除外済み`,
+        adjustmentsBtn: (count: number) => `調整 (${count})`,
+        adjustmentsTitle: '保存済みの除外・調整',
+        adjustmentsResetAll: 'すべて解除',
+        adjustmentsSeenTag: '視聴済み',
+        adjustmentsSkipTag: '除外',
+        removeAdjustmentAria: (title: string) => `${title}の調整を解除`,
+        diagnosticsLine: (
+          blockedFranchises: number,
+          scanned: number,
+          refTitle?: string
+        ) =>
+          `${refTitle ? `基準: ${refTitle} · ` : ''}関連作 ${blockedFranchises} 件を除外 · 候補 ${scanned} 件を解析 · 重複 0 件`,
+        spotlightKicker: '最有力のおすすめ',
+        addToList: '見たいに追加',
+        added: 'ライブラリ済み',
+        alreadySeen: '視聴済み',
+        alreadySeenTitle: '視聴済みとして除外',
+        notInterested: '除外',
+        notInterestedTitle: '興味なし',
+        viewDetails: '詳細を見る',
+        connectedLabel: '関連作品',
+        matchSuffix: '% 一致',
+        emptyTitle: 'まだ見ぬ名作を見つけましょう',
+        emptyHint:
+          'モードやフィルターを選ぶか、好きな作品に似た条件を入力してください。視聴済み・続編・スピンオフは自動で除外されます。',
+        dnaGenresLabel: '好みのジャンル',
+        dnaStudiosLabel: 'よく見るスタジオ',
+        dnaMomentumLabel: '視聴中',
+        dnaEmptyFallback: '作品を登録・評価すると精度が上がります',
+        quickPrompts,
+        sourcesLabel: '参照元',
+        closeAria: 'AI キュレーターを閉じる',
+        clearPromptAria: '入力をクリア',
+        undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
+          reason === 'already_watched'
+            ? `「${title}」を視聴済みとして除外しました`
+            : `「${title}」を今後の候補から除外しました`,
+        undoAction: '元に戻す',
+        retry: '再試行',
+        aiDisclosure:
+          'ライブラリの MyAnimeList ID と AniList 推薦グラフを照合した AI 提案です。内容に誤りが含まれる場合があります。',
+      };
+    }
+
+    const quickPrompts = [
+      ...(topFavoriteTitle
+        ? [`Parecido com ${topFavoriteTitle}, sem spoilers`]
+        : []),
+      'Suspense psicológico fechado em até 12 eps',
+      'Fantasia atmosférica madura, sem isekai',
+      'Filme de animação marcante e fechado',
+    ].slice(0, 4);
+
+    return {
+      title: 'Curadoria IA',
+      subtitle:
+        'Recomendações sem spoilers alinhadas ao seu DNA, com bloqueio automático da sua biblioteca e franquias.',
+      placeholder:
+        'Descreva o clima ou referência (ex: parecido com Steins;Gate, até 12 eps, sem isekai)…',
+      searchBtn: 'Curar',
+      searchingBtn: 'Curando',
+      freshBatchBtn: 'Nova leva',
+      freshBatchTitle: 'Gerar novas opções sem repetir os títulos atuais',
+      loadingStages: [
+        'Bloqueando biblioteca e relações de franquia…',
+        'Cruzando seu DNA com o grafo do AniList…',
+        'Selecionando obras inéditas sem spoilers…',
+      ],
+      webToggle: 'Busca web',
+      moods: [
+        { id: 'dna_hidden_gems' as const, label: 'Joias do DNA' },
+        { id: 'fresh_contrast' as const, label: 'Fora da bolha' },
+        { id: 'short_complete' as const, label: 'Curtos' },
+        { id: 'recent_seasonal' as const, label: 'Recentes' },
+        { id: 'movies' as const, label: 'Filmes' },
+      ],
+      quickFilterOptions: [
+        { id: 'no_isekai' as const, label: 'Sem isekai' },
+        { id: 'under_13' as const, label: '≤ 13 eps' },
+        { id: 'high_rated' as const, label: 'Nota ≥ 8' },
+        { id: 'classic_era' as const, label: 'Clássicos' },
+      ],
+      moodGroupAria: 'Modo de curadoria',
+      filtersGroupAria: 'Filtros rápidos',
+      guardrail: (libCount: number) =>
+        `${libCount} títulos e franquias bloqueados`,
+      adjustmentsBtn: (count: number) => `Ajustes (${count})`,
+      adjustmentsTitle: 'Ajustes salvos da curadoria',
+      adjustmentsResetAll: 'Limpar tudo',
+      adjustmentsSeenTag: 'Já assistido',
+      adjustmentsSkipTag: 'Ignorado',
+      removeAdjustmentAria: (title: string) => `Remover ${title} dos ajustes`,
+      diagnosticsLine: (
+        blockedFranchises: number,
+        scanned: number,
+        refTitle?: string
+      ) =>
+        `${refTitle ? `Âncora: ${refTitle} · ` : ''}${blockedFranchises} franquias bloqueadas · ${scanned} candidatos analisados · 0 repetições`,
+      spotlightKicker: 'Destaque da curadoria',
+      addToList: 'Quero assistir',
+      added: 'Na biblioteca',
+      alreadySeen: 'Já vi',
+      alreadySeenTitle: 'Marcar como já assistido',
+      notInterested: 'Ignorar',
+      notInterestedTitle: 'Não me interessa',
+      viewDetails: 'Ver detalhes',
+      connectedLabel: 'Relacionado a',
+      matchSuffix: '% compatível',
+      emptyTitle: 'Descubra sua próxima história',
+      emptyHint:
+        'Escolha um modo, combine filtros rápidos ou peça algo parecido com um favorito. Toda a sua biblioteca, continuações, OVAs e padrões abandonados são filtrados automaticamente.',
+      dnaGenresLabel: 'Gêneros fortes',
+      dnaStudiosLabel: 'Estúdios recorrentes',
+      dnaMomentumLabel: 'Assistindo agora',
+      dnaEmptyFallback: 'Importe ou avalie animes para refinar',
+      quickPrompts,
+      sourcesLabel: 'Fontes',
+      closeAria: 'Fechar Curadoria IA',
+      clearPromptAria: 'Limpar busca',
+      undoDismissed: (title: string, reason: 'already_watched' | 'not_interested') =>
+        reason === 'already_watched'
+          ? `“${title}” marcado como já assistido`
+          : `“${title}” ocultado de futuras curadorias`,
+      undoAction: 'Desfazer',
+      retry: 'Tentar novamente',
+      aiDisclosure:
+        'Sugestões geradas por IA cruzando seus IDs do MyAnimeList com o grafo de recomendações do AniList · Podem conter imprecisões.',
+    };
+  }, [locale, tasteProfile.enduringDna.topFavorites]);
+
   const runCuratorQuery = useCallback(
-    async (overrideMood?: RecommendationMoodId, overridePrompt?: string) => {
-      const effectiveMood = overrideMood ?? mood;
-      const effectivePrompt = (overridePrompt ?? prompt).trim();
+    async (options?: {
+      mood?: RecommendationMoodId;
+      prompt?: string;
+      quickFilters?: CuratorQuickFilterId[];
+      freshBatch?: boolean;
+    }) => {
+      const effectiveMood = options?.mood ?? mood;
+      const effectivePrompt = (options?.prompt ?? prompt).trim();
+      const effectiveFilters = options?.quickFilters ?? quickFilters;
+
+      let effectiveSessionExcluded: number[];
+      if (options?.freshBatch) {
+        const merged = Array.from(
+          new Set([...sessionSeenIds, ...cards.map((c) => c.anilistId)])
+        ).slice(-120);
+        effectiveSessionExcluded = merged;
+        setSessionSeenIds(merged);
+      } else {
+        effectiveSessionExcluded = [];
+        setSessionSeenIds([]);
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       setLoading(true);
       setLoadingStageIndex(0);
       setError(null);
-      setSelectedCard(null);
+      setSelectedCardId(null);
       setLastDismissed(null);
+      setShowFeedbackManager(false);
 
       try {
         const seedMalIds = tasteProfile.enduringDna.topFavorites
@@ -361,13 +579,16 @@ export function RecommendationConciergeDialog({
         const res = await fetch(buildApiUrl('/api/recommendations/query'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             prompt: effectivePrompt,
             mood: effectiveMood,
+            quickFilters: effectiveFilters,
             locale,
             includeWebSearch: includeWebSearch || effectiveMood === 'recent_seasonal',
             excludedMalIds: [...exclusionIndex.malIds],
             excludedAnilistIds: [...exclusionIndex.anilistIds],
+            sessionExcludedAnilistIds: effectiveSessionExcluded,
             excludedTitles: library
               .filter((g) => g.mediaType === 'anime')
               .map((g) => g.title)
@@ -376,6 +597,8 @@ export function RecommendationConciergeDialog({
             tasteProfile,
           }),
         });
+
+        if (controller.signal.aborted) return;
 
         const payload = (await res.json().catch(() => ({}))) as ConciergeResponsePayload;
         if (!res.ok) {
@@ -388,21 +611,51 @@ export function RecommendationConciergeDialog({
           return;
         }
 
+        const nextCards = payload.recommendations ?? [];
         setSummary(payload.summary ?? '');
-        setCards(payload.recommendations ?? []);
+        setCards(nextCards);
         setDiagnostics(payload.diagnostics ?? null);
         setGroundingSources(payload.groundingSources ?? []);
-      } catch {
+        scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(
           locale === 'en'
             ? 'Network error contacting the AI Curator.'
             : 'Erro de conexão com a Curadoria IA.'
         );
       } finally {
-        setLoading(false);
+        if (abortControllerRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
-    [exclusionIndex, feedback, includeWebSearch, library, locale, mood, prompt, tasteProfile]
+    [
+      cards,
+      exclusionIndex,
+      feedback,
+      includeWebSearch,
+      library,
+      locale,
+      mood,
+      prompt,
+      quickFilters,
+      sessionSeenIds,
+      tasteProfile,
+    ]
+  );
+
+  const toggleQuickFilter = useCallback(
+    (filterId: CuratorQuickFilterId) => {
+      const nextFilters = quickFilters.includes(filterId)
+        ? quickFilters.filter((f) => f !== filterId)
+        : [...quickFilters, filterId];
+      setQuickFilters(nextFilters);
+      if (cards.length > 0) {
+        void runCuratorQuery({ quickFilters: nextFilters });
+      }
+    },
+    [cards.length, quickFilters, runCuratorQuery]
   );
 
   const handleFeedback = useCallback(
@@ -434,6 +687,24 @@ export function RecommendationConciergeDialog({
     },
     [cards, profileId]
   );
+
+  const handleRemoveFeedbackItem = useCallback(
+    (anilistId: number) => {
+      setFeedback((prev) => {
+        const updated = prev.filter((item) => item.anilistId !== anilistId);
+        saveConciergeFeedback(profileId, updated);
+        if (updated.length === 0) setShowFeedbackManager(false);
+        return updated;
+      });
+    },
+    [profileId]
+  );
+
+  const handleResetAllFeedback = useCallback(() => {
+    setFeedback([]);
+    saveConciergeFeedback(profileId, []);
+    setShowFeedbackManager(false);
+  }, [profileId]);
 
   const handleUndoDismiss = useCallback(() => {
     if (!lastDismissed) return;
@@ -477,6 +748,19 @@ export function RecommendationConciergeDialog({
     [onAddAnimeToLibrary]
   );
 
+  const spotlightCard = cards[0] ?? null;
+  const secondaryCards = cards.slice(1);
+
+  const dnaTopGenres = useMemo(
+    () =>
+      tasteProfile.enduringDna.weightedGenres
+        .slice(0, 3)
+        .map((g) => translateGenre(g.genre)),
+    [tasteProfile.enduringDna.weightedGenres, translateGenre]
+  );
+  const dnaStudios = tasteProfile.enduringDna.recurringStudios.slice(0, 3);
+  const dnaMomentum = tasteProfile.currentMomentum.slice(0, 2).map((m) => m.title);
+
   return (
     <AnimatePresence>
       {open && (
@@ -510,582 +794,947 @@ export function RecommendationConciergeDialog({
               duration: prefersReducedMotion ? 0.01 : 0.22,
               ease: APPLE_EASE,
             }}
-            className="relative flex max-h-[92dvh] sm:max-h-[min(88dvh,840px)] w-full max-w-[920px] flex-col overflow-hidden rounded-t-[24px] sm:rounded-[22px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_28px_84px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_32px_90px_rgba(0,0,0,0.62)]"
+            className="relative flex max-h-[92dvh] sm:max-h-[min(88dvh,860px)] w-full max-w-[940px] flex-col overflow-hidden rounded-t-[24px] sm:rounded-[22px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[0_28px_84px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_32px_90px_rgba(0,0,0,0.62)]"
           >
             {selectedCard ? (
               <RecommendationAnimeDetailView
                 card={selectedCard}
                 isAdded={Boolean(addedIds[selectedCard.anilistId])}
-                onBack={() => setSelectedCard(null)}
+                positionLabel={
+                  cards.length > 1 ? `${selectedIndex + 1} / ${cards.length}` : undefined
+                }
+                onPrev={
+                  selectedIndex > 0
+                    ? () => setSelectedCardId(cards[selectedIndex - 1].anilistId)
+                    : undefined
+                }
+                onNext={
+                  selectedIndex >= 0 && selectedIndex < cards.length - 1
+                    ? () => setSelectedCardId(cards[selectedIndex + 1].anilistId)
+                    : undefined
+                }
+                onBack={() => setSelectedCardId(null)}
                 onClose={onClose}
                 onAdd={handleAddCard}
-                onFeedback={handleFeedback}
+                onFeedback={(card, reason) => {
+                  handleFeedback(card, reason);
+                  setSelectedCardId(null);
+                }}
               />
             ) : (
-            <>
-            {/* macOS Tahoe Sheet Header + Controls */}
-            <header
-              className={cn(
-                'shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6 transition-[border-color,box-shadow] duration-150',
-                hasScrolled
-                  ? 'border-b border-[var(--border-strong)] shadow-[0_6px_18px_-12px_rgba(0,0,0,0.25)]'
-                  : 'border-b border-[var(--border-hairline)]'
-              )}
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <h2 className="apple-display text-[22px] sm:text-[24px] font-bold tracking-[-0.028em] text-[var(--text-primary)] leading-tight">
-                    {copy.title}
-                  </h2>
-                  <p className="mt-1 text-[13px] leading-[1.45] text-[var(--text-secondary)] max-w-[66ch]">
-                    {copy.subtitle}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label={copy.closeAria}
-                  data-testid="ai-curator-close-button"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer"
+              <>
+                {/* macOS Tahoe Sheet Header + Controls */}
+                <header
+                  className={cn(
+                    'shrink-0 px-5 pt-4 pb-3 sm:px-7 sm:pt-5 sm:pb-3.5 transition-[border-color,box-shadow] duration-150',
+                    hasScrolled
+                      ? 'border-b border-[var(--border-strong)] shadow-[0_6px_18px_-12px_rgba(0,0,0,0.25)]'
+                      : 'border-b border-[var(--border-hairline)]'
+                  )}
                 >
-                  <X className="h-4 w-4" strokeWidth={2} />
-                </button>
-              </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <h2 className="apple-display text-[22px] sm:text-[24px] font-bold tracking-[-0.028em] text-[var(--text-primary)] leading-tight">
+                        {copy.title}
+                      </h2>
+                      <p className="mt-1 text-[13px] leading-[1.45] text-[var(--text-secondary)] max-w-[66ch]">
+                        {copy.subtitle}
+                      </p>
+                    </div>
 
-              {/* macOS Tahoe Capsule Search Prompt + Single Primary CTA */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runCuratorQuery();
-                }}
-                className="mt-4 flex flex-col sm:flex-row gap-2.5"
-              >
-                <div className="relative flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-4 top-1/2 h-[15px] w-[15px] -translate-y-1/2 text-[var(--text-tertiary)]"
-                    strokeWidth={2}
-                  />
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    placeholder={copy.placeholder}
-                    data-testid="ai-curator-prompt-input"
-                    className="h-[40px] w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 pl-10 pr-9 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--accent)]/20 focus:outline-none transition-[border-color,background-color,box-shadow] duration-150"
-                  />
-                  {prompt.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setPrompt('');
-                        inputRef.current?.focus();
-                      }}
-                      aria-label={copy.clearPromptAria}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/35 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                      onClick={onClose}
+                      aria-label={copy.closeAria}
+                      data-testid="ai-curator-close-button"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
-                      <X className="h-3 w-3" strokeWidth={2.4} />
+                      <X className="h-4 w-4" strokeWidth={2} />
                     </button>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  data-testid="ai-curator-submit-button"
-                  className="replay-primary-pill inline-flex h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full px-5 text-[13.5px] font-semibold disabled:opacity-60 active:scale-[0.98] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
-                >
-                  {loading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
-                  )}
-                  <span>{loading ? copy.searchingBtn : copy.searchBtn}</span>
-                </button>
-              </form>
-
-              {/* Native macOS Segmented Mode Control + Quiet Web Switch */}
-              <div className="mt-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                <div
-                  role="group"
-                  aria-label={copy.moodGroupAria}
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-0.5 rounded-[9px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]"
-                >
-                  {copy.moods.map((item) => {
-                    const active = mood === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setMood(item.id);
-                          if (cards.length > 0 || !prompt.trim()) {
-                            void runCuratorQuery(item.id, prompt);
-                          }
-                        }}
-                        data-testid={`ai-curator-mood-${item.id}`}
-                        className={cn(
-                          'relative flex h-[28px] items-center justify-center rounded-[7px] px-3 text-[12px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
-                          active
-                            ? 'text-[var(--text-primary)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        )}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId={
-                              prefersReducedMotion ? undefined : 'ai-curator-mood-indicator'
-                            }
-                            transition={
-                              prefersReducedMotion
-                                ? { duration: 0.01 }
-                                : APPLE_SPRING_SNAPPY
-                            }
-                            aria-hidden="true"
-                            className="absolute inset-0 rounded-[7px] bg-[var(--bg-surface)] dark:bg-[#3a3a3f] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
-                          />
-                        )}
-                        <span className="relative z-10 truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Native macOS Inline Switch */}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={includeWebSearch}
-                  onClick={() => setIncludeWebSearch((prev) => !prev)}
-                  data-testid="ai-curator-web-toggle"
-                  className="inline-flex items-center justify-between md:justify-end gap-2.5 self-start md:self-auto rounded-[8px] py-1 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <Globe
-                      className={cn(
-                        'h-3.5 w-3.5 transition-colors duration-150',
-                        includeWebSearch
-                          ? 'text-[var(--accent)]'
-                          : 'text-[var(--text-tertiary)]'
-                      )}
-                      strokeWidth={1.9}
-                    />
-                    <span>{copy.webToggle}</span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors duration-150',
-                      includeWebSearch
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-black/[0.16] dark:bg-white/[0.18]'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'inline-block h-[14px] w-[14px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                        includeWebSearch ? 'translate-x-[16px]' : 'translate-x-[2px]'
-                      )}
-                    />
-                  </span>
-                </button>
-              </div>
-
-              {/* Quiet Unboxed Guardrail Status Line */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-                <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-                  <ShieldCheck
-                    className="h-3.5 w-3.5 text-[var(--accent)] shrink-0"
-                    strokeWidth={2}
-                  />
-                  <span>
-                    {copy.guardrail(tasteProfile.totalAnimeInLibrary, feedback.length)}
-                  </span>
-                </span>
-                {tasteProfile.enduringDna.weightedGenres.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <span aria-hidden="true" className="hidden sm:inline">·</span>
-                    <span className="truncate">
-                      {copy.dnaSummaryLabel}:{' '}
-                      {tasteProfile.enduringDna.weightedGenres
-                        .slice(0, 3)
-                        .map((g) => g.genre)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                )}
-              </div>
-            </header>
-
-            {/* Results Viewport */}
-            <div
-              onScroll={(e) => {
-                const scrolled = e.currentTarget.scrollTop > 4;
-                if (scrolled !== hasScrolled) setHasScrolled(scrolled);
-              }}
-              className="flex-1 overflow-y-auto px-5 py-5 sm:px-7"
-            >
-              {/* Inline Undo Toast Strip for Feedback Revisions (Apple HIG Generative AI Agency) */}
-              <AnimatePresence initial={false}>
-                {lastDismissed && !loading && (
-                  <motion.div
-                    key={`undo-${lastDismissed.card.anilistId}`}
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                    transition={{ duration: 0.16, ease: APPLE_EASE }}
-                    data-testid="ai-curator-undo-banner"
-                    className="mb-4 flex items-center justify-between gap-3 rounded-[12px] bg-[var(--bg-subtle)]/85 px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]"
-                  >
-                    <span className="truncate">
-                      {copy.undoDismissed(lastDismissed.card.title, lastDismissed.reason)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleUndoDismiss}
-                      data-testid="ai-curator-undo-button"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-active)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" strokeWidth={2.2} />
-                      <span>{copy.undoAction}</span>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Staged Contextual Loading + Geometry-Matched Calm Skeletons */}
-              {loading && (
-                <div data-testid="ai-curator-loading" className="space-y-5">
-                  <div className="flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)]">
-                    <Loader2
-                      className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]"
-                      strokeWidth={2.2}
-                    />
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.span
-                        key={loadingStageIndex}
-                        initial={
-                          prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 3 }
-                        }
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
-                        transition={{ duration: 0.16, ease: APPLE_EASE }}
-                        className="font-medium text-[var(--text-primary)]"
-                      >
-                        {copy.loadingStages[loadingStageIndex]}
-                      </motion.span>
-                    </AnimatePresence>
                   </div>
 
-                  <div
-                    aria-hidden="true"
-                    className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5"
+                  {/* Capsule Search Prompt + Single Primary CTA */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runCuratorQuery();
+                    }}
+                    className="mt-4 flex flex-col sm:flex-row gap-2.5"
                   >
-                    {[0, 1, 2, 3].map((slot) => (
-                      <div
-                        key={slot}
-                        className="flex gap-4 border-b border-[var(--border-hairline)] pb-5"
+                    <div className="relative flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-4 top-1/2 h-[15px] w-[15px] -translate-y-1/2 text-[var(--text-tertiary)]"
+                        strokeWidth={2}
+                      />
+                      <input
+                        ref={inputRef}
+                        type="text"
+                        value={prompt}
+                        onChange={(e) => setPrompt(e.target.value)}
+                        placeholder={copy.placeholder}
+                        data-testid="ai-curator-prompt-input"
+                        className="h-[40px] w-full rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 pl-10 pr-9 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--accent)]/20 focus:outline-none transition-[border-color,background-color,box-shadow] duration-150"
+                      />
+                      {prompt.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrompt('');
+                            inputRef.current?.focus();
+                          }}
+                          aria-label={copy.clearPromptAria}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/35 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        >
+                          <X className="h-3 w-3" strokeWidth={2.4} />
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      data-testid="ai-curator-submit-button"
+                      className="replay-primary-pill inline-flex h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full px-5 text-[13.5px] font-semibold disabled:opacity-60 active:scale-[0.98] transition-[background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                    >
+                      {loading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
+                      )}
+                      <span>{loading ? copy.searchingBtn : copy.searchBtn}</span>
+                    </button>
+                  </form>
+
+                  {/* 5-Mode macOS Segmented Control */}
+                  <div className="mt-3">
+                    <div
+                      role="group"
+                      aria-label={copy.moodGroupAria}
+                      className="grid grid-cols-2 sm:grid-cols-5 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]"
+                    >
+                      {copy.moods.map((item) => {
+                        const active = mood === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              setMood(item.id);
+                              if (cards.length > 0 || !prompt.trim()) {
+                                void runCuratorQuery({ mood: item.id, prompt });
+                              }
+                            }}
+                            data-testid={`ai-curator-mood-${item.id}`}
+                            className={cn(
+                              'flex h-[28px] items-center justify-center rounded-[7px] px-2.5 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                              active
+                                ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            )}
+                          >
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick-Filter Toggles + Web Search Switch */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                      role="group"
+                      aria-label={copy.filtersGroupAria}
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {copy.quickFilterOptions.map((option) => {
+                        const active = quickFilters.includes(option.id);
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => toggleQuickFilter(option.id)}
+                            data-testid={`ai-curator-filter-${option.id}`}
+                            className={cn(
+                              'inline-flex h-[26px] items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                              active
+                                ? 'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                                : 'border-[var(--border-hairline)] bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                            )}
+                          >
+                            {active && <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} />}
+                            <span>{option.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={includeWebSearch}
+                      onClick={() => setIncludeWebSearch((prev) => !prev)}
+                      data-testid="ai-curator-web-toggle"
+                      className="inline-flex items-center gap-2 rounded-[8px] py-0.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Globe
+                          className={cn(
+                            'h-3.5 w-3.5 transition-colors duration-150',
+                            includeWebSearch
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--text-tertiary)]'
+                          )}
+                          strokeWidth={1.9}
+                        />
+                        <span>{copy.webToggle}</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors duration-150',
+                          includeWebSearch
+                            ? 'bg-[var(--accent)]'
+                            : 'bg-black/[0.16] dark:bg-white/[0.18]'
+                        )}
                       >
-                        <div className="h-[138px] w-[92px] shrink-0 rounded-[10px] bg-[var(--bg-subtle)] animate-pulse" />
-                        <div className="flex flex-1 flex-col justify-between py-0.5">
+                        <span
+                          className={cn(
+                            'inline-block h-[14px] w-[14px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                            includeWebSearch ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                          )}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Quiet Guardrail Status Line + Feedback Adjustments Trigger */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                      <ShieldCheck
+                        className="h-3.5 w-3.5 text-[var(--accent)] shrink-0"
+                        strokeWidth={2}
+                      />
+                      <span>{copy.guardrail(tasteProfile.totalAnimeInLibrary)}</span>
+                    </span>
+
+                    {feedback.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showFeedbackManager}
+                        onClick={() => setShowFeedbackManager((prev) => !prev)}
+                        data-testid="ai-curator-adjustments-button"
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
+                          showFeedbackManager
+                            ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        )}
+                      >
+                        <SlidersHorizontal className="h-3 w-3" strokeWidth={2} />
+                        <span>{copy.adjustmentsBtn(feedback.length)}</span>
+                      </button>
+                    )}
+                  </div>
+                </header>
+
+                {/* Scrollable Content Viewport */}
+                <div
+                  ref={scrollRef}
+                  onScroll={(e) => {
+                    const scrolled = e.currentTarget.scrollTop > 4;
+                    if (scrolled !== hasScrolled) setHasScrolled(scrolled);
+                  }}
+                  className="flex-1 overflow-y-auto px-5 py-5 sm:px-7"
+                >
+                  {/* Collapsible Saved Feedback Adjustments Drawer */}
+                  <AnimatePresence initial={false}>
+                    {showFeedbackManager && feedback.length > 0 && (
+                      <motion.section
+                        aria-label={copy.adjustmentsTitle}
+                        data-testid="ai-curator-adjustments-panel"
+                        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: APPLE_EASE }}
+                        className="mb-5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-4 py-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+                          <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                            {copy.adjustmentsTitle}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={handleResetAllFeedback}
+                            data-testid="ai-curator-adjustments-reset"
+                            className="inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" strokeWidth={2} />
+                            <span>{copy.adjustmentsResetAll}</span>
+                          </button>
+                        </div>
+                        <ul className="mt-2 max-h-[140px] overflow-y-auto divide-y divide-[var(--border-hairline)]">
+                          {feedback.map((item) => (
+                            <li
+                              key={item.anilistId}
+                              className="flex items-center justify-between gap-3 py-1.5 text-[12px]"
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span className="truncate font-medium text-[var(--text-primary)]">
+                                  {item.title}
+                                </span>
+                                <span className="shrink-0 text-[11px] text-[var(--text-tertiary)]">
+                                  ·{' '}
+                                  {item.reason === 'already_watched'
+                                    ? copy.adjustmentsSeenTag
+                                    : copy.adjustmentsSkipTag}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveFeedbackItem(item.anilistId)}
+                                aria-label={copy.removeAdjustmentAria(item.title)}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" strokeWidth={2} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </motion.section>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Inline Undo Toast Strip for Feedback Revisions */}
+                  <AnimatePresence initial={false}>
+                    {lastDismissed && !loading && (
+                      <motion.div
+                        key={`undo-${lastDismissed.card.anilistId}`}
+                        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: APPLE_EASE }}
+                        data-testid="ai-curator-undo-banner"
+                        className="mb-4 flex items-center justify-between gap-3 rounded-[12px] bg-[var(--bg-subtle)]/85 px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]"
+                      >
+                        <span className="truncate">
+                          {copy.undoDismissed(lastDismissed.card.title, lastDismissed.reason)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleUndoDismiss}
+                          data-testid="ai-curator-undo-button"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-active)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" strokeWidth={2.2} />
+                          <span>{copy.undoAction}</span>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Staged Contextual Loading + Geometry-Matched Spotlight & Grid Skeletons */}
+                  {loading && (
+                    <div data-testid="ai-curator-loading" className="space-y-5">
+                      <div className="flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)]">
+                        <Loader2
+                          className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]"
+                          strokeWidth={2.2}
+                        />
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.span
+                            key={loadingStageIndex}
+                            initial={
+                              prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 3 }
+                            }
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
+                            transition={{ duration: 0.16, ease: APPLE_EASE }}
+                            className="font-medium text-[var(--text-primary)]"
+                          >
+                            {copy.loadingStages[loadingStageIndex]}
+                          </motion.span>
+                        </AnimatePresence>
+                      </div>
+
+                      {/* Spotlight Skeleton */}
+                      <div
+                        aria-hidden="true"
+                        className="flex flex-col sm:flex-row gap-4 sm:gap-5 rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-4 sm:p-5"
+                      >
+                        <div className="h-[168px] w-[112px] sm:h-[180px] sm:w-[120px] shrink-0 rounded-[12px] bg-[var(--bg-subtle)] animate-pulse" />
+                        <div className="flex flex-1 flex-col justify-between gap-3 py-0.5">
                           <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="h-4 w-3/5 rounded bg-[var(--bg-subtle)] animate-pulse" />
-                              <div className="h-3.5 w-16 rounded bg-[var(--bg-subtle)] animate-pulse" />
-                            </div>
-                            <div className="h-3 w-2/5 rounded bg-[var(--bg-subtle)]/80 animate-pulse" />
-                            <div className="h-3.5 w-4/5 rounded bg-[var(--bg-subtle)]/90 animate-pulse pt-1" />
-                            <div className="h-3 w-full rounded bg-[var(--bg-subtle)]/70 animate-pulse" />
-                            <div className="h-3 w-5/6 rounded bg-[var(--bg-subtle)]/70 animate-pulse" />
+                            <div className="h-3 w-36 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                            <div className="h-5 w-2/3 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                            <div className="h-3.5 w-1/2 rounded bg-[var(--bg-subtle)]/80 animate-pulse" />
+                            <div className="h-3.5 w-full rounded bg-[var(--bg-subtle)]/70 animate-pulse" />
+                            <div className="h-3.5 w-5/6 rounded bg-[var(--bg-subtle)]/70 animate-pulse" />
                           </div>
-                          <div className="flex items-center gap-2 pt-2">
-                            <div className="h-7 w-28 rounded-[8px] bg-[var(--bg-subtle)] animate-pulse" />
-                            <div className="h-7 w-14 rounded-[8px] bg-[var(--bg-subtle)]/70 animate-pulse" />
+                          <div className="flex items-center gap-2">
+                            <div className="h-8 w-32 rounded-full bg-[var(--bg-subtle)] animate-pulse" />
+                            <div className="h-8 w-24 rounded-full bg-[var(--bg-subtle)]/75 animate-pulse" />
                           </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
 
-              {/* Error State */}
-              {!loading && error && (
-                <div
-                  role="alert"
-                  data-testid="ai-curator-error"
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[14px] border border-[var(--danger)]/28 bg-[var(--danger)]/[0.07] px-4 py-3.5 text-[13px] text-[var(--danger)]"
-                >
-                  <span>{error}</span>
-                  <button
-                    type="button"
-                    onClick={() => void runCuratorQuery()}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-[8px] border border-[var(--danger)]/35 px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--danger)]/10 active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>{copy.retry}</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Calm Empty State with Direct Prompt Starters */}
-              {!loading && !error && cards.length === 0 && (
-                <div
-                  data-testid="ai-curator-empty"
-                  className="mx-auto flex max-w-[540px] flex-col items-center justify-center py-10 sm:py-12 text-center"
-                >
-                  <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--accent)] ring-1 ring-[var(--border-hairline)]">
-                    <Sparkles className="h-5 w-5" strokeWidth={1.9} />
-                  </div>
-                  <h3 className="apple-display text-[18px] font-semibold tracking-[-0.022em] text-[var(--text-primary)]">
-                    {copy.emptyTitle}
-                  </h3>
-                  <p className="mt-2 text-[13.5px] leading-[1.58] text-[var(--text-secondary)]">
-                    {summary || copy.emptyHint}
-                  </p>
-
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-                    {copy.quickPrompts.map((starter) => (
-                      <button
-                        key={starter}
-                        type="button"
-                        onClick={() => {
-                          setPrompt(starter);
-                          void runCuratorQuery(mood, starter);
-                        }}
-                        className="group/starter inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/65 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.98] transition-[border-color,background-color,color,transform] duration-150 cursor-pointer"
+                      {/* Secondary 2-Column Skeleton */}
+                      <div
+                        aria-hidden="true"
+                        className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5"
                       >
-                        <span>{starter}</span>
-                        <ArrowUpRight
-                          className="h-3.5 w-3.5 text-[var(--text-tertiary)] group-hover/starter:text-[var(--accent)] transition-colors"
-                          strokeWidth={2}
-                        />
-                      </button>
-                    ))}
-                  </div>
-
-                  <p className="mt-7 text-[11.5px] leading-[1.45] text-[var(--text-tertiary)] max-w-[52ch]">
-                    {copy.aiDisclosure}
-                  </p>
-                </div>
-              )}
-
-              {/* Editorial Results Grid (Zero-Pill Metadata, No Cards-within-Cards) */}
-              {!loading && !error && cards.length > 0 && (
-                <div className="space-y-5">
-                  {(summary || diagnostics) && (
-                    <div className="border-b border-[var(--border-hairline)] pb-4 space-y-1">
-                      {summary && (
-                        <p
-                          data-testid="ai-curator-summary"
-                          className="text-[13.5px] leading-[1.55] text-[var(--text-primary)] max-w-[74ch]"
-                        >
-                          {summary}
-                        </p>
-                      )}
-                      {diagnostics && (
-                        <p className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
-                          {copy.diagnosticsLine(
-                            diagnostics.blockedFranchiseCount,
-                            diagnostics.graphCandidatesScanned
-                          )}
-                        </p>
-                      )}
+                        {[0, 1, 2, 3].map((slot) => (
+                          <div
+                            key={slot}
+                            className="flex gap-4 border-b border-[var(--border-hairline)] pb-5"
+                          >
+                            <div className="h-[138px] w-[92px] shrink-0 rounded-[12px] bg-[var(--bg-subtle)] animate-pulse" />
+                            <div className="flex flex-1 flex-col justify-between py-0.5">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="h-4 w-3/5 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                                  <div className="h-3.5 w-16 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                                </div>
+                                <div className="h-3 w-2/5 rounded bg-[var(--bg-subtle)]/80 animate-pulse" />
+                                <div className="h-3.5 w-4/5 rounded bg-[var(--bg-subtle)]/90 animate-pulse pt-1" />
+                                <div className="h-3 w-full rounded bg-[var(--bg-subtle)]/70 animate-pulse" />
+                              </div>
+                              <div className="flex items-center gap-2 pt-2">
+                                <div className="h-7 w-28 rounded-full bg-[var(--bg-subtle)] animate-pulse" />
+                                <div className="h-7 w-14 rounded-full bg-[var(--bg-subtle)]/70 animate-pulse" />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
-                  <div
-                    data-testid="ai-curator-results-grid"
-                    className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5"
-                  >
-                    <AnimatePresence initial={false}>
-                      {cards.map((card, idx) => {
-                        const isAdded = Boolean(addedIds[card.anilistId]);
-                        const metaParts = [
-                          card.seasonYear,
-                          card.episodes ? `${card.episodes} ep` : card.format,
-                          card.studios[0],
-                          card.averageScore
-                            ? `${(card.averageScore / 10).toFixed(1)}★`
+                  {/* Error State */}
+                  {!loading && error && (
+                    <div
+                      role="alert"
+                      data-testid="ai-curator-error"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[14px] border border-[var(--danger)]/28 bg-[var(--danger)]/[0.07] px-4 py-3.5 text-[13px] text-[var(--danger)]"
+                    >
+                      <span>{error}</span>
+                      <button
+                        type="button"
+                        onClick={() => void runCuratorQuery()}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-[8px] border border-[var(--danger)]/35 px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--danger)]/10 active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>{copy.retry}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Calm Editorial Empty State with Live Taste DNA Overview */}
+                  {!loading && !error && cards.length === 0 && (
+                    <div
+                      data-testid="ai-curator-empty"
+                      className="mx-auto flex max-w-[660px] flex-col items-center justify-center py-6 sm:py-8 text-center"
+                    >
+                      <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--accent)] ring-1 ring-[var(--border-hairline)]">
+                        <Sparkles className="h-5 w-5" strokeWidth={1.9} />
+                      </div>
+                      <h3 className="apple-display text-[19px] font-semibold tracking-[-0.022em] text-[var(--text-primary)]">
+                        {copy.emptyTitle}
+                      </h3>
+                      <p className="mt-1.5 text-[13.5px] leading-[1.55] text-[var(--text-secondary)] max-w-[58ch]">
+                        {summary || copy.emptyHint}
+                      </p>
+
+                      {/* Quiet Single-Surface Taste DNA Strip */}
+                      {tasteProfile.totalAnimeInLibrary > 0 && (
+                        <div
+                          data-testid="ai-curator-dna-strip"
+                          className="mt-6 grid w-full grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 text-left"
+                        >
+                          <div className="px-4 py-3">
+                            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                              {copy.dnaGenresLabel}
+                            </p>
+                            <p className="mt-1 text-[12.5px] font-medium text-[var(--text-primary)] leading-snug">
+                              {dnaTopGenres.length > 0
+                                ? dnaTopGenres.join(' · ')
+                                : copy.dnaEmptyFallback}
+                            </p>
+                          </div>
+                          <div className="px-4 py-3">
+                            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                              {copy.dnaStudiosLabel}
+                            </p>
+                            <p className="mt-1 text-[12.5px] font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
+                              {dnaStudios.length > 0
+                                ? dnaStudios.join(' · ')
+                                : copy.dnaEmptyFallback}
+                            </p>
+                          </div>
+                          <div className="px-4 py-3">
+                            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                              {copy.dnaMomentumLabel}
+                            </p>
+                            <p className="mt-1 text-[12.5px] font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
+                              {dnaMomentum.length > 0
+                                ? dnaMomentum.join(' · ')
+                                : tasteProfile.enduringDna.topFavorites[0]?.title ||
+                                  copy.dnaEmptyFallback}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Library-Aware Starter Prompts */}
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                        {copy.quickPrompts.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() => {
+                              setPrompt(starter);
+                              void runCuratorQuery({ mood, prompt: starter });
+                            }}
+                            className="group/starter inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/65 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.98] transition-[border-color,background-color,color,transform] duration-150 cursor-pointer"
+                          >
+                            <span className="max-w-[320px] truncate">{starter}</span>
+                            <ArrowUpRight
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] group-hover/starter:text-[var(--accent)] transition-colors"
+                              strokeWidth={2}
+                            />
+                          </button>
+                        ))}
+                      </div>
+
+                      <p className="mt-6 text-[11.5px] leading-[1.45] text-[var(--text-tertiary)] max-w-[56ch]">
+                        {copy.aiDisclosure}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Editorial Results: Curator Bar + #1 Spotlight + 2-Column Hairline Grid */}
+                  {!loading && !error && cards.length > 0 && (
+                    <div className="space-y-6">
+                      {/* Curator Summary + Fresh Batch Action */}
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
+                        <div className="min-w-0 space-y-1">
+                          {summary && (
+                            <p
+                              data-testid="ai-curator-summary"
+                              className="text-[13.5px] leading-[1.55] text-[var(--text-primary)] max-w-[72ch]"
+                            >
+                              {summary}
+                            </p>
+                          )}
+                          {diagnostics && (
+                            <p className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                              {copy.diagnosticsLine(
+                                diagnostics.blockedFranchiseCount,
+                                diagnostics.graphCandidatesScanned,
+                                diagnostics.referenceMatchedTitle
+                              )}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void runCuratorQuery({ freshBatch: true })}
+                          title={copy.freshBatchTitle}
+                          data-testid="ai-curator-fresh-batch"
+                          className="inline-flex h-[32px] shrink-0 items-center gap-1.5 self-start rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[border-color,background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
+                          <span>{copy.freshBatchBtn}</span>
+                        </button>
+                      </div>
+
+                      {/* #1 Top Match Editorial Spotlight */}
+                      {spotlightCard && (() => {
+                        const isAdded = Boolean(addedIds[spotlightCard.anilistId]);
+                        const spotlightMeta = [
+                          spotlightCard.seasonYear,
+                          spotlightCard.episodes
+                            ? `${spotlightCard.episodes} ep`
+                            : formatFormatLabel(spotlightCard.format, locale),
+                          spotlightCard.studios[0],
+                          spotlightCard.averageScore
+                            ? `${(spotlightCard.averageScore / 10).toFixed(1)}★`
                             : null,
+                          ...spotlightCard.genres.slice(0, 2).map((g) => translateGenre(g)),
                         ].filter(Boolean);
 
                         return (
                           <motion.article
-                            key={card.anilistId}
-                            layout={!prefersReducedMotion}
+                            key={`spotlight-${spotlightCard.anilistId}`}
                             initial={
                               prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }
                             }
                             animate={{ opacity: 1, y: 0 }}
-                            exit={
-                              prefersReducedMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, scale: 0.97 }
-                            }
-                            transition={{
-                              duration: prefersReducedMotion ? 0.01 : 0.2,
-                              delay: prefersReducedMotion ? 0 : Math.min(idx * 0.03, 0.14),
-                              ease: APPLE_EASE,
-                            }}
-                            data-testid={`ai-curator-card-${card.anilistId}`}
+                            transition={{ duration: prefersReducedMotion ? 0.01 : 0.2, ease: APPLE_EASE }}
+                            data-testid={`ai-curator-spotlight-${spotlightCard.anilistId}`}
                             onMouseEnter={() => {
-                              if (card.malId) prefetchAnimeDetails(String(card.malId));
+                              if (spotlightCard.malId) {
+                                prefetchAnimeDetails(String(spotlightCard.malId));
+                              }
                             }}
-                            className="group flex gap-4 border-b border-[var(--border-hairline)] pb-5"
+                            className="group flex flex-col sm:flex-row gap-4 sm:gap-5 rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-4 sm:p-5"
                           >
-                            {/* Crisp 2:3 Poster Artwork — Clickable to Open Native Detail & Gallery */}
                             <button
                               type="button"
-                              onClick={() => setSelectedCard(card)}
+                              onClick={() => setSelectedCardId(spotlightCard.anilistId)}
                               onFocus={() => {
-                                if (card.malId) prefetchAnimeDetails(String(card.malId));
+                                if (spotlightCard.malId) {
+                                  prefetchAnimeDetails(String(spotlightCard.malId));
+                                }
                               }}
-                              aria-label={`${copy.viewDetails}: ${card.title}`}
-                              data-testid={`ai-curator-open-detail-cover-${card.anilistId}`}
-                              className="replay-cover-frame replay-hover-lift h-[126px] w-[84px] sm:h-[144px] sm:w-[96px] shrink-0 overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 hover:shadow-[0_10px_24px_rgba(0,0,0,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer text-left"
+                              aria-label={`${copy.viewDetails}: ${spotlightCard.title}`}
+                              data-testid={`ai-curator-open-detail-cover-${spotlightCard.anilistId}`}
+                              className="replay-cover-frame replay-hover-lift h-[168px] w-[112px] sm:h-[180px] sm:w-[120px] shrink-0 overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 hover:shadow-[0_12px_28px_rgba(0,0,0,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer text-left"
                             >
                               <GameCover
-                                coverUrl={card.coverUrl}
-                                title={card.title}
-                                developer={card.studios[0] || ''}
-                                releaseYear={card.seasonYear ?? new Date().getFullYear()}
+                                coverUrl={spotlightCard.coverUrl}
+                                title={spotlightCard.title}
+                                developer={spotlightCard.studios[0] || ''}
+                                releaseYear={
+                                  spotlightCard.seasonYear ?? new Date().getFullYear()
+                                }
                                 compact
                                 className="h-full w-full rounded-[12px]"
                               />
                             </button>
 
-                            <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5">
+                            <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
                               <button
                                 type="button"
-                                onClick={() => setSelectedCard(card)}
+                                onClick={() => setSelectedCardId(spotlightCard.anilistId)}
                                 onFocus={() => {
-                                  if (card.malId) prefetchAnimeDetails(String(card.malId));
+                                  if (spotlightCard.malId) {
+                                    prefetchAnimeDetails(String(spotlightCard.malId));
+                                  }
                                 }}
-                                data-testid={`ai-curator-open-detail-${card.anilistId}`}
-                                className="group/info block w-full text-left space-y-1 focus-visible:outline-none cursor-pointer"
+                                data-testid={`ai-curator-open-detail-${spotlightCard.anilistId}`}
+                                className="group/info block w-full rounded-lg text-left space-y-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                               >
-                                <div className="flex items-baseline justify-between gap-2">
-                                  <h3 className="line-clamp-1 text-[14.5px] sm:text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] group-hover/info:text-[var(--accent)] transition-colors">
-                                    {card.title}
-                                  </h3>
-                                  <span className="shrink-0 text-[12px] font-semibold text-[var(--accent)] tabular-nums whitespace-nowrap">
-                                    {card.matchScore}
-                                    {copy.matchSuffix}
-                                  </span>
-                                </div>
+                                <p className="text-[11.5px] font-semibold text-[var(--accent)] tabular-nums">
+                                  {copy.spotlightKicker} · {spotlightCard.matchScore}
+                                  {copy.matchSuffix}
+                                </p>
+
+                                <h3 className="apple-display text-[18px] sm:text-[20px] font-bold tracking-[-0.022em] leading-[1.18] text-[var(--text-primary)] group-hover/info:text-[var(--accent)] transition-colors">
+                                  {spotlightCard.title}
+                                </h3>
 
                                 <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
-                                  {metaParts.join(' · ')}
+                                  {spotlightMeta.join(' · ')}
                                 </p>
 
-                                <p className="pt-0.5 text-[12.5px] font-medium text-[var(--text-primary)] line-clamp-1">
-                                  {card.headline}
+                                <p className="pt-0.5 text-[13.5px] font-semibold text-[var(--text-primary)] leading-snug">
+                                  {spotlightCard.headline}
                                 </p>
-                                <p className="text-[12.5px] leading-[1.48] text-[var(--text-secondary)] line-clamp-3">
-                                  {card.whyItFits}
+                                <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)] line-clamp-3">
+                                  {spotlightCard.whyItFits}
                                 </p>
 
-                                <div className="flex items-center justify-between gap-2 pt-0.5">
-                                  {card.connectedTo.length > 0 ? (
-                                    <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
-                                      {copy.connectedLabel}: {card.connectedTo.join(', ')}
-                                    </p>
-                                  ) : (
-                                    <span />
-                                  )}
-                                  <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-[var(--accent)] opacity-85 group-hover/info:opacity-100">
-                                    <span>{copy.viewDetails}</span>
-                                    <ChevronRight className="h-3 w-3 transition-transform duration-150 group-hover/info:translate-x-0.5" />
-                                  </span>
-                                </div>
+                                {spotlightCard.connectedTo.length > 0 && (
+                                  <p className="pt-0.5 truncate text-[12px] text-[var(--text-tertiary)]">
+                                    {copy.connectedLabel}:{' '}
+                                    <span className="font-medium text-[var(--text-secondary)]">
+                                      {spotlightCard.connectedTo.join(', ')}
+                                    </span>
+                                  </p>
+                                )}
                               </button>
 
-                              {/* Clean Single-Row Action Bar (No Duplicate Primary Blue Buttons) */}
-                              <div className="flex items-center justify-between gap-2 pt-0.5">
-                                <button
-                                  type="button"
-                                  disabled={isAdded}
-                                  onClick={() => void handleAddCard(card)}
-                                  data-testid={`ai-curator-add-${card.anilistId}`}
-                                  className={cn(
-                                    'inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-[background-color,color,transform] duration-150 whitespace-nowrap',
-                                    isAdded
-                                      ? 'bg-transparent px-1 text-[var(--text-secondary)] cursor-default'
-                                      : 'bg-[var(--bg-active)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white active:scale-[0.97] cursor-pointer'
-                                  )}
-                                >
-                                  {isAdded ? (
-                                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2.4} />
-                                  ) : (
-                                    <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-                                  )}
-                                  <span>{isAdded ? copy.added : copy.addToList}</span>
-                                </button>
-
-                                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                <div className="flex items-center gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => handleFeedback(card, 'already_watched')}
-                                    data-testid={`ai-curator-seen-${card.anilistId}`}
-                                    title={copy.alreadySeenTitle}
-                                    aria-label={`${copy.alreadySeenTitle}: ${card.title}`}
-                                    className="inline-flex h-[30px] min-w-[30px] items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                    disabled={isAdded}
+                                    onClick={() => void handleAddCard(spotlightCard)}
+                                    data-testid={`ai-curator-add-${spotlightCard.anilistId}`}
+                                    className={cn(
+                                      'inline-flex h-[34px] items-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold transition-[background-color,color,transform] duration-150 whitespace-nowrap',
+                                      isAdded
+                                        ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-default'
+                                        : 'replay-primary-pill active:scale-[0.97] cursor-pointer'
+                                    )}
                                   >
-                                    <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-                                    <span className="hidden sm:inline">{copy.alreadySeen}</span>
+                                    {isAdded ? (
+                                      <Check
+                                        className="h-3.5 w-3.5 text-[var(--accent)]"
+                                        strokeWidth={2.5}
+                                      />
+                                    ) : (
+                                      <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
+                                    )}
+                                    <span>{isAdded ? copy.added : copy.addToList}</span>
                                   </button>
 
                                   <button
                                     type="button"
-                                    onClick={() => handleFeedback(card, 'not_interested')}
-                                    data-testid={`ai-curator-dislike-${card.anilistId}`}
-                                    title={copy.notInterestedTitle}
-                                    aria-label={`${copy.notInterestedTitle}: ${card.title}`}
-                                    className="inline-flex h-[30px] min-w-[30px] items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                    onClick={() => setSelectedCardId(spotlightCard.anilistId)}
+                                    className="inline-flex h-[34px] items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] active:scale-[0.97] transition-[border-color,background-color,transform] duration-150 cursor-pointer whitespace-nowrap"
                                   >
-                                    <ThumbsDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-                                    <span className="hidden sm:inline">{copy.notInterested}</span>
+                                    <span>{copy.viewDetails}</span>
+                                    <ChevronRight className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleFeedback(spotlightCard, 'already_watched')
+                                    }
+                                    data-testid={`ai-curator-seen-${spotlightCard.anilistId}`}
+                                    title={copy.alreadySeenTitle}
+                                    aria-label={`${copy.alreadySeenTitle}: ${spotlightCard.title}`}
+                                    className="inline-flex h-[32px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+                                    <span>{copy.alreadySeen}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleFeedback(spotlightCard, 'not_interested')
+                                    }
+                                    data-testid={`ai-curator-dislike-${spotlightCard.anilistId}`}
+                                    title={copy.notInterestedTitle}
+                                    aria-label={`${copy.notInterestedTitle}: ${spotlightCard.title}`}
+                                    className="inline-flex h-[32px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <ThumbsDown
+                                      className="h-3.5 w-3.5 shrink-0"
+                                      strokeWidth={1.85}
+                                    />
+                                    <span>{copy.notInterested}</span>
                                   </button>
                                 </div>
                               </div>
                             </div>
                           </motion.article>
                         );
-                      })}
-                    </AnimatePresence>
-                  </div>
+                      })()}
 
-                  {/* Grounding Sources + Quiet AI Transparency Note */}
-                  <footer className="space-y-2 pt-1 text-[11.5px] text-[var(--text-tertiary)]">
-                    {groundingSources.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="font-medium text-[var(--text-secondary)]">
-                          {copy.sourcesLabel}:
-                        </span>
-                        {groundingSources
-                          .filter((src) => /^https?:\/\//i.test(src.uri))
-                          .map((src) => (
-                            <a
-                              key={src.uri}
-                              href={src.uri}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[var(--accent)] hover:underline underline-offset-2 truncate max-w-[240px]"
-                            >
-                              {src.title}
-                            </a>
-                          ))}
-                      </div>
-                    )}
-                    <p className="leading-[1.45]">{copy.aiDisclosure}</p>
-                  </footer>
+                      {/* Secondary 2-Column Editorial Grid */}
+                      {secondaryCards.length > 0 && (
+                        <div
+                          data-testid="ai-curator-results-grid"
+                          className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5"
+                        >
+                          <AnimatePresence initial={false}>
+                            {secondaryCards.map((card, idx) => {
+                              const isAdded = Boolean(addedIds[card.anilistId]);
+                              const metaParts = [
+                                card.seasonYear,
+                                card.episodes
+                                  ? `${card.episodes} ep`
+                                  : formatFormatLabel(card.format, locale),
+                                card.studios[0],
+                                card.averageScore
+                                  ? `${(card.averageScore / 10).toFixed(1)}★`
+                                  : null,
+                              ].filter(Boolean);
+
+                              return (
+                                <motion.article
+                                  key={card.anilistId}
+                                  layout={!prefersReducedMotion}
+                                  initial={
+                                    prefersReducedMotion
+                                      ? { opacity: 0 }
+                                      : { opacity: 0, y: 6 }
+                                  }
+                                  animate={{ opacity: 1, y: 0 }}
+                                  exit={
+                                    prefersReducedMotion
+                                      ? { opacity: 0 }
+                                      : { opacity: 0, scale: 0.97 }
+                                  }
+                                  transition={{
+                                    duration: prefersReducedMotion ? 0.01 : 0.2,
+                                    delay: prefersReducedMotion
+                                      ? 0
+                                      : Math.min(idx * 0.03, 0.14),
+                                    ease: APPLE_EASE,
+                                  }}
+                                  data-testid={`ai-curator-card-${card.anilistId}`}
+                                  onMouseEnter={() => {
+                                    if (card.malId) prefetchAnimeDetails(String(card.malId));
+                                  }}
+                                  className="group flex gap-4 border-b border-[var(--border-hairline)] pb-5"
+                                >
+                                  {/* Crisp 2:3 Poster Artwork */}
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedCardId(card.anilistId)}
+                                    onFocus={() => {
+                                      if (card.malId) prefetchAnimeDetails(String(card.malId));
+                                    }}
+                                    aria-label={`${copy.viewDetails}: ${card.title}`}
+                                    data-testid={`ai-curator-open-detail-cover-${card.anilistId}`}
+                                    className="replay-cover-frame replay-hover-lift h-[126px] w-[84px] sm:h-[138px] sm:w-[92px] shrink-0 overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)] transition-[transform,box-shadow] duration-200 hover:shadow-[0_10px_24px_rgba(0,0,0,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer text-left"
+                                  >
+                                    <GameCover
+                                      coverUrl={card.coverUrl}
+                                      title={card.title}
+                                      developer={card.studios[0] || ''}
+                                      releaseYear={card.seasonYear ?? new Date().getFullYear()}
+                                      compact
+                                      className="h-full w-full rounded-[12px]"
+                                    />
+                                  </button>
+
+                                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedCardId(card.anilistId)}
+                                      onFocus={() => {
+                                        if (card.malId) prefetchAnimeDetails(String(card.malId));
+                                      }}
+                                      data-testid={`ai-curator-open-detail-${card.anilistId}`}
+                                      className="group/info block w-full rounded-lg text-left space-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                                    >
+                                      <div className="flex items-baseline justify-between gap-2">
+                                        <h3 className="line-clamp-1 text-[14.5px] sm:text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] group-hover/info:text-[var(--accent)] transition-colors">
+                                          {card.title}
+                                        </h3>
+                                        <span className="shrink-0 text-[12px] font-semibold text-[var(--accent)] tabular-nums whitespace-nowrap">
+                                          {card.matchScore}
+                                          {copy.matchSuffix}
+                                        </span>
+                                      </div>
+
+                                      <p className="truncate text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                                        {metaParts.join(' · ')}
+                                      </p>
+
+                                      <p className="pt-0.5 text-[12.5px] font-medium text-[var(--text-primary)] line-clamp-1">
+                                        {card.headline}
+                                      </p>
+                                      <p className="text-[12.5px] leading-[1.48] text-[var(--text-secondary)] line-clamp-3">
+                                        {card.whyItFits}
+                                      </p>
+
+                                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                                        {card.connectedTo.length > 0 ? (
+                                          <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
+                                            {copy.connectedLabel}: {card.connectedTo.join(', ')}
+                                          </p>
+                                        ) : (
+                                          <span />
+                                        )}
+                                        <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-[var(--accent)] opacity-85 group-hover/info:opacity-100">
+                                          <span>{copy.viewDetails}</span>
+                                          <ChevronRight className="h-3 w-3 transition-transform duration-150 group-hover/info:translate-x-0.5" />
+                                        </span>
+                                      </div>
+                                    </button>
+
+                                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isAdded}
+                                        onClick={() => void handleAddCard(card)}
+                                        data-testid={`ai-curator-add-${card.anilistId}`}
+                                        className={cn(
+                                          'inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-[background-color,color,transform] duration-150 whitespace-nowrap',
+                                          isAdded
+                                            ? 'bg-transparent px-1 text-[var(--text-secondary)] cursor-default'
+                                            : 'bg-[var(--bg-active)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white active:scale-[0.97] cursor-pointer'
+                                        )}
+                                      >
+                                        {isAdded ? (
+                                          <Check
+                                            className="h-3.5 w-3.5 text-[var(--accent)]"
+                                            strokeWidth={2.4}
+                                          />
+                                        ) : (
+                                          <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+                                        )}
+                                        <span>{isAdded ? copy.added : copy.addToList}</span>
+                                      </button>
+
+                                      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleFeedback(card, 'already_watched')
+                                          }
+                                          data-testid={`ai-curator-seen-${card.anilistId}`}
+                                          title={copy.alreadySeenTitle}
+                                          aria-label={`${copy.alreadySeenTitle}: ${card.title}`}
+                                          className="inline-flex h-[30px] min-w-[30px] items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <EyeOff
+                                            className="h-3.5 w-3.5 shrink-0"
+                                            strokeWidth={1.85}
+                                          />
+                                          <span className="hidden sm:inline">
+                                            {copy.alreadySeen}
+                                          </span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleFeedback(card, 'not_interested')
+                                          }
+                                          data-testid={`ai-curator-dislike-${card.anilistId}`}
+                                          title={copy.notInterestedTitle}
+                                          aria-label={`${copy.notInterestedTitle}: ${card.title}`}
+                                          className="inline-flex h-[30px] min-w-[30px] items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <ThumbsDown
+                                            className="h-3.5 w-3.5 shrink-0"
+                                            strokeWidth={1.85}
+                                          />
+                                          <span className="hidden sm:inline">
+                                            {copy.notInterested}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </motion.article>
+                              );
+                            })}
+                          </AnimatePresence>
+                        </div>
+                      )}
+
+                      {/* Grounding Sources + Quiet AI Transparency Note */}
+                      <footer className="space-y-2 pt-1 text-[11.5px] text-[var(--text-tertiary)]">
+                        {groundingSources.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="font-medium text-[var(--text-secondary)]">
+                              {copy.sourcesLabel}:
+                            </span>
+                            {groundingSources
+                              .filter((src) => /^https?:\/\//i.test(src.uri))
+                              .map((src) => (
+                                <a
+                                  key={src.uri}
+                                  href={src.uri}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[var(--accent)] hover:underline underline-offset-2 truncate max-w-[240px]"
+                                >
+                                  {src.title}
+                                </a>
+                              ))}
+                          </div>
+                        )}
+                        <p className="leading-[1.45]">{copy.aiDisclosure}</p>
+                      </footer>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-            </>
+              </>
             )}
           </motion.div>
         </motion.div>

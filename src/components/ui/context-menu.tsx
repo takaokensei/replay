@@ -34,7 +34,7 @@ export const ContextMenuContent = React.forwardRef<
     <ContextMenuPrimitive.Content
       ref={ref}
       className={cn(
-        'apple-popover replay-glass-popover z-50 min-w-[216px] max-w-[264px] overflow-hidden rounded-xl p-1 text-[var(--text-primary)]',
+        'apple-popover replay-glass-popover z-50 min-w-[216px] max-w-[268px] overflow-hidden rounded-[14px] p-1.5 text-[var(--text-primary)]',
         className
       )}
       {...props}
@@ -77,7 +77,7 @@ export const ContextMenuSubContent = React.forwardRef<
       sideOffset={sideOffset}
       alignOffset={alignOffset}
       className={cn(
-        'apple-popover replay-glass-popover z-50 min-w-[184px] overflow-hidden rounded-xl p-1 text-[var(--text-primary)]',
+        'apple-popover replay-glass-popover z-50 min-w-[188px] overflow-hidden rounded-[14px] p-1.5 text-[var(--text-primary)]',
         className
       )}
       {...props}
@@ -153,7 +153,7 @@ export const ContextMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ContextMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-[var(--border-hairline)]', className)}
+    className={cn('mx-1.5 my-1 h-px bg-[var(--border-hairline)]', className)}
     {...props}
   />
 ));

@@ -59,11 +59,13 @@ test('sanitizeUiPreferences validates fields and falls back safely', () => {
       gridDensity: 'ultra-dense',
       showContinueShelf: false,
       enableQuickLook: 'yes',
+      soundEffectsEnabled: 'yes',
     }),
     {
       gridDensity: 'comfortable',
       showContinueShelf: false,
       enableQuickLook: true,
+      soundEffectsEnabled: false,
     }
   );
   assert.deepEqual(
@@ -71,28 +73,40 @@ test('sanitizeUiPreferences validates fields and falls back safely', () => {
       gridDensity: 'compact',
       showContinueShelf: true,
       enableQuickLook: false,
+      soundEffectsEnabled: true,
     }),
     {
       gridDensity: 'compact',
       showContinueShelf: true,
       enableQuickLook: false,
+      soundEffectsEnabled: true,
     }
   );
 });
 
 test('saveUiPreferences and loadUiPreferences persist per profile with fallback', () => {
   const storage = createMemoryStorage();
-  saveUiPreferences({ gridDensity: 'spacious', showContinueShelf: false }, storage);
+  saveUiPreferences(
+    { gridDensity: 'spacious', showContinueShelf: false, soundEffectsEnabled: true },
+    storage
+  );
   assert.deepEqual(loadUiPreferences(storage), {
     gridDensity: 'spacious',
     showContinueShelf: false,
     enableQuickLook: true,
+    soundEffectsEnabled: true,
   });
 
   // Profile-specific overrides stay isolated
-  saveUiPreferences({ gridDensity: 'compact' }, storage, 'profile-2');
+  saveUiPreferences(
+    { gridDensity: 'compact', soundEffectsEnabled: false },
+    storage,
+    'profile-2'
+  );
   assert.equal(loadUiPreferences(storage, 'profile-2').gridDensity, 'compact');
+  assert.equal(loadUiPreferences(storage, 'profile-2').soundEffectsEnabled, false);
   assert.equal(loadUiPreferences(storage).gridDensity, 'spacious');
+  assert.equal(loadUiPreferences(storage).soundEffectsEnabled, true);
 });
 
 test('getLibraryGridClass maps each density and sidebar state to distinct column layouts', () => {

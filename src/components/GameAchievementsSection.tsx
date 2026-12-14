@@ -213,32 +213,34 @@ export function GameAchievementsSection({
     <section
       aria-labelledby="achievements-heading"
       data-testid="game-achievements-section"
-      className="space-y-3.5"
+      className="space-y-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center text-[var(--text-secondary)]">
-            <SourceBadgeIcon source={primarySource} />
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <span className="inline-flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center text-[var(--text-tertiary)]">
+              <SourceBadgeIcon source={primarySource} />
+            </span>
+            <h2
+              id="achievements-heading"
+              className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
+            >
+              {t.achievements.sectionTitle}
+            </h2>
           </span>
-          <h2
-            id="achievements-heading"
-            className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
-          >
-            {t.achievements.sectionTitle}
-          </h2>
-          <span className="text-[12px] font-medium text-[var(--text-tertiary)]">
+          <span className="text-[12.5px] text-[var(--text-tertiary)]">
             · {interpolate(t.achievements.importedFrom, { source: sourceLabel })}
           </span>
         </div>
 
-        <span className="text-[12.5px] font-medium text-[var(--text-secondary)] tabular-nums">
+        <span className="text-[12.5px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
           {interpolate(t.achievements.unlockedCount, {
             count: achievements.length,
           })}
         </span>
       </div>
 
-      <div className="replay-inspector-strip rounded-2xl overflow-hidden">
+      <div className="border-t border-b border-[var(--border-hairline)]">
         <ul className="divide-y divide-[var(--border-hairline)]">
           {visibleItems.map((item, idx) => {
             const tier = item.tier ?? 'standard';
@@ -254,7 +256,7 @@ export function GameAchievementsSection({
                   delay: Math.min(idx * 0.025, 0.15),
                   ease: APPLE_EASE,
                 }}
-                className="flex items-start gap-3.5 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)]/55"
+                className="flex items-start gap-3.5 rounded-xl px-2.5 -mx-2.5 py-3.5 transition-colors hover:bg-[var(--bg-hover)]/55"
               >
                 <CustomTrophyEmblem
                   source={item.source}
@@ -315,33 +317,33 @@ export function GameAchievementsSection({
             );
           })}
         </ul>
-
-        {hasMore && (
-          <div className="border-t border-[var(--border-hairline)] px-4 py-2.5">
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-            >
-              {expanded ? (
-                <>
-                  <ChevronUp className="h-3.5 w-3.5" />
-                  <span>{t.achievements.showLess}</span>
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-3.5 w-3.5" />
-                  <span>
-                    {interpolate(t.achievements.showAll, {
-                      count: achievements.length,
-                    })}
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
       </div>
+
+      {hasMore && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                <span>{t.achievements.showLess}</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>
+                  {interpolate(t.achievements.showAll, {
+                    count: achievements.length,
+                  })}
+                </span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

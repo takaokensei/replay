@@ -198,12 +198,12 @@ export function GenreHoursChart({ allItems }: GenreHoursChartProps) {
       </div>
 
       {summary.items.length === 0 ? (
-        <div
+        <p
           data-testid="genre-hours-empty"
-          className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 px-5 py-6 text-[13.5px] text-[var(--text-secondary)]"
+          className="py-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]"
         >
           {copy.emptyHint}
-        </div>
+        </p>
       ) : (
         <div
           role="img"

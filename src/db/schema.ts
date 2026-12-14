@@ -21,6 +21,7 @@ export const games = pgTable('games', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  profileId: text('profile_id').notNull().default('profile-default'),
   title: text('title').notNull(),
   developer: text('developer').notNull(),
   platform: text('platform').notNull(),

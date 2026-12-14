@@ -236,3 +236,80 @@ test('verifyZeroRepeatRecommendations strips hallucinated or blocked IDs returne
   assert.equal(verified[0].anilistId, 5005);
   assert.equal(verified[0].title, 'Odd Taxi');
 });
+
+test('parseNegativeConstraintsFromPrompt extracts positive genres, era, format, explicit episodes, reference title, and quick filters', () => {
+  const c1 = parseNegativeConstraintsFromPrompt(
+    'Quero suspense psicológico dos anos 2000 parecido com Monster sem romance até 12 eps',
+    'custom',
+    ['no_isekai', 'high_rated']
+  );
+  assert.equal(c1.includeGenres.includes('Psychological'), true);
+  assert.equal(c1.includeGenres.includes('Thriller'), true);
+  assert.equal(c1.includeGenres.includes('Romance'), false);
+  assert.equal(c1.excludeGenres.includes('Romance'), true);
+  assert.equal(c1.excludeTags.includes('Isekai'), true);
+  assert.equal(c1.minYear, 2000);
+  assert.equal(c1.maxYear, 2009);
+  assert.equal(c1.maxEpisodes, 12);
+  assert.equal(c1.minScore, 78);
+  assert.equal(c1.referenceTitle, 'Monster');
+
+  const c2 = parseNegativeConstraintsFromPrompt('Filme emocionante de fantasia', 'movies');
+  assert.equal(c2.preferredFormat, 'MOVIE');
+  assert.equal(c2.includeGenres.includes('Fantasy'), true);
+  assert.equal(c2.includeGenres.includes('Drama'), true);
+});
+
+test('selectDiverseTopCandidates caps studio concentration and sessionExcludedIds prevents batch repeats', async () => {
+  const { selectDiverseTopCandidates } = await import('./recommender-engine.ts');
+  const library: GameItem[] = [
+    makeAnime({ id: 1, title: 'Frieren', externalId: 'mal:52991', genre: 'Fantasia', isFavorite: true, rating: 5 }),
+  ];
+  const exclusion = buildHardExclusionIndex(library);
+  const profile = buildHierarchicalTasteProfile(library);
+  const constraints = parseNegativeConstraintsFromPrompt('', 'dna_hidden_gems');
+
+  const makeCand = (id: number, title: string, studio: string, score: number): AnimeCandidate => ({
+    anilistId: id,
+    malId: id,
+    title,
+    coverUrl: `https://example.com/${id}.jpg`,
+    genres: ['Fantasy', 'Adventure'],
+    tags: [],
+    studios: [studio],
+    synopsis: 'Test',
+    episodes: 12,
+    averageScore: score,
+    popularity: 60000,
+    graphVoteWeight: 5,
+    recommendedBySeeds: ['Frieren'],
+    source: 'graph',
+  });
+
+  const candidates = [
+    makeCand(10, 'Madhouse Show A', 'Madhouse', 88),
+    makeCand(11, 'Madhouse Show B', 'Madhouse', 87),
+    makeCand(12, 'Madhouse Show C', 'Madhouse', 86),
+    makeCand(13, 'Bones Show D', 'Bones', 84),
+    makeCand(14, 'Mushishi', 'Artland', 89),
+    makeCand(15, 'Mushishi Season 2', 'Artland', 88), // Duplicate unseen franchise root -> collapsed
+  ];
+
+  // Session exclusion drops #10 cleanly
+  const scored = scoreAndFilterCandidates(
+    candidates,
+    exclusion,
+    new Set(),
+    profile,
+    constraints,
+    new Set([10])
+  );
+  assert.equal(scored.some((c) => c.anilistId === 10), false);
+  // Duplicate franchise Mushishi Season 2 should be collapsed
+  assert.equal(scored.filter((c) => c.title.startsWith('Mushishi')).length, 1);
+
+  const diverse = selectDiverseTopCandidates(scored, 3, 1);
+  assert.equal(diverse.length, 3);
+  const studios = diverse.map((c) => c.studios[0]);
+  assert.equal(new Set(studios).size, 3);
+});

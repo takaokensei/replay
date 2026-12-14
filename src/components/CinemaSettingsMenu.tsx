@@ -666,7 +666,7 @@ export function CinemaSettingsMenu({
                               color: SUBTITLE_COLOR_HEX_MAP[subtitleColor],
                             }}
                             className={cn(
-                              'relative z-10 line-clamp-2 font-medium leading-tight transition-all duration-150',
+                              'relative z-10 line-clamp-2 font-medium leading-tight transition-[color,background-color,opacity,font-size] duration-150',
                               previewSizeClass,
                               previewBoxClass
                             )}

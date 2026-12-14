@@ -12,6 +12,10 @@ import {
   type GameStatus,
   type MediaType,
 } from '../lib/games-logic.ts';
+import {
+  DEFAULT_LIBRARY_PROFILE_ID,
+  sanitizeProfileId,
+} from '../lib/profile-library.ts';
 
 function mapDbGameToItem(row: DbGame): GameItem {
   return {
@@ -41,20 +45,25 @@ function mapDbGameToItem(row: DbGame): GameItem {
   };
 }
 
-export async function listGamesForUser(userId: number): Promise<GameItem[]> {
+export async function listGamesForUser(
+  userId: number,
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
+): Promise<GameItem[]> {
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const existing = await db
       .select()
       .from(games)
-      .where(eq(games.userId, userId))
+      .where(and(eq(games.userId, userId), eq(games.profileId, safeProfileId)))
       .orderBy(desc(games.updatedAt), desc(games.id));
 
-    if (existing.length === 0) {
+    if (existing.length === 0 && safeProfileId === DEFAULT_LIBRARY_PROFILE_ID) {
       const inserted = await db
         .insert(games)
         .values(
           ALL_INITIAL_SEEDS.map((seed) => ({
             userId,
+            profileId: safeProfileId,
             title: seed.title,
             developer: seed.developer,
             platform: seed.platform,
@@ -92,14 +101,17 @@ export async function listGamesForUser(userId: number): Promise<GameItem[]> {
 
 export async function createGameForUser(
   userId: number,
-  input: GameFormInput
+  input: GameFormInput,
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
 ): Promise<GameItem> {
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const now = new Date();
     const [created] = await db
       .insert(games)
       .values({
         userId,
+        profileId: safeProfileId,
         title: input.title.trim(),
         developer: input.developer.trim(),
         platform: input.platform.trim(),
@@ -139,13 +151,16 @@ export async function createGameForUser(
 
 export async function createGamesBulkForUser(
   userId: number,
-  inputs: GameFormInput[]
+  inputs: GameFormInput[],
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
 ): Promise<GameItem[]> {
   if (inputs.length === 0) return [];
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const now = new Date();
     const rows = inputs.map((input) => ({
       userId,
+      profileId: safeProfileId,
       title: input.title.trim(),
       developer: input.developer.trim(),
       platform: input.platform.trim(),
@@ -186,8 +201,10 @@ export async function createGamesBulkForUser(
 export async function updateGameForUser(
   userId: number,
   gameId: number,
-  patch: Partial<GameFormInput>
+  patch: Partial<GameFormInput>,
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
 ): Promise<GameItem | null> {
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const updatePayload: Record<string, unknown> = {
       updatedAt: new Date(),
@@ -244,7 +261,13 @@ export async function updateGameForUser(
     const [updated] = await db
       .update(games)
       .set(updatePayload)
-      .where(and(eq(games.id, gameId), eq(games.userId, userId)))
+      .where(
+        and(
+          eq(games.id, gameId),
+          eq(games.userId, userId),
+          eq(games.profileId, safeProfileId)
+        )
+      )
       .returning();
 
     return updated ? mapDbGameToItem(updated) : null;
@@ -256,9 +279,11 @@ export async function updateGameForUser(
 
 export async function bulkUpdateFavoritesForUser(
   userId: number,
-  patches: Array<{ id: number; isFavorite: boolean }>
+  patches: Array<{ id: number; isFavorite: boolean }>,
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
 ): Promise<number> {
   if (patches.length === 0) return 0;
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const now = new Date();
     const toFav = patches
@@ -273,7 +298,13 @@ export async function bulkUpdateFavoritesForUser(
       const rows = await db
         .update(games)
         .set({ isFavorite: true, updatedAt: now })
-        .where(and(eq(games.userId, userId), inArray(games.id, toFav)))
+        .where(
+          and(
+            eq(games.userId, userId),
+            eq(games.profileId, safeProfileId),
+            inArray(games.id, toFav)
+          )
+        )
         .returning({ id: games.id });
       updatedCount += rows.length;
     }
@@ -281,7 +312,13 @@ export async function bulkUpdateFavoritesForUser(
       const rows = await db
         .update(games)
         .set({ isFavorite: false, updatedAt: now })
-        .where(and(eq(games.userId, userId), inArray(games.id, toUnfav)))
+        .where(
+          and(
+            eq(games.userId, userId),
+            eq(games.profileId, safeProfileId),
+            inArray(games.id, toUnfav)
+          )
+        )
         .returning({ id: games.id });
       updatedCount += rows.length;
     }
@@ -294,17 +331,45 @@ export async function bulkUpdateFavoritesForUser(
 
 export async function deleteGameForUser(
   userId: number,
-  gameId: number
+  gameId: number,
+  profileId: string = DEFAULT_LIBRARY_PROFILE_ID
 ): Promise<boolean> {
+  const safeProfileId = sanitizeProfileId(profileId);
   try {
     const deleted = await db
       .delete(games)
-      .where(and(eq(games.id, gameId), eq(games.userId, userId)))
+      .where(
+        and(
+          eq(games.id, gameId),
+          eq(games.userId, userId),
+          eq(games.profileId, safeProfileId)
+        )
+      )
       .returning({ id: games.id });
 
     return deleted.length > 0;
   } catch (error) {
     console.error('Database query failed in deleteGameForUser:', error);
     throw new Error('Não foi possível remover o jogo.', { cause: error });
+  }
+}
+
+export async function deleteProfileGamesForUser(
+  userId: number,
+  profileId: string
+): Promise<number> {
+  const safeProfileId = sanitizeProfileId(profileId);
+  if (safeProfileId === DEFAULT_LIBRARY_PROFILE_ID) return 0;
+  try {
+    const deleted = await db
+      .delete(games)
+      .where(and(eq(games.userId, userId), eq(games.profileId, safeProfileId)))
+      .returning({ id: games.id });
+    return deleted.length;
+  } catch (error) {
+    console.error('Database query failed in deleteProfileGamesForUser:', error);
+    throw new Error('Não foi possível limpar a biblioteca do perfil.', {
+      cause: error,
+    });
   }
 }

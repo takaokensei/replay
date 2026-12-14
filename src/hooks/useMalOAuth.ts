@@ -18,6 +18,12 @@ export interface MalOAuthSyncResult {
   username: string;
 }
 
+export interface MalConnectOptions {
+  onConnected?: () => void;
+  onError?: (message: string) => void;
+  popupBlockedMessage?: string;
+}
+
 export function isTrustedOAuthOrigin(origin: string): boolean {
   return origin === window.location.origin;
 }
@@ -36,10 +42,12 @@ export function useMalOAuth() {
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const onConnectedCallbackRef = useRef<(() => void) | null>(null);
+  const onErrorCallbackRef = useRef<((message: string) => void) | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -86,24 +94,34 @@ export function useMalOAuth() {
       if (event.data?.type === 'MAL_OAUTH_SUCCESS') {
         stopPolling();
         popupRef.current = null;
+        setPendingAuthUrl(null);
         setConnecting(false);
         setError(null);
         void refreshStatus().then((fresh) => {
           if (fresh?.connected) {
             onConnectedCallbackRef.current?.();
+          } else {
+            const cookieMsg =
+              'O navegador bloqueou o cookie de sessão do MyAnimeList na visualização incorporada. Abra o REPLAY em uma aba própria ou sincronize com seu usuário público do MAL.';
+            setError(cookieMsg);
+            onErrorCallbackRef.current?.(cookieMsg);
           }
           onConnectedCallbackRef.current = null;
+          onErrorCallbackRef.current = null;
         });
       } else if (event.data?.type === 'MAL_OAUTH_ERROR') {
         stopPolling();
         popupRef.current = null;
+        setPendingAuthUrl(null);
         setConnecting(false);
-        setError(
-          typeof event.data.error === 'string'
+        const errMsg =
+          typeof event.data.error === 'string' && event.data.error.trim()
             ? event.data.error
-            : 'MyAnimeList authentication failed.'
-        );
+            : 'MyAnimeList authentication failed.';
+        setError(errMsg);
+        onErrorCallbackRef.current?.(errMsg);
         onConnectedCallbackRef.current = null;
+        onErrorCallbackRef.current = null;
       }
     };
 
@@ -114,11 +132,54 @@ export function useMalOAuth() {
     };
   }, [refreshStatus, stopPolling]);
 
-  const connect = useCallback(
-    async (options?: { onConnected?: () => void; popupBlockedMessage?: string }) => {
+  const launchAuthPopup = useCallback(
+    (authUrl: string, popupBlockedMessage?: string): boolean => {
+      const popup = window.open(
+        authUrl,
+        'replay_mal_oauth',
+        'width=600,height=720,resizable=yes,scrollbars=yes'
+      );
+      if (!popup) {
+        setConnecting(false);
+        setPendingAuthUrl(authUrl);
+        const msg =
+          popupBlockedMessage ||
+          'Permita pop-ups para este site para conectar o MyAnimeList.';
+        setError(msg);
+        onErrorCallbackRef.current?.(msg);
+        return false;
+      }
+
+      setPendingAuthUrl(null);
       setError(null);
       setConnecting(true);
+      popupRef.current = popup;
+      stopPolling();
+      pollTimerRef.current = window.setInterval(async () => {
+        if (!popup.closed) return;
+        stopPolling();
+        popupRef.current = null;
+        setConnecting(false);
+        const fresh = await refreshStatus();
+        if (fresh?.connected) {
+          onConnectedCallbackRef.current?.();
+        }
+        onConnectedCallbackRef.current = null;
+        onErrorCallbackRef.current = null;
+      }, 500);
+
+      return true;
+    },
+    [refreshStatus, stopPolling]
+  );
+
+  const connect = useCallback(
+    async (options?: MalConnectOptions) => {
+      setError(null);
+      setPendingAuthUrl(null);
+      setConnecting(true);
       onConnectedCallbackRef.current = options?.onConnected ?? null;
+      onErrorCallbackRef.current = options?.onError ?? null;
 
       try {
         const res = await fetch(buildApiUrl('/api/auth/mal/url'), {
@@ -132,44 +193,36 @@ export function useMalOAuth() {
           throw new Error(data.error || 'Unable to start MyAnimeList sign-in.');
         }
 
-        const popup = window.open(
-          data.url,
-          'replay_mal_oauth',
-          'width=600,height=720,resizable=yes,scrollbars=yes'
-        );
-        if (!popup) {
-          setConnecting(false);
-          onConnectedCallbackRef.current = null;
-          setError(
-            options?.popupBlockedMessage ||
-              'Please allow popups for this site to connect MyAnimeList.'
-          );
-          return false;
-        }
-
-        popupRef.current = popup;
-        stopPolling();
-        pollTimerRef.current = window.setInterval(async () => {
-          if (!popup.closed) return;
-          stopPolling();
-          popupRef.current = null;
-          setConnecting(false);
-          const fresh = await refreshStatus();
-          if (fresh?.connected) {
-            onConnectedCallbackRef.current?.();
-          }
-          onConnectedCallbackRef.current = null;
-        }, 500);
-
-        return true;
+        return launchAuthPopup(data.url, options?.popupBlockedMessage);
       } catch (err) {
         setConnecting(false);
+        const msg = err instanceof Error ? err.message : 'OAuth error';
+        setError(msg);
+        onErrorCallbackRef.current?.(msg);
         onConnectedCallbackRef.current = null;
-        setError(err instanceof Error ? err.message : 'OAuth error');
+        onErrorCallbackRef.current = null;
         return false;
       }
     },
-    [refreshStatus, stopPolling]
+    [launchAuthPopup]
+  );
+
+  /**
+   * Synchronously opens the already-fetched MAL authorization URL directly inside
+   * a click handler so strict browser popup blockers allow the window.
+   */
+  const openPendingAuthPopup = useCallback(
+    (options?: MalConnectOptions): boolean => {
+      if (!pendingAuthUrl) return false;
+      if (options?.onConnected) {
+        onConnectedCallbackRef.current = options.onConnected;
+      }
+      if (options?.onError) {
+        onErrorCallbackRef.current = options.onError;
+      }
+      return launchAuthPopup(pendingAuthUrl, options?.popupBlockedMessage);
+    },
+    [launchAuthPopup, pendingAuthUrl]
   );
 
   const disconnect = useCallback(async () => {
@@ -179,6 +232,7 @@ export function useMalOAuth() {
         credentials: 'include',
       });
     } finally {
+      setPendingAuthUrl(null);
       await refreshStatus();
     }
   }, [refreshStatus]);
@@ -214,9 +268,14 @@ export function useMalOAuth() {
     loadingStatus,
     connecting,
     error,
-    clearError: () => setError(null),
+    pendingAuthUrl,
+    clearError: () => {
+      setError(null);
+      setPendingAuthUrl(null);
+    },
     refreshStatus,
     connect,
+    openPendingAuthPopup,
     disconnect,
     syncAuthenticatedList,
   };

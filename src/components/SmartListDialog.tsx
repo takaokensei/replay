@@ -1,15 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Bookmark,
-  Clock,
-  Filter,
-  Flame,
-  Heart,
-  Sparkles,
-  Star,
-  Trophy,
-  X,
-} from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -33,30 +23,11 @@ import {
   type SmartListIconId,
   type SmartListRules,
 } from '@/src/lib/smart-lists';
+import { getSmartListIconComponent } from '@/src/lib/smart-list-icons';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
-export function getSmartListIconComponent(icon: SmartListIconId) {
-  switch (icon) {
-    case 'star':
-      return Star;
-    case 'clock':
-      return Clock;
-    case 'flame':
-      return Flame;
-    case 'heart':
-      return Heart;
-    case 'filter':
-      return Filter;
-    case 'bookmark':
-      return Bookmark;
-    case 'trophy':
-      return Trophy;
-    case 'sparkles':
-    default:
-      return Sparkles;
-  }
-}
+export { getSmartListIconComponent };
 
 interface SmartListDialogProps {
   open: boolean;
@@ -533,7 +504,7 @@ export function SmartListDialog({
                         setMaxEpisodes(e.target.value);
                         setErrorMessage(null);
                       }}
-                      className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                     />
                   </div>
                 ) : (
@@ -556,7 +527,7 @@ export function SmartListDialog({
                           setMinHours(e.target.value);
                           setErrorMessage(null);
                         }}
-                        className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                       />
                     </div>
                     <div>
@@ -577,7 +548,7 @@ export function SmartListDialog({
                           setMaxHours(e.target.value);
                           setErrorMessage(null);
                         }}
-                        className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                       />
                     </div>
                   </div>
@@ -599,7 +570,7 @@ export function SmartListDialog({
                       );
                       setErrorMessage(null);
                     }}
-                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                   >
                     <option value="">{copy.recentAny}</option>
                     <option value="7">7d</option>
@@ -626,7 +597,7 @@ export function SmartListDialog({
                       setGenre(e.target.value);
                       setErrorMessage(null);
                     }}
-                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                   >
                     <option value="">{copy.genreAny}</option>
                     {availableGenres.map((g) => (
@@ -653,7 +624,7 @@ export function SmartListDialog({
                         setPlatform(e.target.value);
                         setErrorMessage(null);
                       }}
-                      className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                      className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                     >
                       <option value="">{copy.platformAny}</option>
                       {availablePlatforms.map((p) => (

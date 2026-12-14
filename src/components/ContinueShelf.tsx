@@ -14,6 +14,7 @@ import {
   buildMediaWallpaperKey,
   getSelectedMediaWallpaperUrl,
 } from '@/src/lib/wallpapers';
+import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
@@ -77,11 +78,12 @@ function ContinueWidescreenCard({
   }, [artSources.primaryWidescreenUrl, artSources.secondaryWidescreenUrl]);
 
   const [candidateIndex, setCandidateIndex] = useState(0);
-  const [heroLoaded, setHeroLoaded] = useState(false);
+  const activeHeroUrl = widescreenCandidates[candidateIndex] ?? null;
+  const isCachedHero = Boolean(activeHeroUrl && isImageUrlLoaded(activeHeroUrl));
+  const [heroLoaded, setHeroLoaded] = useState(isCachedHero);
+  const [animateHeroFade, setAnimateHeroFade] = useState(!isCachedHero);
   const [coverFailed, setCoverFailed] = useState(false);
   const heroImgRef = useRef<HTMLImageElement | null>(null);
-
-  const activeHeroUrl = widescreenCandidates[candidateIndex] ?? null;
 
   useEffect(() => {
     setCandidateIndex(0);
@@ -91,13 +93,22 @@ function ContinueWidescreenCard({
   useEffect(() => {
     if (!activeHeroUrl) {
       setHeroLoaded(false);
+      setAnimateHeroFade(false);
+      return;
+    }
+    if (isImageUrlLoaded(activeHeroUrl)) {
+      setHeroLoaded(true);
+      setAnimateHeroFade(false);
       return;
     }
     const img = heroImgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      markImageUrlLoaded(activeHeroUrl);
       setHeroLoaded(true);
+      setAnimateHeroFade(false);
     } else {
       setHeroLoaded(false);
+      setAnimateHeroFade(true);
     }
   }, [activeHeroUrl]);
 
@@ -160,11 +171,34 @@ function ContinueWidescreenCard({
           aria-label={item.title}
           className="replay-tv-card block h-full w-full text-left rounded-[14px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
-          {/* Crisp base artwork fallback: portrait cover top-weighted crop or architectural sleeve */}
-          {artSources.fallbackCoverUrl && !coverFailed ? (
+          {/* Single-layer artwork: show widescreen hero directly when available (zero double-exposure flicker), falling back cleanly to portrait cover only if no widescreen candidate exists or all fail */}
+          {activeHeroUrl ? (
+            <img
+              ref={heroImgRef}
+              src={activeHeroUrl}
+              alt={item.title}
+              loading="eager"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              data-art-kind="widescreen"
+              onLoad={() => {
+                markImageUrlLoaded(activeHeroUrl);
+                setHeroLoaded(true);
+              }}
+              onError={() => {
+                setHeroLoaded(false);
+                setCandidateIndex((prev) => prev + 1);
+              }}
+              className={cn(
+                'h-full w-full object-cover object-center',
+                animateHeroFade && 'transition-opacity duration-200 ease-out',
+                heroLoaded || isCachedHero ? 'opacity-100' : 'opacity-0'
+              )}
+            />
+          ) : artSources.fallbackCoverUrl && !coverFailed ? (
             <img
               src={artSources.fallbackCoverUrl}
-              alt={activeHeroUrl && heroLoaded ? '' : item.title}
+              alt={item.title}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
@@ -181,28 +215,6 @@ function ContinueWidescreenCard({
               accentTone={item.accentTone}
               compact
               className="h-full w-full !aspect-auto rounded-none"
-            />
-          )}
-
-          {/* Official 16:9 widescreen hero art (Steam library_hero / header / user HD wallpaper) */}
-          {activeHeroUrl && (
-            <img
-              ref={heroImgRef}
-              src={activeHeroUrl}
-              alt={item.title}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              data-art-kind="widescreen"
-              onLoad={() => setHeroLoaded(true)}
-              onError={() => {
-                setHeroLoaded(false);
-                setCandidateIndex((prev) => prev + 1);
-              }}
-              className={cn(
-                'absolute inset-0 z-10 h-full w-full object-cover object-center transition-opacity duration-300 ease-out',
-                heroLoaded ? 'opacity-100' : 'opacity-0'
-              )}
             />
           )}
 

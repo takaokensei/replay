@@ -60,7 +60,7 @@ function CharacterPortrait({
       })}
       className="group flex w-full min-w-0 flex-col items-stretch justify-start gap-2 text-left rounded-[14px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
     >
-      <div className="relative aspect-[3/4] w-full shrink-0 overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] transition-shadow duration-200 group-hover:ring-[var(--accent)]/60 group-hover:shadow-[0_10px_24px_rgba(0,0,0,0.16)] dark:group-hover:shadow-[0_12px_26px_rgba(0,0,0,0.45)]">
+      <div className="replay-cover-frame relative aspect-[3/4] w-full shrink-0 overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)]">
         {character.imageUrl && !imgFailed ? (
           <img
             src={character.imageUrl}
@@ -76,10 +76,17 @@ function CharacterPortrait({
             {initials}
           </div>
         )}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[12px]"
+          style={{
+            boxShadow: 'inset 0 1px 0 var(--cover-specular)',
+          }}
+        />
         {isFavorited && (
           <span
             aria-hidden="true"
-            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-[var(--accent)] backdrop-blur-xs"
+            className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/48 text-white ring-1 ring-inset ring-white/24 backdrop-blur-md"
           >
             <Heart className="h-3 w-3 fill-current" />
           </span>
@@ -87,7 +94,7 @@ function CharacterPortrait({
       </div>
 
       <div className="min-w-0 space-y-0.5">
-        <p className="line-clamp-2 text-[12.5px] font-medium leading-[1.3] text-[var(--text-primary)] transition-colors duration-150 group-hover:text-[var(--accent)]">
+        <p className="line-clamp-2 text-[12.5px] font-semibold leading-[1.3] tracking-[-0.01em] text-[var(--text-primary)] transition-colors duration-150 group-hover:text-[var(--accent)]">
           {character.name}
         </p>
         <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
@@ -148,17 +155,17 @@ export function AnimeDetailInsights({
 
   return (
     <div className="space-y-10" data-testid="anime-detail-insights">
-      {/* 1. Interactive Episode Progress & Per-Anime Runtime */}
-      <section aria-labelledby="anime-progress-heading" className="space-y-3.5">
+      {/* 1. Open Editorial Episode Progress & Per-Anime Runtime */}
+      <section aria-labelledby="anime-progress-heading" className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Clapperboard
-              className="h-4 w-4 text-[var(--text-secondary)] shrink-0"
+              className="h-4 w-4 text-[var(--text-tertiary)] shrink-0"
               strokeWidth={1.85}
             />
             <h2
               id="anime-progress-heading"
-              className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+              className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
             >
               {t.animeInsights.progressTitle}
             </h2>
@@ -181,10 +188,10 @@ export function AnimeDetailInsights({
           </span>
         </div>
 
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-4 sm:p-5 space-y-4">
+        <div className="space-y-4">
           {/* Clean Apple-style linear progress bar */}
           {metrics.totalEpisodes !== null && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div
                 role="progressbar"
                 aria-label={t.animeInsights.progressTitle}
@@ -199,7 +206,7 @@ export function AnimeDetailInsights({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[var(--text-secondary)]">
                 <span>
                   {showEpisodeGrid
                     ? t.animeInsights.episodeGridHint
@@ -219,7 +226,7 @@ export function AnimeDetailInsights({
                       onClick={() =>
                         void onSetEpisodes(metrics.watchedEpisodes + 1)
                       }
-                      className="h-7 px-2.5 text-[12px]"
+                      className="h-7.5 rounded-full px-3 text-[12px]"
                     >
                       <Plus className="h-3 w-3" />
                       <span>
@@ -237,7 +244,7 @@ export function AnimeDetailInsights({
                         onClick={() =>
                           void onSetEpisodes(metrics.totalEpisodes ?? 0)
                         }
-                        className="h-7 px-2.5 text-[12px]"
+                        className="h-7.5 rounded-full px-3 text-[12px]"
                       >
                         <Check className="h-3 w-3" />
                         <span>{t.animeInsights.markAllComplete}</span>
@@ -274,12 +281,12 @@ export function AnimeDetailInsights({
                       episode: ep,
                     })}
                     className={cn(
-                      'inline-flex h-8 items-center justify-center rounded-[8px] text-[12px] font-medium tabular-nums transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                      'inline-flex h-8.5 items-center justify-center rounded-[9px] text-[12px] font-medium tabular-nums transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                       watched
-                        ? 'border border-[var(--text-primary)]/[0.14] bg-[var(--text-primary)]/[0.08] text-[var(--text-primary)] hover:border-[var(--accent)]/45 hover:bg-[var(--text-primary)]/[0.12]'
+                        ? 'border border-[var(--text-primary)]/[0.12] bg-[var(--text-primary)]/[0.08] text-[var(--text-primary)] hover:border-[var(--accent)]/45 hover:bg-[var(--text-primary)]/[0.13]'
                         : isNext
                           ? 'border border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--accent)] font-semibold hover:bg-[var(--accent)]/20'
-                          : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                          : 'border border-[var(--border-hairline)] bg-[var(--bg-inset)]/65 text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     )}
                   >
                     {ep}
@@ -300,7 +307,7 @@ export function AnimeDetailInsights({
                 variant="secondary"
                 size="sm"
                 onClick={() => void onSetEpisodes(metrics.watchedEpisodes + 1)}
-                className="h-7.5 px-2.5 text-[12px]"
+                className="h-8 rounded-full px-3 text-[12px]"
               >
                 <Plus className="h-3 w-3" />
                 <span>{t.media.addOneEpisode}</span>
@@ -309,12 +316,12 @@ export function AnimeDetailInsights({
           )}
 
           {/* Unboxed Editorial Runtime Metrics (Strictly for THIS anime) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-3.5 border-t border-[var(--border-hairline)]">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 pt-4 border-t border-[var(--border-hairline)]">
             <div className="space-y-0.5">
               <p className="text-[11.5px] text-[var(--text-tertiary)]">
                 {t.animeInsights.watchedTimeLabel}
               </p>
-              <p className="text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+              <p className="apple-display text-[18px] font-semibold text-[var(--text-primary)] tabular-nums">
                 {formatDurationCompact(metrics.watchedMinutes)}
               </p>
               <p className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
@@ -328,7 +335,7 @@ export function AnimeDetailInsights({
               <p className="text-[11.5px] text-[var(--text-tertiary)]">
                 {t.animeInsights.remainingTimeLabel}
               </p>
-              <p className="text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+              <p className="apple-display text-[18px] font-semibold text-[var(--text-primary)] tabular-nums">
                 {metrics.remainingMinutes === null
                   ? '—'
                   : metrics.isComplete
@@ -350,7 +357,7 @@ export function AnimeDetailInsights({
               <p className="text-[11.5px] text-[var(--text-tertiary)]">
                 {t.animeInsights.runtimeLabel}
               </p>
-              <p className="text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+              <p className="apple-display text-[18px] font-semibold text-[var(--text-primary)] tabular-nums">
                 {metrics.totalMinutes !== null
                   ? formatDurationCompact(metrics.totalMinutes)
                   : `${metrics.minutesPerEpisode} min`}
@@ -365,18 +372,21 @@ export function AnimeDetailInsights({
         </div>
       </section>
 
-      {/* 2. Apple TV+ Style Main Cast Strip (with calm reserved skeleton while loading) */}
+      {/* 2. Apple TV+ Style Main Cast Strip (with calm shimmer skeleton while loading) */}
       {(characters.length > 0 || loadingDetails) && (
-        <section aria-labelledby="anime-cast-heading" className="space-y-3.5">
+        <section
+          aria-labelledby="anime-cast-heading"
+          className="space-y-4 border-t border-[var(--border-hairline)] pt-8"
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Users
-                className="h-4 w-4 text-[var(--text-secondary)] shrink-0"
+                className="h-4 w-4 text-[var(--text-tertiary)] shrink-0"
                 strokeWidth={1.85}
               />
               <h2
                 id="anime-cast-heading"
-                className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+                className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
               >
                 {t.animeInsights.castTitle}
               </h2>
@@ -414,10 +424,10 @@ export function AnimeDetailInsights({
             >
               {Array.from({ length: 6 }, (_, i) => (
                 <div key={i} className="flex flex-col gap-2">
-                  <div className="aspect-[3/4] w-full rounded-[12px] bg-[var(--bg-subtle)] animate-pulse ring-1 ring-inset ring-[var(--border-hairline)]" />
+                  <div className="replay-skeleton-shimmer aspect-[3/4] w-full rounded-[12px] ring-1 ring-inset ring-[var(--border-hairline)]" />
                   <div className="space-y-1.5 pt-0.5">
-                    <div className="h-3 w-4/5 rounded bg-[var(--bg-subtle)] animate-pulse" />
-                    <div className="h-2.5 w-1/2 rounded bg-[var(--bg-subtle)]/75 animate-pulse" />
+                    <div className="replay-skeleton-shimmer h-3 w-4/5 rounded" />
+                    <div className="replay-skeleton-shimmer h-2.5 w-1/2 rounded" />
                   </div>
                 </div>
               ))}

@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUpDown,
   Check,
   CheckSquare,
-  Cloud,
-  Copy,
   EyeOff,
-  HardDrive,
   Image as ImageIcon,
   LayoutGrid,
-  Link2,
   List,
   ListPlus,
-  Loader2,
-  LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -36,40 +41,123 @@ import { I18nProvider, useI18n } from '@/src/hooks/useI18n';
 import { useTheme } from '@/src/hooks/useTheme';
 import { useLibrary } from '@/src/hooks/useLibrary';
 import { useAppUpdater } from '@/src/hooks/useAppUpdater';
-import { useMalOAuth } from '@/src/hooks/useMalOAuth';
+import { useQuickSync } from '@/src/hooks/useQuickSync';
+import { useBatchSelection } from '@/src/hooks/useBatchSelection';
+import { useAnimeMetadataEnrichment } from '@/src/hooks/useAnimeMetadataEnrichment';
 import { Sidebar } from '@/src/components/Sidebar';
 import { MobileTabBar } from '@/src/components/MobileTabBar';
 import { WindowTitlebar } from '@/src/components/WindowTitlebar';
 import { Toolbar, type LibraryViewMode } from '@/src/components/Toolbar';
 import { GameCard } from '@/src/components/GameCard';
-import { GameCover } from '@/src/components/GameCover';
 import { GameListRow } from '@/src/components/GameListRow';
-import { GameDetailView } from '@/src/components/GameDetailView';
-import { GameFormDialog } from '@/src/components/GameFormDialog';
-import { ImportExportDialog } from '@/src/components/ImportExportDialog';
-import { ProfileView } from '@/src/components/ProfileView';
-import { ProfileSwitcherModal } from '@/src/components/ProfileSwitcherModal';
+import { LibraryContinueShelves } from '@/src/components/LibraryContinueShelves';
 import {
-  ProfileVisualStudioDialog,
-  type VisualStudioTab,
-} from '@/src/components/ProfileVisualStudioDialog';
-import { AnimeWatchDriveModal } from '@/src/components/AnimeWatchDriveModal';
-import { ActionToast, type AppToastPayload } from '@/src/components/ActionToast';
+  LibraryEmptyState,
+  LibraryLoadingSkeleton,
+} from '@/src/components/LibraryEmptyState';
+import type { VisualStudioTab } from '@/src/components/ProfileVisualStudioDialog';
+import { ActionToast } from '@/src/components/ActionToast';
 import { BatchSelectionBar } from '@/src/components/BatchSelectionBar';
-import { CustomCollectionPickerDialog } from '@/src/components/CustomCollectionPickerDialog';
 import { OfflineIndicator } from '@/src/components/OfflineIndicator';
-import { OnboardingWizard } from '@/src/components/OnboardingWizard';
-import { SpotlightPalette } from '@/src/components/SpotlightPalette';
-import { KeyboardShortcutsDialog } from '@/src/components/KeyboardShortcutsDialog';
 import { LiveSessionCapsule } from '@/src/components/LiveSessionCapsule';
-import { SystemSettingsDialog } from '@/src/components/SystemSettingsDialog';
-import { QuickLookDialog } from '@/src/components/QuickLookDialog';
-import { ContinueShelf } from '@/src/components/ContinueShelf';
-import { SmartListDialog } from '@/src/components/SmartListDialog';
-import { ReplayRecapDialog } from '@/src/components/ReplayRecapDialog';
-import { UpdateDialog } from '@/src/components/UpdateDialog';
 import type { RecapPeriod } from '@/src/lib/activity-recap';
-import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
+
+const GameDetailView = lazy(() =>
+  import('@/src/components/GameDetailView').then((m) => ({
+    default: m.GameDetailView,
+  }))
+);
+const ProfileView = lazy(() =>
+  import('@/src/components/ProfileView').then((m) => ({
+    default: m.ProfileView,
+  }))
+);
+const GameFormDialog = lazy(() =>
+  import('@/src/components/GameFormDialog').then((m) => ({
+    default: m.GameFormDialog,
+  }))
+);
+const SpotlightPalette = lazy(() =>
+  import('@/src/components/SpotlightPalette').then((m) => ({
+    default: m.SpotlightPalette,
+  }))
+);
+const KeyboardShortcutsDialog = lazy(() =>
+  import('@/src/components/KeyboardShortcutsDialog').then((m) => ({
+    default: m.KeyboardShortcutsDialog,
+  }))
+);
+const QuickLookDialog = lazy(() =>
+  import('@/src/components/QuickLookDialog').then((m) => ({
+    default: m.QuickLookDialog,
+  }))
+);
+const SmartListDialog = lazy(() =>
+  import('@/src/components/SmartListDialog').then((m) => ({
+    default: m.SmartListDialog,
+  }))
+);
+const CustomCollectionPickerDialog = lazy(() =>
+  import('@/src/components/CustomCollectionPickerDialog').then((m) => ({
+    default: m.CustomCollectionPickerDialog,
+  }))
+);
+const UpdateDialog = lazy(() =>
+  import('@/src/components/UpdateDialog').then((m) => ({
+    default: m.UpdateDialog,
+  }))
+);
+const RecommendationConciergeDialog = lazy(() =>
+  import('@/src/components/RecommendationConciergeDialog').then((m) => ({
+    default: m.RecommendationConciergeDialog,
+  }))
+);
+const AnimeCinemaPlayer = lazy(() =>
+  import('@/src/components/AnimeCinemaPlayer').then((m) => ({
+    default: m.AnimeCinemaPlayer,
+  }))
+);
+
+const ImportExportDialog = lazy(() =>
+  import('@/src/components/ImportExportDialog').then((m) => ({
+    default: m.ImportExportDialog,
+  }))
+);
+const ProfileSwitcherModal = lazy(() =>
+  import('@/src/components/ProfileSwitcherModal').then((m) => ({
+    default: m.ProfileSwitcherModal,
+  }))
+);
+const ProfileVisualStudioDialog = lazy(() =>
+  import('@/src/components/ProfileVisualStudioDialog').then((m) => ({
+    default: m.ProfileVisualStudioDialog,
+  }))
+);
+const AnimeWatchDriveModal = lazy(() =>
+  import('@/src/components/AnimeWatchDriveModal').then((m) => ({
+    default: m.AnimeWatchDriveModal,
+  }))
+);
+const OnboardingWizard = lazy(() =>
+  import('@/src/components/OnboardingWizard').then((m) => ({
+    default: m.OnboardingWizard,
+  }))
+);
+const SystemSettingsDialog = lazy(() =>
+  import('@/src/components/SystemSettingsDialog').then((m) => ({
+    default: m.SystemSettingsDialog,
+  }))
+);
+const ReplayRecapDialog = lazy(() =>
+  import('@/src/components/ReplayRecapDialog').then((m) => ({
+    default: m.ReplayRecapDialog,
+  }))
+);
+const QuickSyncDialog = lazy(() =>
+  import('@/src/components/QuickSyncDialog').then((m) => ({
+    default: m.QuickSyncDialog,
+  }))
+);
 import {
   createSmartList,
   deleteSmartList,
@@ -94,17 +182,9 @@ import {
   selectContinueItems,
   type UiPreferences,
 } from '@/src/lib/ui-prefs';
-import {
-  buildLoggedGameSession,
-  getElapsedSessionMs,
-  isSessionRunning,
-  loadLivePlaySession,
-  pausePlaySession,
-  resumePlaySession,
-  saveLivePlaySession,
-  startPlaySession,
-  type LivePlaySession,
-} from '@/src/lib/session-timer';
+import { useAppleUiSound } from '@/src/hooks/useAppleUiSound';
+import { useAppToast } from '@/src/hooks/useAppToast';
+import { useLivePlaySession } from '@/src/hooks/useLivePlaySession';
 import {
   buildPlayerPrefsPatchFromOnboarding,
   loadOnboardingState,
@@ -156,7 +236,6 @@ import {
 import {
   computeCollectionCounts,
   computeQuickProgressStep,
-  filterAndSortGames,
   getDistinctValues,
   getItemMediaType,
   pickSmartWatchRecommendation,
@@ -170,6 +249,11 @@ import {
   type SidebarCollection,
   type SortOption,
 } from '@/src/lib/games-logic';
+import {
+  buildLibrarySearchIndex,
+  queryLibraryIndex,
+} from '@/src/lib/library-search-index';
+import { useVirtualLibraryWindow } from '@/src/hooks/useVirtualLibraryWindow';
 import { computeEpisodeTargetUpdate } from '@/src/lib/episode-progress';
 import {
   loadAllLinkedDriveSourcesMap,
@@ -188,10 +272,7 @@ import {
   buildUnifiedSearchResults,
   type UnifiedSearchHit,
 } from '@/src/lib/unified-search';
-import {
-  AnimeCinemaPlayer,
-  type CinemaEpisodeItem,
-} from '@/src/components/AnimeCinemaPlayer';
+import type { CinemaEpisodeItem } from '@/src/components/AnimeCinemaPlayer';
 import {
   EPISODE_RESUME_CHANGE_EVENT,
   loadAllEpisodeResumes,
@@ -229,27 +310,15 @@ import {
   createCustomCollection,
   deleteCustomCollection,
   loadCustomCollections,
-  removeItemsFromAllCollections,
   renameCustomCollection,
   saveCustomCollections,
   toggleItemInCollection,
   type CustomCollection,
 } from '@/src/lib/custom-collections';
 import {
-  buildNonDestructiveQuickSyncPlan,
-  computeShiftSelectRange,
-  formatNextAiringCountdown,
-} from '@/src/lib/library-features';
-import {
   extractMalIdFromExternalId,
-  fetchAnimeAiringBatch,
-  fetchAnimeBannersBatch,
-  fetchMalScoresBatch,
   getCachedAnimeAlternateTitlesMap,
-  getCachedAnimeBannerMap,
   getCachedAnimeDetails,
-  getCachedMalScoresMap,
-  type NextAiringInfo,
 } from '@/src/lib/anime-details-cache';
 import {
   buildMediaWallpaperKey,
@@ -265,10 +334,7 @@ import {
 } from '@/src/lib/api';
 import { useSpatialNavigation } from '@/src/hooks/useSpatialNavigation';
 import { TvRemoteHintBar } from '@/src/components/TvRemoteHintBar';
-import { RecommendationConciergeDialog } from '@/src/components/RecommendationConciergeDialog';
 import { APPLE_EASE } from '@/src/lib/motion';
-
-const LIBRARY_PAGE_SIZE = 48;
 
 function readScrollOffset(container: HTMLElement | null): number {
   if (container) return container.scrollTop;
@@ -297,169 +363,6 @@ function writeScrollOffset(container: HTMLElement | null, top: number): void {
   }
 }
 
-function ContinueWatchingCard({
-  anime,
-  widescreenArt,
-  nextAiringLabel,
-  isPt,
-  driveLinked,
-  onSelect,
-  onSetEpisodeProgress,
-  onWatchDrive,
-}: {
-  anime: GameItem;
-  widescreenArt: string | null;
-  nextAiringLabel?: string | null;
-  isPt: boolean;
-  driveLinked: boolean;
-  onSelect: (anime: GameItem) => void;
-  onSetEpisodeProgress: (anime: GameItem, targetEpisodes: number) => void;
-  onWatchDrive?: (anime: GameItem) => void;
-}) {
-  const watched = anime.episodesWatched ?? 0;
-  const total = anime.totalEpisodes ?? null;
-  const pct =
-    total && total > 0 ? Math.min(100, Math.round((watched / total) * 100)) : 0;
-  const nextEp = total ? Math.min(watched + 1, total) : watched + 1;
-
-  const bannerRef = useRef<HTMLImageElement | null>(null);
-  const [bannerLoaded, setBannerLoaded] = useState(false);
-  const [coverFailed, setCoverFailed] = useState(false);
-
-  useEffect(() => {
-    setCoverFailed(false);
-  }, [anime.coverUrl]);
-
-  useEffect(() => {
-    if (!widescreenArt) {
-      setBannerLoaded(false);
-      return;
-    }
-    const img = bannerRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setBannerLoaded(true);
-    } else {
-      setBannerLoaded(false);
-    }
-  }, [widescreenArt]);
-
-  return (
-    <div
-      data-testid={`continue-watching-card-${anime.id}`}
-      className="group relative flex w-[268px] sm:w-[296px] lg:w-[310px] shrink-0 snap-start flex-col gap-2"
-    >
-      {/* isolate creates a local stacking context so inner z-30 progress bars never paint over the sticky Toolbar */}
-      <div className="replay-cover-frame relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
-        <button
-          type="button"
-          data-tv-focusable="true"
-          onClick={() => onSelect(anime)}
-          aria-label={anime.title}
-          className="replay-tv-card block h-full w-full text-left rounded-[14px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        >
-          {/* Base fallback artwork: cover photo if valid, otherwise styled GameCover (never a blank black box) */}
-          {anime.coverUrl && !coverFailed ? (
-            <img
-              src={anime.coverUrl}
-              alt={widescreenArt && bannerLoaded ? '' : anime.title}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              data-art-kind="fallback-crop"
-              onError={() => setCoverFailed(true)}
-              className="h-full w-full object-cover object-[center_20%] scale-[1.02]"
-            />
-          ) : (
-            <GameCover
-              title={anime.title}
-              developer={anime.developer}
-              releaseYear={anime.releaseYear}
-              coverUrl=""
-              accentTone={anime.accentTone}
-              compact
-              className="h-full w-full !aspect-auto rounded-none"
-            />
-          )}
-
-          {/* Official horizontal 16:9 widescreen banner crossfading cleanly on load */}
-          {widescreenArt && (
-            <img
-              ref={bannerRef}
-              src={widescreenArt}
-              alt={anime.title}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              data-art-kind="widescreen"
-              onLoad={() => setBannerLoaded(true)}
-              onError={() => setBannerLoaded(false)}
-              className={`absolute inset-0 z-10 h-full w-full object-cover object-center transition-opacity duration-300 ease-out ${
-                bannerLoaded ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-          )}
-
-          {/* Subtle cinema bottom scrim for progress bar legibility */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-14 bg-gradient-to-t from-black/68 via-black/22 to-transparent"
-          />
-
-          {/* Sleek Apple TV+ bottom inner progress bar */}
-          {total && total > 0 && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-30 h-[3px] overflow-hidden rounded-full bg-white/24">
-              <div
-                className="h-full rounded-full bg-white transition-[width] duration-300"
-                style={{ width: `${Math.max(pct, watched > 0 ? 4 : 0)}%` }}
-              />
-            </div>
-          )}
-
-          {/* Optical hairline specular rim */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-30 rounded-[inherit] ring-1 ring-inset ring-[var(--cover-ring)] shadow-[inset_0_1px_0_var(--cover-specular)]"
-          />
-        </button>
-
-        {/* Apple TV+ / macOS Tahoe Liquid Glass episode progress ring + popover */}
-        <QuickEpisodeControl
-          anime={anime}
-          variant="overlay"
-          testIdPrefix="continue"
-          align="end"
-          side="bottom"
-          driveLinked={driveLinked}
-          onSetEpisodeProgress={onSetEpisodeProgress}
-          onWatchDrive={onWatchDrive}
-          className="absolute right-2.5 top-2.5 z-30"
-        />
-      </div>
-
-      <button
-        type="button"
-        tabIndex={-1}
-        onClick={() => onSelect(anime)}
-        className="min-w-0 px-0.5 space-y-0.5 text-left cursor-pointer focus-visible:outline-none"
-      >
-        <p className="truncate text-[14px] font-semibold leading-snug tracking-[-0.012em] text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
-          {anime.title}
-        </p>
-        <p className="truncate text-[12px] text-[var(--text-secondary)] tabular-nums">
-          {total
-            ? isPt
-              ? `Episódio ${nextEp} · ${watched}/${total}`
-              : `Episode ${nextEp} · ${watched}/${total}`
-            : isPt
-              ? `Episódio ${nextEp}`
-              : `Episode ${nextEp}`}
-          {nextAiringLabel ? (
-            <span className="text-[var(--text-secondary)]"> · {nextAiringLabel}</span>
-          ) : null}
-        </p>
-      </button>
-    </div>
-  );
-}
-
 function ReplayShell() {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
@@ -483,6 +386,16 @@ function ReplayShell() {
     signOut,
     clearAuthError,
   } = useAuth();
+  // Multi-profile system (Makimono-inspired, macOS Tahoe calm)
+  const [profiles, setProfiles] = useState<UserProfile[]>(() => loadProfiles());
+  const [activeProfileId, setActiveProfileId] = useState<string>(() =>
+    loadActiveProfileId(loadProfiles())
+  );
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
+    [profiles, activeProfileId]
+  );
+
   const {
     games,
     loading,
@@ -494,20 +407,11 @@ function ReplayShell() {
     updateGame: rawUpdateGame,
     syncFavoriteStates,
     deleteGame,
+    deleteProfileLibrary,
     importGames,
     exportLibraryJson,
     exportLibraryCsv,
-  } = useLibrary();
-
-  // Multi-profile system (Makimono-inspired, macOS Tahoe calm)
-  const [profiles, setProfiles] = useState<UserProfile[]>(() => loadProfiles());
-  const [activeProfileId, setActiveProfileId] = useState<string>(() =>
-    loadActiveProfileId(loadProfiles())
-  );
-  const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
-    [profiles, activeProfileId]
-  );
+  } = useLibrary(activeProfile.id);
 
   const [favoriteCharacters, setFavoriteCharacters] = useState<
     FavoriteCharacterItem[]
@@ -557,14 +461,13 @@ function ReplayShell() {
   const [uiPrefs, setUiPrefs] = useState<UiPreferences>(() =>
     loadUiPreferences(undefined, activeProfile.id)
   );
-  const [liveSession, setLiveSession] = useState<LivePlaySession | null>(() =>
-    loadLivePlaySession()
-  );
   const [aiCuratorOpen, setAiCuratorOpen] = useState(false);
 
   useEffect(() => {
     setUiPrefs(loadUiPreferences(undefined, activeProfile.id));
   }, [activeProfile.id]);
+
+  useAppleUiSound(uiPrefs.soundEffectsEnabled);
 
   const handleUpdateUiPrefs = useCallback(
     (patch: Partial<UiPreferences>) => {
@@ -583,29 +486,7 @@ function ReplayShell() {
     [theme, toggleTheme]
   );
   const smartPickSeedRef = useRef(0);
-  const toastCounterRef = useRef(0);
-  const [appToast, setAppToast] = useState<AppToastPayload | null>(null);
-
-  const showToast = useCallback(
-    (
-      message: string,
-      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
-    ) => {
-      toastCounterRef.current += 1;
-      setAppToast({
-        id: toastCounterRef.current,
-        message,
-        actionLabel: options?.actionLabel,
-        onAction: options?.onAction,
-        durationMs: options?.durationMs,
-      });
-    },
-    []
-  );
-
-  const dismissToast = useCallback(() => {
-    setAppToast(null);
-  }, []);
+  const { appToast, showToast, dismissToast } = useAppToast();
 
   const initialUrlState = useMemo(
     () =>
@@ -626,6 +507,8 @@ function ReplayShell() {
       return 'game';
     }
   });
+  const [pendingMediaTab, setPendingMediaTab] = useState<MediaType | null>(null);
+  const displayedMediaType = pendingMediaTab ?? activeMediaType;
   const [activeCollection, setActiveCollection] = useState<SidebarCollection>(
     () => initialUrlState.collection ?? 'all'
   );
@@ -633,15 +516,6 @@ function ReplayShell() {
   const [platformFilter, setPlatformFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sortBy, setSortBy] = useState<SortOption>('updated');
-  const [animeBannerMap, setAnimeBannerMap] = useState<Record<string, string>>(
-    () => getCachedAnimeBannerMap()
-  );
-  const [malScoresMap, setMalScoresMap] = useState<Record<string, number>>(() =>
-    getCachedMalScoresMap()
-  );
-  const [animeAiringMap, setAnimeAiringMap] = useState<
-    Record<string, NextAiringInfo>
-  >({});
 
   // Custom Collections / Playlists (Apple Music style, per profile)
   const [customCollections, setCustomCollections] = useState<CustomCollection[]>(
@@ -671,8 +545,6 @@ function ReplayShell() {
   const [completionDates, setCompletionDates] = useState<CompletionDateMap>(() =>
     loadCompletionDates(activeProfile.id)
   );
-  const malOAuth = useMalOAuth();
-  const [copiedMalRedirect, setCopiedMalRedirect] = useState(false);
 
   useEffect(() => {
     setCustomCollections(loadCustomCollections(activeProfile.id));
@@ -703,25 +575,37 @@ function ReplayShell() {
     [games, rawUpdateGame, activeProfile.id]
   );
 
-  // Finder / Apple Photos Batch Selection state
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
-  const selectionAnchorRef = useRef<number | null>(null);
-
-  // Quick Sync (AniList / MAL non-destructive sync)
-  const [quickSyncOpen, setQuickSyncOpen] = useState(false);
-  const [quickSyncProvider, setQuickSyncProvider] = useState<'mal' | 'anilist'>('mal');
-  const [quickSyncUsername, setQuickSyncUsername] = useState(
-    () => activeProfile.malUsername || ''
-  );
-  const [quickSyncBusy, setQuickSyncBusy] = useState(false);
-  const [quickSyncError, setQuickSyncError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (activeProfile.malUsername) {
-      setQuickSyncUsername(activeProfile.malUsername);
-    }
-  }, [activeProfile.malUsername]);
+  const {
+    malOAuth,
+    quickSyncOpen,
+    setQuickSyncOpen,
+    quickSyncProvider,
+    setQuickSyncProvider,
+    quickSyncUsername,
+    setQuickSyncUsername,
+    quickSyncBusy,
+    quickSyncError,
+    setQuickSyncError,
+    handleRunMalOAuthSync,
+    handleConnectMalOAuth,
+    handleRunQuickSync,
+  } = useQuickSync({
+    activeProfileId: activeProfile.id,
+    activeProfileMalUsername: activeProfile.malUsername,
+    games,
+    rawUpdateGame,
+    importGames,
+    setCompletionDates,
+    showToast,
+    format,
+    messages: {
+      malDatesSyncedToast: t.quickSync.malDatesSyncedToast,
+      summaryToast: t.quickSync.summaryToast,
+      upToDate: t.quickSync.upToDate,
+      errorToast: t.quickSync.errorToast,
+      malPopupBlocked: t.quickSync.malPopupBlocked,
+    },
+  });
 
   const [selectedGameId, setSelectedGameId] = useState<number | null>(
     () => initialUrlState.itemId ?? null
@@ -1236,6 +1120,18 @@ function ReplayShell() {
     [driveMatchesByItemId]
   );
 
+  const {
+    animeBannerMap,
+    malScoresMap,
+    animeAiringMap,
+    continueWatchingAnime,
+  } = useAnimeMetadataEnrichment({
+    activeMediaType,
+    mediaScopedItems,
+    driveAvailableIds,
+    malUsername: activeProfile.malUsername,
+  });
+
   const driveUnlinkedAutoMatchCount = useMemo(() => {
     let count = 0;
     for (const entry of driveMatchesByItemId.values()) {
@@ -1403,11 +1299,48 @@ function ReplayShell() {
     return result;
   }, [mediaSmartLists, mediaScopedItems]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const allGamesById = useMemo(() => {
+    const map = new Map<number, GameItem>();
+    for (let i = 0; i < games.length; i += 1) {
+      map.set(games[i].id, games[i]);
+    }
+    return map;
+  }, [games]);
+
+  const mediaSearchIndex = useMemo(
+    () => buildLibrarySearchIndex(mediaScopedItems),
+    [mediaScopedItems]
+  );
+
+  const driveCardMatchesByItemId = useMemo(() => {
+    const map = new Map<
+      number,
+      { folderName: string; isExplicitlyLinked: boolean }
+    >();
+    driveMatchesByItemId.forEach((entry, itemId) => {
+      map.set(itemId, {
+        folderName: entry.folderName,
+        isExplicitlyLinked: entry.isExplicitlyLinked,
+      });
+    });
+    return map;
+  }, [driveMatchesByItemId]);
+
+  const handleOpenQuickLook = useCallback((item: GameItem) => {
+    setQuickLookItemId(item.id);
+  }, []);
+
+  const handleDragEndLibraryItem = useCallback(() => {
+    setActiveDragPayload(null);
+  }, []);
+
   const visibleGames = useMemo(() => {
-    const base = filterAndSortGames(mediaScopedItems, {
+    const base = queryLibraryIndex(mediaSearchIndex, {
       collection:
         activeCustomCollection || activeSmartList ? 'all' : activeCollection,
-      query: searchQuery,
+      query: deferredSearchQuery,
       platform: platformFilter,
       genre: genreFilter,
       sortBy,
@@ -1423,11 +1356,11 @@ function ReplayShell() {
     const allowedIds = new Set(activeCustomCollection.itemIds);
     return base.filter((item) => allowedIds.has(item.id));
   }, [
-    mediaScopedItems,
+    mediaSearchIndex,
     activeCollection,
     activeCustomCollection,
     activeSmartList,
-    searchQuery,
+    deferredSearchQuery,
     platformFilter,
     genreFilter,
     sortBy,
@@ -1436,76 +1369,59 @@ function ReplayShell() {
     driveAvailableIds,
   ]);
 
-  // Fetch Season Airing countdowns for currently watching anime
-  useEffect(() => {
-    if (activeMediaType !== 'anime') return;
-    const watchingMalIds = mediaScopedItems
-      .filter((item) => item.status === 'playing')
-      .map((item) => extractMalIdFromExternalId(item.externalId))
-      .filter((id): id is string => Boolean(id));
-    if (watchingMalIds.length === 0) return;
-
-    let cancelled = false;
-    void fetchAnimeAiringBatch(watchingMalIds).then((map) => {
-      if (!cancelled && Object.keys(map).length > 0) {
-        setAnimeAiringMap((prev) => ({ ...prev, ...map }));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeMediaType, mediaScopedItems]);
-
-  const [visibleLimit, setVisibleLimit] = useState(LIBRARY_PAGE_SIZE);
-  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setVisibleLimit(LIBRARY_PAGE_SIZE);
-  }, [
+  const {
+    selectionMode,
+    setSelectionMode,
+    selectedIds,
+    setSelectedIds,
+    handleToggleSelectItem,
+    handleClearBatchSelection,
+    handleBatchSetStatus,
+    handleBatchFavorite,
+    handleBatchAddToCollection,
+    handleBatchCreateCollectionAndAdd,
+    handleBatchDelete,
+  } = useBatchSelection({
     activeMediaType,
-    activeCollection,
-    activeCustomCollectionId,
-    platformFilter,
-    genreFilter,
-    sortBy,
-    searchQuery,
-  ]);
+    activeProfileId: activeProfile.id,
+    visibleGames,
+    customCollections,
+    setCustomCollections,
+    updateGame,
+    deleteGame,
+    showToast,
+    format,
+    messages: {
+      updatedStatus: t.batch.updatedStatus,
+      updatedFavorites: t.batch.updatedFavorites,
+      addedToList: t.batch.addedToList,
+      deletedItems: t.batch.deletedItems,
+    },
+  });
 
-  // Reset batch selection cleanly when switching media type
+  // Reset active custom collection cleanly when switching media type
   useEffect(() => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-    selectionAnchorRef.current = null;
     setActiveCustomCollectionId(null);
   }, [activeMediaType]);
 
-  const pagedGames = useMemo(
-    () => visibleGames.slice(0, visibleLimit),
-    [visibleGames, visibleLimit]
-  );
-  const hasMoreGames = visibleGames.length > pagedGames.length;
+  const { stageRef: libraryStageRef, slice: virtualWindow } =
+    useVirtualLibraryWindow({
+      totalItems: visibleGames.length,
+      viewMode,
+      gridDensity: uiPrefs.gridDensity,
+      sidebarCollapsed,
+      scrollContainerRef,
+      enabled: selectedGameId === null && !profileOpen,
+    });
 
-  useEffect(() => {
-    if (!hasMoreGames || selectedGameId !== null) return;
-    const node = loadMoreSentinelRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleLimit((prev) =>
-            Math.min(visibleGames.length, prev + LIBRARY_PAGE_SIZE)
-          );
-        }
-      },
-      { rootMargin: '480px 0px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [hasMoreGames, visibleGames.length, viewMode, selectedGameId]);
+  const windowedGames = useMemo(
+    () => visibleGames.slice(virtualWindow.startIndex, virtualWindow.endIndex),
+    [visibleGames, virtualWindow.startIndex, virtualWindow.endIndex]
+  );
 
   const selectedGame = useMemo(
-    () => games.find((item) => item.id === selectedGameId) ?? null,
-    [games, selectedGameId]
+    () => (selectedGameId !== null ? allGamesById.get(selectedGameId) ?? null : null),
+    [allGamesById, selectedGameId]
   );
 
   const isAnimeMedia = activeMediaType === 'anime';
@@ -1672,12 +1588,16 @@ function ReplayShell() {
   const handleSelectProfile = useCallback((profileId: string) => {
     setActiveProfileId(profileId);
     saveActiveProfileId(profileId);
+    setSelectedGameId(null);
+    setQuickLookItemId(null);
   }, []);
 
   const handleCreateProfile = useCallback((created: UserProfile) => {
     setProfiles((prev) => saveProfiles([...prev, created]));
     setActiveProfileId(created.id);
     saveActiveProfileId(created.id);
+    setSelectedGameId(null);
+    setQuickLookItemId(null);
   }, []);
 
   const handleUpdateProfile = useCallback(
@@ -1810,93 +1730,38 @@ function ReplayShell() {
     [addGame, isPt, showToast]
   );
 
-  const handleStartPlaySession = useCallback(
-    (game: GameItem) => {
-      if (getItemMediaType(game) !== 'game') return;
-      if (liveSession && liveSession.gameId === game.id) {
-        if (!isSessionRunning(liveSession)) {
-          const resumed = resumePlaySession(liveSession);
-          setLiveSession(resumed);
-          saveLivePlaySession(resumed);
-        }
-        return;
-      }
-      const started = startPlaySession(game, activeProfile.id);
-      setLiveSession(started);
-      saveLivePlaySession(started);
-      dismissToast();
-    },
-    [activeProfile.id, dismissToast, liveSession]
-  );
-
-  const handleToggleLiveSessionPause = useCallback(() => {
-    setLiveSession((prev) => {
-      if (!prev) return null;
-      const next = isSessionRunning(prev)
-        ? pausePlaySession(prev)
-        : resumePlaySession(prev);
-      saveLivePlaySession(next);
-      return next;
-    });
-  }, []);
-
-  const handleDiscardLiveSession = useCallback(() => {
-    setLiveSession(null);
-    saveLivePlaySession(null);
-    showToast(isPt ? 'Sessão descartada.' : 'Play session discarded.');
-  }, [isPt, showToast]);
-
-  const handleFinishLiveSession = useCallback(
-    async (options: { hours: number; note: string }) => {
-      if (!liveSession) return;
-      const targetGame = games.find((g) => g.id === liveSession.gameId) ?? null;
-      const elapsedMs = getElapsedSessionMs(liveSession);
-      const { session: loggedSession, addedWholeHours } = buildLoggedGameSession({
-        elapsedMs,
-        overrideHours: options.hours,
-        note: options.note,
-        defaultNote: t.detail.defaultSessionNote,
-      });
-
-      if (targetGame) {
-        const existingSessions = Array.isArray(targetGame.sessions)
-          ? targetGame.sessions
-          : [];
-        const nextTotalHours =
-          addedWholeHours > 0
-            ? Math.min(99999, Math.round(targetGame.hoursPlayed + addedWholeHours))
-            : targetGame.hoursPlayed;
-        await updateGame(targetGame.id, {
-          sessions: [loggedSession, ...existingSessions],
-          hoursPlayed: nextTotalHours,
-        });
-      }
-
-      const loggedTitle = liveSession.gameTitle;
-      setLiveSession(null);
-      saveLivePlaySession(null);
-      showToast(
-        isPt
-          ? `Sessão registrada no Diário de ${loggedTitle} (${loggedSession.hours} h).`
-          : `Logged ${loggedSession.hours} h session for ${loggedTitle}.`
-      );
-    },
-    [games, isPt, liveSession, showToast, t.detail.defaultSessionNote, updateGame]
-  );
+  const {
+    liveSession,
+    handleStartPlaySession,
+    handleToggleLiveSessionPause,
+    handleDiscardLiveSession,
+    handleFinishLiveSession,
+  } = useLivePlaySession({
+    activeProfileId: activeProfile.id,
+    allGamesById,
+    isPt,
+    defaultSessionNote: t.detail.defaultSessionNote,
+    updateGame,
+    showToast,
+    dismissToast,
+  });
 
   const handleDeleteProfile = useCallback(
     (profileId: string) => {
+      void deleteProfileLibrary(profileId);
       setProfiles((prev) => {
         if (prev.length <= 1) return prev;
         const remaining = saveProfiles(prev.filter((p) => p.id !== profileId));
         if (activeProfileId === profileId && remaining[0]) {
           setActiveProfileId(remaining[0].id);
           saveActiveProfileId(remaining[0].id);
+          setSelectedGameId(null);
+          setQuickLookItemId(null);
         }
         return remaining;
       });
     },
-    [activeProfileId]
+    [activeProfileId, deleteProfileLibrary]
   );
 
   const handleSaveDriveIndex = useCallback(
@@ -1947,25 +1812,6 @@ function ReplayShell() {
     [syncFavoriteStates, activeProfile.id, activeProfile.malUsername, handleUpdateProfile]
   );
 
-  const continueWatchingAnime = useMemo(() => {
-    if (activeMediaType !== 'anime') return [];
-    return mediaScopedItems
-      .filter((item) => {
-        if (item.status === 'completed') return false;
-        const watched = item.episodesWatched ?? 0;
-        const total = item.totalEpisodes ?? null;
-        if (total && total > 0 && watched >= total) return false;
-        return item.status === 'playing' || driveAvailableIds.has(item.id);
-      })
-      .sort((a, b) => {
-        const aPlaying = a.status === 'playing' ? 1 : 0;
-        const bPlaying = b.status === 'playing' ? 1 : 0;
-        if (aPlaying !== bPlaying) return bPlaying - aPlaying;
-        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-      })
-      .slice(0, 8);
-  }, [activeMediaType, mediaScopedItems, driveAvailableIds]);
-
   const continuePlayingGames = useMemo(
     () =>
       selectContinueItems(games, 'game', {
@@ -1977,63 +1823,8 @@ function ReplayShell() {
 
   const quickLookItem = useMemo(() => {
     if (quickLookItemId === null) return null;
-    return (
-      visibleGames.find((item) => item.id === quickLookItemId) ??
-      games.find((item) => item.id === quickLookItemId) ??
-      null
-    );
-  }, [quickLookItemId, visibleGames, games]);
-
-  // Auto-fetch official horizontal 16:9 banners for Continue Watching anime
-  const continueWatchingMalKey = useMemo(
-    () =>
-      continueWatchingAnime
-        .map((item) => extractMalIdFromExternalId(item.externalId))
-        .filter((id): id is string => Boolean(id))
-        .join(','),
-    [continueWatchingAnime]
-  );
-
-  useEffect(() => {
-    if (!continueWatchingMalKey) return;
-    const ids = continueWatchingMalKey.split(',').filter(Boolean);
-    let cancelled = false;
-    void fetchAnimeBannersBatch(ids).then((resolved) => {
-      if (!cancelled) {
-        setAnimeBannerMap((prev) => ({ ...prev, ...resolved }));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [continueWatchingMalKey]);
-
-  // Auto-fetch exact 2-decimal official MAL scores for sorting by MAL Score or tie-breaking Your Rating
-  const animeMalIdsKey = useMemo(() => {
-    if (activeMediaType !== 'anime') return '';
-    return mediaScopedItems
-      .map((item) => extractMalIdFromExternalId(item.externalId))
-      .filter((id): id is string => Boolean(id))
-      .slice(0, 200)
-      .join(',');
-  }, [activeMediaType, mediaScopedItems]);
-
-  useEffect(() => {
-    if (activeMediaType !== 'anime') return;
-    const malIds = animeMalIdsKey ? animeMalIdsKey.split(',').filter(Boolean) : [];
-    const username = activeProfile.malUsername?.trim() || null;
-    if (!username && malIds.length === 0) return;
-
-    let cancelled = false;
-    void fetchMalScoresBatch({ username, malIds }).then((scores) => {
-      if (!cancelled && Object.keys(scores).length > 0) {
-        setMalScoresMap((prev) => ({ ...prev, ...scores }));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeMediaType, activeProfile.malUsername, animeMalIdsKey]);
+    return allGamesById.get(quickLookItemId) ?? null;
+  }, [quickLookItemId, allGamesById]);
 
   const handleRequestDeleteItem = useCallback((item: GameItem) => {
     setDeleteTarget(item);
@@ -2048,20 +1839,29 @@ function ReplayShell() {
   }, []);
 
   const handleSelectMediaType = (nextMedia: MediaType) => {
-    savedLibraryScrollRef.current = 0;
-    setActiveMediaType(nextMedia);
-    setActiveCustomCollectionId(null);
-    setActiveSmartListId(null);
-    setProfileOpen(false);
-    setIsDetailExiting(false);
-    setSelectedGameId(null);
-    setPlatformFilter('all');
-    setGenreFilter('all');
-    setSearchQuery('');
-    if (nextMedia === 'game') {
-      if (sortBy === 'mal_score') setSortBy('rating');
-      if (activeCollection === 'drive') setActiveCollection('all');
+    if (nextMedia === activeMediaType && !selectedGameId && !profileOpen) {
+      setPendingMediaTab(null);
+      return;
     }
+    savedLibraryScrollRef.current = 0;
+    // Move the segmented thumb immediately on frame 0 while React prepares the library swap smoothly
+    setPendingMediaTab(nextMedia);
+    startTransition(() => {
+      setActiveMediaType(nextMedia);
+      setActiveCustomCollectionId(null);
+      setActiveSmartListId(null);
+      setProfileOpen(false);
+      setIsDetailExiting(false);
+      setSelectedGameId(null);
+      setPlatformFilter('all');
+      setGenreFilter('all');
+      setSearchQuery('');
+      if (nextMedia === 'game') {
+        if (sortBy === 'mal_score') setSortBy('rating');
+        if (activeCollection === 'drive') setActiveCollection('all');
+      }
+      setPendingMediaTab(null);
+    });
   };
 
   const handleSelectCollection = (collection: SidebarCollection) => {
@@ -2381,266 +2181,27 @@ function ReplayShell() {
     [activeProfile.id]
   );
 
-  // Batch Selection handlers
-  const handleToggleSelectItem = useCallback(
-    (item: GameItem, shiftKey: boolean) => {
-      setSelectionMode(true);
-      setSelectedIds((prev) => {
-        if (shiftKey && selectionAnchorRef.current !== null) {
-          const orderedIds = pagedGames.map((g) => g.id);
-          return computeShiftSelectRange(
-            orderedIds,
-            selectionAnchorRef.current,
-            item.id,
-            prev
-          );
-        }
-        const next = new Set(prev);
-        if (next.has(item.id)) {
-          next.delete(item.id);
-        } else {
-          next.add(item.id);
-        }
-        return next;
-      });
-      selectionAnchorRef.current = item.id;
-    },
-    [pagedGames]
-  );
-
-  const handleClearBatchSelection = useCallback(() => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-    selectionAnchorRef.current = null;
+  const handleOpenDrivePreferences = useCallback(() => {
+    setProfileHubMode('preferences');
+    setProfileHubOpen(true);
   }, []);
 
-  const handleBatchSetStatus = useCallback(
-    async (status: GameStatus) => {
-      const ids = Array.from(selectedIds);
-      if (ids.length === 0) return;
-      await Promise.all(ids.map((id) => updateGame(id, { status })));
-      showToast(format(t.batch.updatedStatus, { count: ids.length }));
-      handleClearBatchSelection();
+  const handleHideContinueShelf = useCallback(() => {
+    handleUpdateUiPrefs({ showContinueShelf: false });
+  }, [handleUpdateUiPrefs]);
+
+  const handleWatchDriveItem = useCallback(
+    (item: GameItem) => {
+      handleManageDriveFolder(item, 'watch');
     },
-    [selectedIds, updateGame, showToast, format, t.batch.updatedStatus, handleClearBatchSelection]
+    [handleManageDriveFolder]
   );
 
-  const handleBatchFavorite = useCallback(
-    async (isFavorite: boolean) => {
-      const ids = Array.from(selectedIds);
-      if (ids.length === 0) return;
-      await Promise.all(ids.map((id) => updateGame(id, { isFavorite })));
-      showToast(format(t.batch.updatedFavorites, { count: ids.length }));
-      handleClearBatchSelection();
-    },
-    [selectedIds, updateGame, showToast, format, t.batch.updatedFavorites, handleClearBatchSelection]
-  );
-
-  const handleBatchAddToCollection = useCallback(
-    (collectionId: string) => {
-      const ids = Array.from(selectedIds);
-      if (ids.length === 0) return;
-      const target = customCollections.find((c) => c.id === collectionId);
-      setCustomCollections((prev) => {
-        const next = addItemsToCollection(prev, collectionId, ids);
-        saveCustomCollections(activeProfile.id, next);
-        return next;
-      });
-      if (target) {
-        showToast(
-          format(t.batch.addedToList, { count: ids.length, name: target.name })
-        );
-      }
-      handleClearBatchSelection();
-    },
-    [selectedIds, customCollections, activeProfile.id, showToast, format, t.batch.addedToList, handleClearBatchSelection]
-  );
-
-  const handleBatchCreateCollectionAndAdd = useCallback(
-    (name: string) => {
-      const ids = Array.from(selectedIds);
-      if (ids.length === 0) return;
-      const { collections: withCreated, created } = createCustomCollection(
-        customCollections,
-        { name, mediaType: activeMediaType }
-      );
-      if (!created) return;
-      const next = addItemsToCollection(withCreated, created.id, ids);
-      setCustomCollections(next);
-      saveCustomCollections(activeProfile.id, next);
-      showToast(
-        format(t.batch.addedToList, { count: ids.length, name: created.name })
-      );
-      handleClearBatchSelection();
-    },
-    [
-      selectedIds,
-      customCollections,
-      activeMediaType,
-      activeProfile.id,
-      showToast,
-      format,
-      t.batch.addedToList,
-      handleClearBatchSelection,
-    ]
-  );
-
-  const handleBatchDelete = useCallback(async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    for (const id of ids) {
-      await deleteGame(id);
-    }
-    setCustomCollections((prev) => {
-      const next = removeItemsFromAllCollections(prev, ids);
-      saveCustomCollections(activeProfile.id, next);
-      return next;
-    });
-    showToast(format(t.batch.deletedItems, { count: ids.length }));
-    handleClearBatchSelection();
-  }, [selectedIds, deleteGame, activeProfile.id, showToast, format, t.batch.deletedItems, handleClearBatchSelection]);
-
-  // Authenticated MyAnimeList OAuth v2 sync (imports real finish_date timestamps)
-  const handleRunMalOAuthSync = useCallback(async () => {
-    if (quickSyncBusy) return;
-    setQuickSyncBusy(true);
-    setQuickSyncError(null);
-    try {
-      const result = await malOAuth.syncAuthenticatedList();
-      if (Object.keys(result.completionDates).length > 0) {
-        setCompletionDates((prev) => {
-          const next = mergeCompletionDates(prev, result.completionDates);
-          saveCompletionDates(activeProfile.id, next);
-          return next;
-        });
-      }
-      const plan = buildNonDestructiveQuickSyncPlan(games, result.games);
-      for (const u of plan.updates) {
-        await rawUpdateGame(u.id, u.patch);
-      }
-      if (plan.newItems.length > 0) {
-        await importGames(plan.newItems, 'skip');
-      }
-      showToast(
-        format(t.quickSync.malDatesSyncedToast, {
-          dated: result.datedCount,
-          updated: plan.updates.length,
-          added: plan.newItems.length,
-        })
-      );
-      setQuickSyncOpen(false);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : t.quickSync.errorToast;
-      setQuickSyncError(msg);
-      showToast(msg);
-    } finally {
-      setQuickSyncBusy(false);
-    }
-  }, [
-    quickSyncBusy,
-    malOAuth,
-    activeProfile.id,
-    games,
-    rawUpdateGame,
-    importGames,
-    showToast,
-    format,
-    t.quickSync.malDatesSyncedToast,
-    t.quickSync.errorToast,
-  ]);
-
-  const handleConnectMalOAuth = useCallback(async () => {
-    if (!malOAuth.status.configured) {
-      setQuickSyncProvider('mal');
-      setQuickSyncError(null);
-      setQuickSyncOpen(true);
-      return;
-    }
-    setQuickSyncError(null);
-    await malOAuth.connect({
-      popupBlockedMessage: t.quickSync.malPopupBlocked,
-      onConnected: () => {
-        void handleRunMalOAuthSync();
-      },
-    });
-  }, [malOAuth, t.quickSync.malPopupBlocked, handleRunMalOAuthSync]);
-
-  // Non-destructive Quick Sync (AniList / MAL public username fallback)
-  const handleRunQuickSync = async () => {
-    const cleanUser = quickSyncUsername.trim();
-    if (!cleanUser || quickSyncBusy) return;
-    setQuickSyncBusy(true);
-    setQuickSyncError(null);
-    try {
-      const endpoint =
-        quickSyncProvider === 'anilist'
-          ? '/api/import/anilist'
-          : '/api/import/mal';
-      const res = await fetch(buildApiUrl(endpoint), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: cleanUser }),
-      });
-      if (!res.ok) {
-        throw new Error('sync_failed');
-      }
-      const data = (await res.json()) as {
-        games?: GameFormInput[];
-        items?: GameFormInput[];
-        completionDates?: Record<string, string>;
-      };
-      const importedItems = Array.isArray(data.games)
-        ? data.games
-        : Array.isArray(data.items)
-          ? data.items
-          : [];
-      const incomingDates =
-        data.completionDates && typeof data.completionDates === 'object'
-          ? data.completionDates
-          : {};
-      const datedCount = Object.keys(incomingDates).length;
-      if (datedCount > 0) {
-        setCompletionDates((prev) => {
-          const next = mergeCompletionDates(prev, incomingDates);
-          saveCompletionDates(activeProfile.id, next);
-          return next;
-        });
-      }
-
-      const plan = buildNonDestructiveQuickSyncPlan(games, importedItems);
-
-      if (plan.updates.length === 0 && plan.newItems.length === 0 && datedCount === 0) {
-        showToast(t.quickSync.upToDate);
-      } else {
-        for (const u of plan.updates) {
-          await rawUpdateGame(u.id, u.patch);
-        }
-        if (plan.newItems.length > 0) {
-          await importGames(plan.newItems, 'skip');
-        }
-        showToast(
-          datedCount > 0
-            ? format(t.quickSync.malDatesSyncedToast, {
-                dated: datedCount,
-                updated: plan.updates.length,
-                added: plan.newItems.length,
-              })
-            : format(t.quickSync.summaryToast, {
-                updated: plan.updates.length,
-                added: plan.newItems.length,
-              })
-        );
-      }
-      setQuickSyncOpen(false);
-    } catch {
-      setQuickSyncError(t.quickSync.errorToast);
-    } finally {
-      setQuickSyncBusy(false);
-    }
-  };
+  const handleClearFieldFilters = useCallback(() => {
+    setSearchQuery('');
+    setPlatformFilter('all');
+    setGenreFilter('all');
+  }, []);
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -2776,7 +2337,7 @@ function ReplayShell() {
           <Sidebar
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
-            activeMediaType={activeMediaType}
+            activeMediaType={displayedMediaType}
             onSelectMediaType={handleSelectMediaType}
             activeCollection={activeCollection}
             onSelectCollection={handleSelectCollection}
@@ -2817,7 +2378,7 @@ function ReplayShell() {
             <Toolbar
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
-              activeMediaType={activeMediaType}
+              activeMediaType={displayedMediaType}
               onSelectMediaType={handleSelectMediaType}
               activeCollection={activeCollection}
               resultCount={visibleGames.length}
@@ -2925,74 +2486,108 @@ function ReplayShell() {
               onExitComplete={() => setIsDetailExiting(false)}
             >
               {selectedGame ? (
-                <GameDetailView
+                <Suspense
                   key={`detail-${selectedGame.id}`}
-                  game={selectedGame}
-                  allGames={games}
-                  profileId={activeProfile.id}
-                  activeProfileWallpaperUrl={activeProfile.wallpaperUrl}
-                  driveIndexSnapshot={driveIndexSnapshot}
-                  favoriteCharacters={favoriteCharacters}
-                  onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
-                  onApplyProfileWallpaper={handleApplyProfileWallpaper}
-                  onUpdate={updateGame}
-                  activeSessionGameId={liveSession?.gameId ?? null}
-                  onStartSession={handleStartPlaySession}
-                  onEdit={() => handleOpenEditGame(selectedGame)}
-                  onRequestDelete={() => setDeleteTarget(selectedGame)}
-                />
+                  fallback={
+                    <div
+                      className="mx-auto max-w-[1160px] px-4 py-8 sm:px-7"
+                      aria-busy="true"
+                    >
+                      <div className="flex flex-col gap-6 md:flex-row">
+                        <div className="replay-skeleton-shimmer aspect-[3/4] w-[180px] shrink-0 rounded-2xl sm:w-[220px]" />
+                        <div className="flex-1 space-y-4 pt-2">
+                          <div className="replay-skeleton-shimmer h-8 w-2/3 rounded-lg" />
+                          <div className="replay-skeleton-shimmer h-4 w-1/3 rounded-md" />
+                          <div className="replay-skeleton-shimmer h-24 w-full rounded-xl" />
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <GameDetailView
+                    game={selectedGame}
+                    allGames={games}
+                    profileId={activeProfile.id}
+                    activeProfileWallpaperUrl={activeProfile.wallpaperUrl}
+                    driveIndexSnapshot={driveIndexSnapshot}
+                    favoriteCharacters={favoriteCharacters}
+                    onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                    onApplyProfileWallpaper={handleApplyProfileWallpaper}
+                    onUpdate={updateGame}
+                    activeSessionGameId={liveSession?.gameId ?? null}
+                    onStartSession={handleStartPlaySession}
+                    onEdit={() => handleOpenEditGame(selectedGame)}
+                    onRequestDelete={() => setDeleteTarget(selectedGame)}
+                  />
+                </Suspense>
               ) : profileOpen ? (
                 <ContextMenu key={`profile-${activeProfile.id}`}>
                   <ContextMenuTrigger asChild>
                     <div className="min-h-[calc(100dvh-68px)] w-full">
-                      <ProfileView
-                        onBack={handleCloseProfile}
-                        user={user}
-                        activeProfile={activeProfile}
-                        allItems={games}
-                        favoriteCharacters={favoriteCharacters}
-                        driveAvailableAnimeCount={driveAvailableIds.size}
-                        driveRootFolderName={
-                          driveIndexSnapshot?.rootFolderName ?? null
+                      <Suspense
+                        fallback={
+                          <div
+                            className="mx-auto max-w-[1120px] space-y-6 px-4 py-8 sm:px-7"
+                            aria-busy="true"
+                          >
+                            <div className="replay-skeleton-shimmer h-44 w-full rounded-2xl" />
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                              <div className="replay-skeleton-shimmer h-28 rounded-xl" />
+                              <div className="replay-skeleton-shimmer h-28 rounded-xl" />
+                              <div className="replay-skeleton-shimmer h-28 rounded-xl" />
+                            </div>
+                          </div>
                         }
-                        onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
-                        theme={theme}
-                        onToggleTheme={toggleTheme}
-                        onSelectMediaType={handleSelectMediaType}
-                        onOpenDriveCollection={() => {
-                          setActiveMediaType('anime');
-                          setActiveCollection('drive');
-                          setProfileOpen(false);
-                          setSelectedGameId(null);
-                        }}
-                        onSelectItem={handleSelectGame}
-                        onOpenImportExport={() => setImportExportOpen(true)}
-                        onOpenProfileSwitcher={() => {
-                          setProfileHubMode('switcher');
-                          setProfileHubOpen(true);
-                        }}
-                        onOpenPreferences={() => {
-                          setProfileHubMode('preferences');
-                          setProfileHubOpen(true);
-                        }}
-                        onOpenVisualStudio={(tab = 'wallpaper') => {
-                          setVisualStudioTab(tab);
-                          setVisualStudioOpen(true);
-                        }}
-                        initialCharacterId={profileInitialCharacterId}
-                        onConsumeInitialCharacter={() =>
-                          setProfileInitialCharacterId(null)
-                        }
-                        completionDates={completionDates}
-                        malOAuthStatus={malOAuth.status}
-                        malOAuthBusy={quickSyncBusy || malOAuth.connecting}
-                        onConnectMalOAuth={() => void handleConnectMalOAuth()}
-                        onSyncMalOAuth={() => void handleRunMalOAuthSync()}
-                        onOpenRecap={(yr) => {
-                          setRecapInitialPeriod(yr ?? new Date().getFullYear());
-                          setRecapOpen(true);
-                        }}
-                      />
+                      >
+                        <ProfileView
+                          onBack={handleCloseProfile}
+                          user={user}
+                          activeProfile={activeProfile}
+                          allItems={games}
+                          favoriteCharacters={favoriteCharacters}
+                          driveAvailableAnimeCount={driveAvailableIds.size}
+                          driveRootFolderName={
+                            driveIndexSnapshot?.rootFolderName ?? null
+                          }
+                          onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                          theme={theme}
+                          onToggleTheme={toggleTheme}
+                          onSelectMediaType={handleSelectMediaType}
+                          onOpenDriveCollection={() => {
+                            setActiveMediaType('anime');
+                            setActiveCollection('drive');
+                            setProfileOpen(false);
+                            setSelectedGameId(null);
+                          }}
+                          onSelectItem={handleSelectGame}
+                          onOpenImportExport={() => setImportExportOpen(true)}
+                          onOpenProfileSwitcher={() => {
+                            setProfileHubMode('switcher');
+                            setProfileHubOpen(true);
+                          }}
+                          onOpenPreferences={() => {
+                            setProfileHubMode('preferences');
+                            setProfileHubOpen(true);
+                          }}
+                          onOpenVisualStudio={(tab = 'wallpaper') => {
+                            setVisualStudioTab(tab);
+                            setVisualStudioOpen(true);
+                          }}
+                          initialCharacterId={profileInitialCharacterId}
+                          onConsumeInitialCharacter={() =>
+                            setProfileInitialCharacterId(null)
+                          }
+                          completionDates={completionDates}
+                          malOAuthStatus={malOAuth.status}
+                          malOAuthBusy={quickSyncBusy || malOAuth.connecting}
+                          onConnectMalOAuth={() => void handleConnectMalOAuth()}
+                          onSyncMalOAuth={() => void handleRunMalOAuthSync()}
+                          onOpenRecap={(yr) => {
+                            setRecapInitialPeriod(yr ?? new Date().getFullYear());
+                            setRecapOpen(true);
+                          }}
+                        />
+                      </Suspense>
                     </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent
@@ -3099,7 +2694,10 @@ function ReplayShell() {
             >
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
-                      <div className="mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7">
+                      <div
+                        key={`library-stage-${activeMediaType}`}
+                        className="replay-media-stage-enter mx-auto w-full min-h-[calc(100dvh-68px)] max-w-[1440px] px-4 sm:px-7 lg:px-8 pt-1 sm:pt-2 pb-28 lg:pb-16 space-y-5 sm:space-y-7"
+                      >
                         {/* iOS Large Title + Inset Search Field on Mobile (matches iOS Contacts / App Store) */}
                         <div className="space-y-3 lg:hidden">
                           <div className="flex items-baseline gap-2.5">
@@ -3518,356 +3116,59 @@ function ReplayShell() {
                           </AnimatePresence>
                         </div>
 
-                  {/* Google Drive Streaming Summary Bar when filtering by "No Drive" */}
-                  {activeMediaType === 'anime' &&
-                    activeCollection === 'drive' &&
-                    !loading && (
-                      <section
-                        data-testid="drive-streaming-banner"
-                        className="flex flex-col gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/65 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-surface)] text-[var(--accent)] ring-1 ring-inset ring-[var(--border-hairline)]">
-                            <HardDrive className="h-4 w-4" strokeWidth={1.9} />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
-                              {driveIndexSnapshot
-                                ? `${driveIndexSnapshot.rootFolderName} · ${driveIndexSnapshot.folders.length} ${
-                                    isPt
-                                      ? driveIndexSnapshot.folders.length === 1
-                                        ? 'pasta indexada'
-                                        : 'pastas indexadas'
-                                      : driveIndexSnapshot.folders.length === 1
-                                        ? 'indexed folder'
-                                        : 'indexed folders'
-                                  }`
-                                : isPt
-                                  ? 'Google Drive ainda não indexado'
-                                  : 'Google Drive not indexed yet'}
-                            </p>
-                            <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">
-                              {driveAvailableIds.size > 0
-                                ? isPt
-                                  ? `${driveAvailableIds.size} ${driveAvailableIds.size === 1 ? 'anime detectado' : 'animes detectados'} para streaming direto`
-                                  : `${driveAvailableIds.size} ${driveAvailableIds.size === 1 ? 'anime detected' : 'anime detected'} for direct streaming`
-                                : isPt
-                                  ? 'Selecione sua pasta raiz de animes (ex.: Animes/) nas preferências para detecção automática.'
-                                  : 'Select your root anime folder (e.g. Animes/) in Preferences for automatic matching.'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {driveUnlinkedAutoMatchCount > 0 && (
-                            <Button
-                              type="button"
-                              variant="primary"
-                              size="sm"
-                              data-testid="drive-autolink-all-button"
-                              onClick={handleAutoLinkAllDriveMatches}
-                              className="h-8.5 rounded-full px-3.5 text-[12.5px]"
-                            >
-                              <Link2 className="h-3.5 w-3.5" />
-                              <span>
-                                {isPt
-                                  ? `Vincular todos (${driveUnlinkedAutoMatchCount})`
-                                  : `Auto-link all (${driveUnlinkedAutoMatchCount})`}
-                              </span>
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setProfileHubMode('preferences');
-                              setProfileHubOpen(true);
-                            }}
-                            className="h-8.5 rounded-full px-3.5 text-[12.5px]"
-                          >
-                            <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                            <span>
-                              {isPt ? 'Gerenciar Drive' : 'Manage Drive'}
-                            </span>
-                          </Button>
-                        </div>
-                      </section>
-                    )}
-
-                  {/* Apple TV+ "Up Next" Widescreen Continue Watching Shelf */}
-                  {activeMediaType === 'anime' &&
-                    activeCollection === 'all' &&
-                    !activeCustomCollectionId &&
-                    !activeSmartListId &&
-                    !hasActiveFilters &&
-                    !loading &&
-                    uiPrefs.showContinueShelf &&
-                    continueWatchingAnime.length > 0 && (
-                      <section
-                        aria-label={
-                          isPt ? 'Continuar assistindo' : 'Continue Watching'
-                        }
-                        data-testid="continue-watching-shelf"
-                        className="mb-8 space-y-3.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-baseline gap-2">
-                            <h2 className="apple-display text-[17px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
-                              {isPt ? 'Continuar assistindo' : 'Continue Watching'}
-                            </h2>
-                            <span className="text-[12.5px] font-normal text-[var(--text-tertiary)] tabular-nums">
-                              {continueWatchingAnime.length}
-                            </span>
-                            {driveIndexSnapshot && (
-                              <span className="hidden sm:inline text-[12px] text-[var(--text-tertiary)]">
-                                · Drive · {driveIndexSnapshot.rootFolderName}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            data-testid="continue-shelf-hide-button"
-                            onClick={() =>
-                              handleUpdateUiPrefs({ showContinueShelf: false })
-                            }
-                            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                          >
-                            <EyeOff className="h-3 w-3" strokeWidth={1.9} />
-                            <span>
-                              {isPt ? 'Ocultar' : locale === 'ja' ? '非表示' : 'Hide'}
-                            </span>
-                          </button>
-                        </div>
-                        <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pb-1.5 -mx-1 px-1 snap-x snap-mandatory">
-                          {continueWatchingAnime.map((anime) => {
-                            const malId = extractMalIdFromExternalId(
-                              anime.externalId
-                            );
-                            const mediaKey = buildMediaWallpaperKey({
-                              id: anime.id,
-                              externalId: anime.externalId,
-                            });
-                            const widescreenArt =
-                              getSelectedMediaWallpaperUrl(mediaKey) ||
-                              (malId ? animeBannerMap[malId] : undefined) ||
-                              (malId
-                                ? getCachedAnimeDetails(malId)?.bannerUrl
-                                : undefined) ||
-                              null;
-
-                            const driveEntry =
-                              driveMatchesByItemId.get(anime.id) ?? null;
-                            const airingInfo = malId
-                              ? animeAiringMap[malId] ??
-                                getCachedAnimeDetails(malId)?.nextAiringEpisode ??
-                                null
-                              : null;
-                            const nextAiringLabel = airingInfo
-                              ? formatNextAiringCountdown(
-                                  airingInfo.airingAt,
-                                  airingInfo.episode,
-                                  locale
-                                )
-                              : null;
-
-                            return (
-                              <ContinueWatchingCard
-                                key={anime.id}
-                                anime={anime}
-                                widescreenArt={widescreenArt}
-                                nextAiringLabel={nextAiringLabel}
-                                isPt={isPt}
-                                driveLinked={Boolean(driveEntry)}
-                                onSelect={handleSelectGame}
-                                onSetEpisodeProgress={handleSetEpisodeProgress}
-                                onWatchDrive={
-                                  driveEntry
-                                    ? (item) => handleManageDriveFolder(item, 'watch')
-                                    : undefined
-                                }
-                              />
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
-
-                  {/* Apple-style "Continue Playing" Editorial Shelf for Games */}
-                  {activeMediaType === 'game' &&
-                    activeCollection === 'all' &&
-                    !activeCustomCollectionId &&
-                    !activeSmartListId &&
-                    !hasActiveFilters &&
-                    !loading &&
-                    uiPrefs.showContinueShelf &&
-                    continuePlayingGames.length > 0 && (
-                      <ContinueShelf
-                        items={continuePlayingGames}
-                        mediaType="game"
-                        activeSessionGameId={liveSession?.gameId ?? null}
-                        onOpenDetail={handleSelectGame}
-                        onQuickLook={
-                          uiPrefs.enableQuickLook
-                            ? (item) => setQuickLookItemId(item.id)
-                            : undefined
-                        }
-                        onStartSession={handleStartPlaySession}
-                        onQuickProgress={handleQuickProgressItem}
-                        onHideShelf={() =>
-                          handleUpdateUiPrefs({ showContinueShelf: false })
-                        }
-                      />
-                    )}
+                  <LibraryContinueShelves
+                    activeMediaType={activeMediaType}
+                    activeCollection={activeCollection}
+                    hasActiveCustomCollection={Boolean(activeCustomCollectionId)}
+                    hasActiveSmartList={Boolean(activeSmartListId)}
+                    hasActiveFilters={hasActiveFilters}
+                    loading={loading}
+                    showContinueShelf={uiPrefs.showContinueShelf}
+                    enableQuickLook={uiPrefs.enableQuickLook}
+                    driveIndexSnapshot={driveIndexSnapshot}
+                    driveAvailableIds={driveAvailableIds}
+                    driveUnlinkedAutoMatchCount={driveUnlinkedAutoMatchCount}
+                    driveMatchesByItemId={driveMatchesByItemId}
+                    continueWatchingAnime={continueWatchingAnime}
+                    continuePlayingGames={continuePlayingGames}
+                    animeBannerMap={animeBannerMap}
+                    animeAiringMap={animeAiringMap}
+                    activeSessionGameId={liveSession?.gameId ?? null}
+                    onAutoLinkAllDriveMatches={handleAutoLinkAllDriveMatches}
+                    onOpenDrivePreferences={handleOpenDrivePreferences}
+                    onHideContinueShelf={handleHideContinueShelf}
+                    onSelectItem={handleSelectGame}
+                    onSetEpisodeProgress={handleSetEpisodeProgress}
+                    onWatchDrive={handleWatchDriveItem}
+                    onQuickLook={handleOpenQuickLook}
+                    onStartSession={handleStartPlaySession}
+                    onQuickProgress={handleQuickProgressItem}
+                  />
 
                   {/* Library Grid / Loading / Empty State */}
                   {loading ? (
-                    <div
-                      aria-label={t.library.loadingAria}
-                      className={getLibraryGridClass(
-                        uiPrefs.gridDensity,
-                        sidebarCollapsed
-                      )}
-                    >
-                      {Array.from({ length: 10 }).map((_, idx) => (
-                        <div key={idx} className="space-y-2.5">
-                          <div className="replay-skeleton-shimmer aspect-[2/3] w-full rounded-[16px]" />
-                          <div className="space-y-1.5 px-0.5">
-                            <div className="replay-skeleton-shimmer h-3.5 w-3/4 rounded-full" />
-                            <div className="replay-skeleton-shimmer h-3 w-1/2 rounded-full" />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <LibraryLoadingSkeleton
+                      gridDensity={uiPrefs.gridDensity}
+                      sidebarCollapsed={sidebarCollapsed}
+                    />
                   ) : visibleGames.length === 0 ? (
-                    <motion.div
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22, ease: APPLE_EASE }}
-                      data-testid="library-empty-state"
-                      className="mx-auto flex max-w-md flex-col items-center justify-center px-6 py-24 text-center"
-                    >
-                      {activeMediaType === 'anime' &&
-                      activeCollection === 'drive' ? (
-                        <>
-                          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-surface)] text-[var(--accent)] ring-1 ring-inset ring-[var(--border-hairline)]">
-                            <Cloud className="h-5 w-5" strokeWidth={1.85} />
-                          </div>
-                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-                            {isPt
-                              ? 'Nenhum anime encontrado no Drive'
-                              : 'No anime matched in Drive'}
-                          </h2>
-                          <p className="mt-1.5 max-w-md text-[14px] text-[var(--text-secondary)]">
-                            {driveIndexSnapshot
-                              ? isPt
-                                ? 'Nenhuma pasta de sua raiz indexada corresponde aos filtros atuais. Reindexe sua pasta Animes/ ou limpe os filtros.'
-                                : 'No folder in your indexed root matches the active filters. Re-index your Animes/ folder or clear filters.'
-                              : isPt
-                                ? 'Indexe sua pasta raiz Animes/ do Google Drive para detectar automaticamente quais animes estão prontos para streaming.'
-                                : 'Index your Google Drive Animes/ root folder to automatically detect which anime are ready to stream.'}
-                          </p>
-                          <div className="mt-5 flex items-center gap-2.5">
-                            <Button
-                              type="button"
-                              variant="primary"
-                              onClick={() => {
-                                setProfileHubMode('preferences');
-                                setProfileHubOpen(true);
-                              }}
-                            >
-                              {isPt
-                                ? 'Configurar pasta do Drive'
-                                : 'Configure Drive Folder'}
-                            </Button>
-                            {hasActiveFilters && (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                onClick={handleClearFilters}
-                              >
-                                {t.library.contextClearFilters}
-                              </Button>
-                            )}
-                          </div>
-                        </>
-                      ) : activeCustomCollection ? (
-                        <>
-                          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-surface)] text-[var(--text-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]">
-                            <ListPlus className="h-5 w-5" strokeWidth={1.85} />
-                          </div>
-                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-                            {t.customLists.listEmptyTitle}
-                          </h2>
-                          <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
-                            {t.customLists.listEmptyDescription}
-                          </p>
-                          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                            <Button
-                              type="button"
-                              variant="primary"
-                              data-testid="custom-list-empty-pick-button"
-                              onClick={() =>
-                                setPickerCollectionId(activeCustomCollection.id)
-                              }
-                            >
-                              <ListPlus className="h-4 w-4" strokeWidth={2} />
-                              <span>{t.customLists.addTitlesButton}</span>
-                            </Button>
-                            {(searchQuery.trim() !== '' ||
-                              platformFilter !== 'all' ||
-                              genreFilter !== 'all') && (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                onClick={() => {
-                                  setSearchQuery('');
-                                  setPlatformFilter('all');
-                                  setGenreFilter('all');
-                                }}
-                              >
-                                {t.library.contextClearFilters}
-                              </Button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-                            {activeMediaType === 'anime'
-                              ? t.media.emptyAnimeTitle
-                              : t.library.emptyTitle}
-                          </h2>
-                          <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
-                            {hasActiveFilters
-                              ? t.library.emptyFilteredDescription
-                              : activeMediaType === 'anime'
-                                ? t.media.emptyAnimeDescription
-                                : t.library.emptyDefaultDescription}
-                          </p>
-                          <div className="mt-5 flex items-center gap-2.5">
-                            {hasActiveFilters && (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                onClick={handleClearFilters}
-                              >
-                                {t.library.contextClearFilters}
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              variant="primary"
-                              onClick={handleOpenNewGame}
-                            >
-                              {activeMediaType === 'anime'
-                                ? t.media.addAnime
-                                : t.library.addGame}
-                            </Button>
-                          </div>
-                        </>
-                      )}
-                    </motion.div>
+                    <LibraryEmptyState
+                      activeMediaType={activeMediaType}
+                      activeCollection={activeCollection}
+                      activeCustomCollection={activeCustomCollection}
+                      driveIndexSnapshot={driveIndexSnapshot}
+                      hasActiveFilters={hasActiveFilters}
+                      hasSearchOrFieldFilters={
+                        searchQuery.trim() !== '' ||
+                        platformFilter !== 'all' ||
+                        genreFilter !== 'all'
+                      }
+                      onOpenDrivePreferences={handleOpenDrivePreferences}
+                      onClearAllFilters={handleClearFilters}
+                      onClearFieldFilters={handleClearFieldFilters}
+                      onOpenCollectionPicker={setPickerCollectionId}
+                      onOpenNewGame={handleOpenNewGame}
+                    />
                   ) : viewMode === 'list' ? (
                     <div className="space-y-6">
                       <section
@@ -3897,84 +3198,76 @@ function ReplayShell() {
                           <span className="text-right">{t.library.tableRating}</span>
                           <span className="sr-only">{t.library.tableActions}</span>
                         </div>
-                        <div>
-                        {pagedGames.map((game) => {
-                          const itemMalId = extractMalIdFromExternalId(game.externalId);
-                          const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
-                          return (
-                            <GameListRow
-                              key={game.id}
-                              game={game}
-                              malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
-                              highlightMalScore={sortBy === 'mal_score'}
-                              driveMatch={
-                                driveEntry
-                                  ? {
-                                      folderName: driveEntry.folderName,
-                                      isExplicitlyLinked: driveEntry.isExplicitlyLinked,
-                                    }
-                                  : null
-                              }
-                              showDriveFolderCaption={activeCollection === 'drive'}
-                              onSelect={handleSelectGame}
-                              onToggleFavorite={handleToggleFavoriteItem}
-                              onEdit={handleOpenEditGame}
-                              onUpdate={updateGame}
-                              onQuickProgress={handleQuickProgressItem}
-                              onSetEpisodeProgress={handleSetEpisodeProgress}
-                              onStartSession={
-                                !isAnimeMedia ? handleStartPlaySession : undefined
-                              }
-                              onQuickLook={
-                                uiPrefs.enableQuickLook
-                                  ? (item) => setQuickLookItemId(item.id)
-                                  : undefined
-                              }
-                              onRequestDelete={handleRequestDeleteItem}
-                              onFilterPlatform={handleFilterPlatform}
-                              onFilterGenre={handleFilterGenre}
-                              onManageDriveFolder={
-                                isAnimeMedia ? handleManageDriveFolder : undefined
-                              }
-                              onUnlinkDriveFolder={
-                                isAnimeMedia ? handleUnlinkDriveFolder : undefined
-                              }
-                              onDragStartItem={handleDragStartLibraryItem}
-                              onDragEndItem={() => setActiveDragPayload(null)}
+                        <div
+                          ref={libraryStageRef}
+                          data-virtualized={virtualWindow.isVirtualized ? 'true' : 'false'}
+                        >
+                          {virtualWindow.topSpacerPx > 0 && (
+                            <div
+                              aria-hidden="true"
+                              style={{ height: `${virtualWindow.topSpacerPx}px` }}
                             />
-                          );
-                        })}
+                          )}
+                          {windowedGames.map((game) => {
+                            const itemMalId = extractMalIdFromExternalId(game.externalId);
+                            const stableDriveMatch =
+                              driveCardMatchesByItemId.get(game.id) ?? null;
+                            return (
+                              <GameListRow
+                                key={game.id}
+                                game={game}
+                                malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
+                                highlightMalScore={sortBy === 'mal_score'}
+                                driveMatch={stableDriveMatch}
+                                showDriveFolderCaption={activeCollection === 'drive'}
+                                onSelect={handleSelectGame}
+                                onToggleFavorite={handleToggleFavoriteItem}
+                                onEdit={handleOpenEditGame}
+                                onUpdate={updateGame}
+                                onQuickProgress={handleQuickProgressItem}
+                                onSetEpisodeProgress={handleSetEpisodeProgress}
+                                onStartSession={
+                                  !isAnimeMedia ? handleStartPlaySession : undefined
+                                }
+                                onQuickLook={
+                                  uiPrefs.enableQuickLook
+                                    ? handleOpenQuickLook
+                                    : undefined
+                                }
+                                onRequestDelete={handleRequestDeleteItem}
+                                onFilterPlatform={handleFilterPlatform}
+                                onFilterGenre={handleFilterGenre}
+                                onManageDriveFolder={
+                                  isAnimeMedia ? handleManageDriveFolder : undefined
+                                }
+                                onUnlinkDriveFolder={
+                                  isAnimeMedia ? handleUnlinkDriveFolder : undefined
+                                }
+                                onDragStartItem={handleDragStartLibraryItem}
+                                onDragEndItem={handleDragEndLibraryItem}
+                              />
+                            );
+                          })}
+                          {virtualWindow.bottomSpacerPx > 0 && (
+                            <div
+                              aria-hidden="true"
+                              style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
+                            />
+                          )}
                         </div>
                       </section>
-
-                      {hasMoreGames && (
-                        <div
-                          ref={loadMoreSentinelRef}
-                          className="flex flex-col items-center justify-center gap-2.5 pt-2"
-                        >
-                          <p className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
-                            {format(t.library.showingCount, {
-                              shown: pagedGames.length,
-                              total: visibleGames.length,
-                            })}
-                          </p>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              setVisibleLimit((prev) =>
-                                Math.min(visibleGames.length, prev + LIBRARY_PAGE_SIZE)
-                              )
-                            }
-                          >
-                            {t.library.loadMore}
-                          </Button>
-                        </div>
-                      )}
                     </div>
                   ) : (
-                    <div className="space-y-8">
+                    <div
+                      ref={libraryStageRef}
+                      data-virtualized={virtualWindow.isVirtualized ? 'true' : 'false'}
+                    >
+                      {virtualWindow.topSpacerPx > 0 && (
+                        <div
+                          aria-hidden="true"
+                          style={{ height: `${virtualWindow.topSpacerPx}px` }}
+                        />
+                      )}
                       <section
                         aria-label={
                           activeMediaType === 'anime'
@@ -3987,9 +3280,10 @@ function ReplayShell() {
                           sidebarCollapsed
                         )}
                       >
-                        {pagedGames.map((game) => {
+                        {windowedGames.map((game) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
-                          const driveEntry = driveMatchesByItemId.get(game.id) ?? null;
+                          const stableDriveMatch =
+                            driveCardMatchesByItemId.get(game.id) ?? null;
                           return (
                             <GameCard
                               key={game.id}
@@ -3998,14 +3292,7 @@ function ReplayShell() {
                               highlightMalScore={
                                 sortBy === 'mal_score' || sortBy === 'rating'
                               }
-                              driveMatch={
-                                driveEntry
-                                  ? {
-                                      folderName: driveEntry.folderName,
-                                      isExplicitlyLinked: driveEntry.isExplicitlyLinked,
-                                    }
-                                  : null
-                              }
+                              driveMatch={stableDriveMatch}
                               showDriveFolderCaption={activeCollection === 'drive'}
                               onSelect={handleSelectGame}
                               onToggleFavorite={handleToggleFavoriteItem}
@@ -4018,7 +3305,7 @@ function ReplayShell() {
                               }
                               onQuickLook={
                                 uiPrefs.enableQuickLook
-                                  ? (item) => setQuickLookItemId(item.id)
+                                  ? handleOpenQuickLook
                                   : undefined
                               }
                               onRequestDelete={handleRequestDeleteItem}
@@ -4036,36 +3323,16 @@ function ReplayShell() {
                               customCollections={mediaCustomCollections}
                               onToggleCustomCollection={handleToggleItemInCustomCollection}
                               onDragStartItem={handleDragStartLibraryItem}
-                              onDragEndItem={() => setActiveDragPayload(null)}
+                              onDragEndItem={handleDragEndLibraryItem}
                             />
                           );
                         })}
                       </section>
-
-                      {hasMoreGames && (
+                      {virtualWindow.bottomSpacerPx > 0 && (
                         <div
-                          ref={loadMoreSentinelRef}
-                          className="flex flex-col items-center justify-center gap-2.5 pt-2"
-                        >
-                          <p className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
-                            {format(t.library.showingCount, {
-                              shown: pagedGames.length,
-                              total: visibleGames.length,
-                            })}
-                          </p>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              setVisibleLimit((prev) =>
-                                Math.min(visibleGames.length, prev + LIBRARY_PAGE_SIZE)
-                              )
-                            }
-                          >
-                            {t.library.loadMore}
-                          </Button>
-                        </div>
+                          aria-hidden="true"
+                          style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
+                        />
                       )}
                     </div>
                   )}
@@ -4293,137 +3560,151 @@ function ReplayShell() {
             )}
         </AnimatePresence>
 
-        <UpdateDialog
-          open={updater.dialogOpen}
-          onOpenChange={updater.setDialogOpen}
-          isDesktopTauri={updater.isDesktopTauri}
-          currentVersion={updater.currentVersion}
-          status={updater.status}
-          availableUpdate={updater.availableUpdate}
-          downloadProgress={updater.downloadProgress}
-          errorMessage={updater.errorMessage}
-          onCheckAgain={() => void updater.checkForUpdates({ manual: true })}
-          onInstallUpdate={() => void updater.installUpdate()}
-        />
+        <Suspense fallback={null}>
+          {updater.dialogOpen && (
+            <UpdateDialog
+              open={updater.dialogOpen}
+              onOpenChange={updater.setDialogOpen}
+              isDesktopTauri={updater.isDesktopTauri}
+              currentVersion={updater.currentVersion}
+              status={updater.status}
+              availableUpdate={updater.availableUpdate}
+              downloadProgress={updater.downloadProgress}
+              errorMessage={updater.errorMessage}
+              onCheckAgain={() => void updater.checkForUpdates({ manual: true })}
+              onInstallUpdate={() => void updater.installUpdate()}
+            />
+          )}
 
-        <GameFormDialog
-          open={formOpen}
-          onOpenChange={setFormOpen}
-          editingGame={editingGame}
-          initialPreset={formPreset}
-          defaultMediaType={activeMediaType}
-          onSubmit={handleSaveForm}
-        />
+          {formOpen && (
+            <GameFormDialog
+              open={formOpen}
+              onOpenChange={setFormOpen}
+              editingGame={editingGame}
+              initialPreset={formPreset}
+              defaultMediaType={activeMediaType}
+              onSubmit={handleSaveForm}
+            />
+          )}
 
-        <ImportExportDialog
-          open={importExportOpen}
-          onOpenChange={setImportExportOpen}
-          existingGames={games}
-          isSignedIn={Boolean(user)}
-          onImportGames={importGames}
-          onMalFavoritesImported={async (favorites, username) => {
-            await handleApplyMalFavorites(favorites, username);
-          }}
-          onExportJson={exportLibraryJson}
-          onExportCsv={exportLibraryCsv}
-        />
+          {importExportOpen && (
+            <ImportExportDialog
+              open={importExportOpen}
+              onOpenChange={setImportExportOpen}
+              existingGames={games}
+              defaultMediaType={activeMediaType}
+              isSignedIn={Boolean(user)}
+              onImportGames={importGames}
+              onMalFavoritesImported={async (favorites, username) => {
+                await handleApplyMalFavorites(favorites, username);
+              }}
+              onExportJson={exportLibraryJson}
+              onExportCsv={exportLibraryCsv}
+            />
+          )}
 
-        <ProfileSwitcherModal
-          open={profileHubOpen}
-          initialMode={profileHubMode}
-          isStartupLaunch={isStartupProfileGate}
-          onClose={() => {
-            setProfileHubOpen(false);
-            setIsStartupProfileGate(false);
-          }}
-          profiles={profiles}
-          activeProfile={activeProfile}
-          allItems={games}
-          favoriteCharacters={favoriteCharacters}
-          googlePhotoUrl={user?.photoURL ?? null}
-          driveIndexSnapshot={driveIndexSnapshot}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          reduceTransparency={reduceTransparency}
-          onToggleReduceTransparency={toggleReduceTransparency}
-          onSelectProfile={handleSelectProfile}
-          onCreateProfile={handleCreateProfile}
-          onUpdateProfile={handleUpdateProfile}
-          onDeleteProfile={handleDeleteProfile}
-          onSaveDriveIndex={handleSaveDriveIndex}
-          onOpenOnboarding={() => setOnboardingOpen(true)}
-          onApplyMalFavorites={handleApplyMalFavorites}
-        />
+          {profileHubOpen && (
+            <ProfileSwitcherModal
+              open={profileHubOpen}
+              initialMode={profileHubMode}
+              isStartupLaunch={isStartupProfileGate}
+              onClose={() => {
+                setProfileHubOpen(false);
+                setIsStartupProfileGate(false);
+              }}
+              profiles={profiles}
+              activeProfile={activeProfile}
+              allItems={games}
+              favoriteCharacters={favoriteCharacters}
+              googlePhotoUrl={user?.photoURL ?? null}
+              driveIndexSnapshot={driveIndexSnapshot}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              reduceTransparency={reduceTransparency}
+              onToggleReduceTransparency={toggleReduceTransparency}
+              onSelectProfile={handleSelectProfile}
+              onCreateProfile={handleCreateProfile}
+              onUpdateProfile={handleUpdateProfile}
+              onDeleteProfile={handleDeleteProfile}
+              onSaveDriveIndex={handleSaveDriveIndex}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
+              onApplyMalFavorites={handleApplyMalFavorites}
+            />
+          )}
 
-        <OnboardingWizard
-          open={onboardingOpen}
-          activeProfile={activeProfile}
-          initialPlayerPrefs={loadPlayerPreferences(undefined, activeProfile.id)}
-          initialMediaHome={onboardingState.preferredMediaHome}
-          initialTasteProfile={onboardingState.tasteProfile}
-          theme={theme}
-          onSelectTheme={setTheme}
-          reduceTransparency={reduceTransparency}
-          onToggleReduceTransparency={toggleReduceTransparency}
-          onUpdateProfile={handleUpdateProfile}
-          onComplete={(draft: OnboardingDraft, options?: { openImport?: boolean }) => {
-            savePlayerPreferences(
-              buildPlayerPrefsPatchFromOnboarding(draft),
-              undefined,
-              activeProfile.id
-            );
-            const saved = markOnboardingCompleted(
-              {
-                preferredMediaHome: draft.preferredMediaHome,
-                tasteProfile: draft.tasteProfile,
-              },
-              undefined,
-              activeProfile.id
-            );
-            setOnboardingState(saved);
-            setActiveMediaType((prev) =>
-              resolvePreferredMediaType(draft.preferredMediaHome, prev)
-            );
-            setOnboardingOpen(false);
-            if (options?.openImport) {
-              setImportExportOpen(true);
-            } else {
-              showToast(
-                locale === 'pt-BR'
-                  ? 'Preferências iniciais salvas'
-                  : locale === 'ja'
-                    ? '初期設定を保存しました'
-                    : 'Welcome preferences saved'
-              );
-            }
-          }}
-          onSkip={() => {
-            const saved = markOnboardingCompleted(
-              {
-                preferredMediaHome: onboardingState.preferredMediaHome,
-                tasteProfile: onboardingState.tasteProfile,
-              },
-              undefined,
-              activeProfile.id
-            );
-            setOnboardingState(saved);
-            setOnboardingOpen(false);
-          }}
-        />
+          {onboardingOpen && (
+            <OnboardingWizard
+              open={onboardingOpen}
+              activeProfile={activeProfile}
+              initialPlayerPrefs={loadPlayerPreferences(undefined, activeProfile.id)}
+              initialMediaHome={onboardingState.preferredMediaHome}
+              initialTasteProfile={onboardingState.tasteProfile}
+              theme={theme}
+              onSelectTheme={setTheme}
+              reduceTransparency={reduceTransparency}
+              onToggleReduceTransparency={toggleReduceTransparency}
+              onUpdateProfile={handleUpdateProfile}
+              onComplete={(draft: OnboardingDraft, options?: { openImport?: boolean }) => {
+                savePlayerPreferences(
+                  buildPlayerPrefsPatchFromOnboarding(draft),
+                  undefined,
+                  activeProfile.id
+                );
+                const saved = markOnboardingCompleted(
+                  {
+                    preferredMediaHome: draft.preferredMediaHome,
+                    tasteProfile: draft.tasteProfile,
+                  },
+                  undefined,
+                  activeProfile.id
+                );
+                setOnboardingState(saved);
+                setActiveMediaType((prev) =>
+                  resolvePreferredMediaType(draft.preferredMediaHome, prev)
+                );
+                setOnboardingOpen(false);
+                if (options?.openImport) {
+                  setImportExportOpen(true);
+                } else {
+                  showToast(
+                    locale === 'pt-BR'
+                      ? 'Preferências iniciais salvas'
+                      : locale === 'ja'
+                        ? '初期設定を保存しました'
+                        : 'Welcome preferences saved'
+                  );
+                }
+              }}
+              onSkip={() => {
+                const saved = markOnboardingCompleted(
+                  {
+                    preferredMediaHome: onboardingState.preferredMediaHome,
+                    tasteProfile: onboardingState.tasteProfile,
+                  },
+                  undefined,
+                  activeProfile.id
+                );
+                setOnboardingState(saved);
+                setOnboardingOpen(false);
+              }}
+            />
+          )}
 
-        <ProfileVisualStudioDialog
-          open={visualStudioOpen}
-          initialTab={visualStudioTab}
-          onOpenChange={setVisualStudioOpen}
-          activeProfile={activeProfile}
-          allItems={games}
-          favoriteCharacters={favoriteCharacters}
-          googlePhotoUrl={user?.photoURL ?? null}
-          onUpdateProfile={handleUpdateProfile}
-        />
+          {visualStudioOpen && (
+            <ProfileVisualStudioDialog
+              open={visualStudioOpen}
+              initialTab={visualStudioTab}
+              onOpenChange={setVisualStudioOpen}
+              activeProfile={activeProfile}
+              allItems={games}
+              favoriteCharacters={favoriteCharacters}
+              googlePhotoUrl={user?.photoURL ?? null}
+              onUpdateProfile={handleUpdateProfile}
+            />
+          )}
 
-        {quickDriveTarget && (
-          <AnimeWatchDriveModal
+          {quickDriveTarget && (
+            <AnimeWatchDriveModal
             open={Boolean(quickDriveTarget)}
             onOpenChange={(open) => {
               if (!open) setQuickDriveTarget(null);
@@ -4481,144 +3762,159 @@ function ReplayShell() {
             driveIndexSnapshot={driveIndexSnapshot}
             initialBrowse={quickDriveTarget.mode === 'browse'}
           />
-        )}
+          )}
+        </Suspense>
 
         {/* Global macOS Spotlight Command Palette (⌘K) */}
-        <SpotlightPalette
-          open={spotlightOpen}
-          onOpenChange={setSpotlightOpen}
-          allItems={games}
-          activeMediaType={activeMediaType}
-          favoriteCharacters={favoriteCharacters}
-          driveIndexSnapshot={driveIndexSnapshot}
-          driveMatchesByItemId={driveMatchesByItemId}
-          theme={theme}
-          onSelectHit={handleSelectSearchHit}
-          onAddOnlineAnime={handleAddOnlineAnimeFromSpotlight}
-          onAddOnlineGame={handleAddOnlineGameFromSpotlight}
-          onOpenSmartRecommendation={handleOpenSmartRecommendation}
-          onOpenProfile={handleOpenProfile}
-          onOpenVisualStudio={() => {
-            setVisualStudioTab('wallpaper');
-            setVisualStudioOpen(true);
-          }}
-          onOpenPreferences={() => {
-            setProfileHubMode('preferences');
-            setProfileHubOpen(true);
-          }}
-          onOpenProfileSwitcher={() => {
-            setProfileHubMode('switcher');
-            setProfileHubOpen(true);
-          }}
-          onOpenNewItem={(mediaType) => {
-            setActiveMediaType(mediaType);
-            handleOpenNewGameWithPreset({ mediaType });
-          }}
-          onOpenImportExport={() => setImportExportOpen(true)}
-          onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenRecap={() => {
-            setRecapInitialPeriod(new Date().getFullYear());
-            setRecapOpen(true);
-          }}
-          onToggleTheme={() => toggleTheme()}
-          onJumpToCollection={(mediaType, collection) => {
-            setActiveMediaType(mediaType);
-            setActiveCollection(collection);
-            setSelectedGameId(null);
-            setProfileOpen(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          {spotlightOpen && (
+            <SpotlightPalette
+              open={spotlightOpen}
+              onOpenChange={setSpotlightOpen}
+              allItems={games}
+              activeMediaType={activeMediaType}
+              favoriteCharacters={favoriteCharacters}
+              driveIndexSnapshot={driveIndexSnapshot}
+              driveMatchesByItemId={driveMatchesByItemId}
+              theme={theme}
+              onSelectHit={handleSelectSearchHit}
+              onAddOnlineAnime={handleAddOnlineAnimeFromSpotlight}
+              onAddOnlineGame={handleAddOnlineGameFromSpotlight}
+              onOpenSmartRecommendation={handleOpenSmartRecommendation}
+              onOpenProfile={handleOpenProfile}
+              onOpenVisualStudio={() => {
+                setVisualStudioTab('wallpaper');
+                setVisualStudioOpen(true);
+              }}
+              onOpenPreferences={() => {
+                setProfileHubMode('preferences');
+                setProfileHubOpen(true);
+              }}
+              onOpenProfileSwitcher={() => {
+                setProfileHubMode('switcher');
+                setProfileHubOpen(true);
+              }}
+              onOpenNewItem={(mediaType) => {
+                setActiveMediaType(mediaType);
+                handleOpenNewGameWithPreset({ mediaType });
+              }}
+              onOpenImportExport={() => setImportExportOpen(true)}
+              onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenRecap={() => {
+                setRecapInitialPeriod(new Date().getFullYear());
+                setRecapOpen(true);
+              }}
+              onToggleTheme={() => toggleTheme()}
+              onJumpToCollection={(mediaType, collection) => {
+                setActiveMediaType(mediaType);
+                setActiveCollection(collection);
+                setSelectedGameId(null);
+                setProfileOpen(false);
+              }}
+            />
+          )}
 
-        {/* Editorial REPLAY Recap Studio & HD PNG Exporter */}
-        <ReplayRecapDialog
-          open={recapOpen}
-          onOpenChange={setRecapOpen}
-          allItems={games}
-          completionDates={completionDates}
-          profileName={
-            activeProfile.name ||
-            user?.displayName ||
-            user?.email?.split('@')[0] ||
-            t.profile.localCollector
-          }
-          appTheme={theme}
-          initialPeriod={recapInitialPeriod}
-        />
+          {/* Editorial REPLAY Recap Studio & HD Video Exporter */}
+          {recapOpen && (
+            <ReplayRecapDialog
+              open={recapOpen}
+              onOpenChange={setRecapOpen}
+              allItems={games}
+              completionDates={completionDates}
+              profileName={
+                activeProfile.name ||
+                user?.displayName ||
+                user?.email?.split('@')[0] ||
+                t.profile.localCollector
+              }
+              appTheme={theme}
+              initialPeriod={recapInitialPeriod}
+            />
+          )}
 
-        {/* macOS Desktop Keyboard Shortcuts Reference Sheet (?) */}
-        <KeyboardShortcutsDialog
-          open={shortcutsOpen}
-          onOpenChange={setShortcutsOpen}
-        />
+          {/* macOS Desktop Keyboard Shortcuts Reference Sheet (?) */}
+          {shortcutsOpen && (
+            <KeyboardShortcutsDialog
+              open={shortcutsOpen}
+              onOpenChange={setShortcutsOpen}
+            />
+          )}
 
-        {/* macOS System Settings Window (⌘,) */}
-        <SystemSettingsDialog
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          activeProfile={activeProfile}
-          theme={theme}
-          onSetTheme={handleSetThemeMode}
-          reduceTransparency={reduceTransparency}
-          onToggleReduceTransparency={toggleReduceTransparency}
-          uiPrefs={uiPrefs}
-          onUpdateUiPrefs={handleUpdateUiPrefs}
-          user={user}
-          authLoading={authLoading}
-          onSignIn={signInWithGoogle}
-          onSignOut={signOut}
-          pgSync={pgSync}
-          onSyncPgNow={() => void flushPgQueue()}
-          onOpenProfileSwitcher={() => {
-            setProfileHubMode('switcher');
-            setProfileHubOpen(true);
-          }}
-          onOpenProfilePreferences={() => {
-            setProfileHubMode('preferences');
-            setProfileHubOpen(true);
-          }}
-          onOpenImportExport={() => setImportExportOpen(true)}
-          onOpenOnboarding={() => setOnboardingOpen(true)}
-          onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
-        />
+          {/* macOS System Settings Window (⌘,) */}
+          {settingsOpen && (
+            <SystemSettingsDialog
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+              activeProfile={activeProfile}
+              theme={theme}
+              onSetTheme={handleSetThemeMode}
+              reduceTransparency={reduceTransparency}
+              onToggleReduceTransparency={toggleReduceTransparency}
+              uiPrefs={uiPrefs}
+              onUpdateUiPrefs={handleUpdateUiPrefs}
+              user={user}
+              authLoading={authLoading}
+              onSignIn={signInWithGoogle}
+              onSignOut={signOut}
+              pgSync={pgSync}
+              onSyncPgNow={() => void flushPgQueue()}
+              onOpenProfileSwitcher={() => {
+                setProfileHubMode('switcher');
+                setProfileHubOpen(true);
+              }}
+              onOpenProfilePreferences={() => {
+                setProfileHubMode('preferences');
+                setProfileHubOpen(true);
+              }}
+              onOpenImportExport={() => setImportExportOpen(true)}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
+              onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
+            />
+          )}
 
-        {/* Finder-style Quick Look Floating Inspector (Space) */}
-        <QuickLookDialog
-          item={quickLookItem}
-          items={visibleGames}
-          activeSessionGameId={liveSession?.gameId ?? null}
-          onClose={() => setQuickLookItemId(null)}
-          onSelectItem={(next) => setQuickLookItemId(next.id)}
-          onOpenDetail={(target) => {
-            setQuickLookItemId(null);
-            handleSelectGame(target);
-          }}
-          onToggleFavorite={handleToggleFavoriteItem}
-          onUpdate={updateGame}
-          onQuickProgress={handleQuickProgressItem}
-          onStartSession={
-            !isAnimeMedia ? handleStartPlaySession : undefined
-          }
-        />
+          {/* Finder-style Quick Look Floating Inspector (Space) */}
+          {quickLookItem && (
+            <QuickLookDialog
+              item={quickLookItem}
+              items={visibleGames}
+              activeSessionGameId={liveSession?.gameId ?? null}
+              onClose={() => setQuickLookItemId(null)}
+              onSelectItem={(next) => setQuickLookItemId(next.id)}
+              onOpenDetail={(target) => {
+                setQuickLookItemId(null);
+                handleSelectGame(target);
+              }}
+              onToggleFavorite={handleToggleFavoriteItem}
+              onUpdate={updateGame}
+              onQuickProgress={handleQuickProgressItem}
+              onStartSession={
+                !isAnimeMedia ? handleStartPlaySession : undefined
+              }
+            />
+          )}
 
-        {/* macOS Finder / Apple Music Smart List Builder Dialog */}
-        <SmartListDialog
-          open={smartListDialogOpen}
-          onOpenChange={(open) => {
-            setSmartListDialogOpen(open);
-            if (!open) {
-              setEditingSmartList(null);
-              setSmartListDraft(null);
-            }
-          }}
-          mediaType={activeMediaType}
-          items={mediaScopedItems}
-          availablePlatforms={platforms}
-          availableGenres={genres}
-          editingList={editingSmartList}
-          initialDraft={smartListDraft}
-          onSave={handleSaveSmartList}
-        />
+          {/* macOS Finder / Apple Music Smart List Builder Dialog */}
+          {smartListDialogOpen && (
+            <SmartListDialog
+              open={smartListDialogOpen}
+              onOpenChange={(open) => {
+                setSmartListDialogOpen(open);
+                if (!open) {
+                  setEditingSmartList(null);
+                  setSmartListDraft(null);
+                }
+              }}
+              mediaType={activeMediaType}
+              items={mediaScopedItems}
+              availablePlatforms={platforms}
+              availableGenres={genres}
+              editingList={editingSmartList}
+              initialDraft={smartListDraft}
+              onSave={handleSaveSmartList}
+            />
+          )}
+        </Suspense>
 
         {/* Delete Confirmation Dialog */}
         <Dialog
@@ -4658,250 +3954,79 @@ function ReplayShell() {
         </Dialog>
 
         {/* Quick Sync (MyAnimeList OAuth + Public AniList/MAL Sync) Dialog */}
-        <Dialog
-          open={quickSyncOpen}
-          onOpenChange={(open) => {
-            if (!quickSyncBusy) setQuickSyncOpen(open);
-          }}
-        >
-          <DialogContent className="max-w-[448px]">
-            <DialogHeader>
-              <DialogTitle>{t.quickSync.title}</DialogTitle>
-              <DialogDescription>{t.quickSync.subtitle}</DialogDescription>
-            </DialogHeader>
+        <Suspense fallback={null}>
+          {quickSyncOpen && (
+            <QuickSyncDialog
+              open={quickSyncOpen}
+              onOpenChange={setQuickSyncOpen}
+              provider={quickSyncProvider}
+              onProviderChange={setQuickSyncProvider}
+              username={quickSyncUsername}
+              onUsernameChange={setQuickSyncUsername}
+              busy={quickSyncBusy}
+              error={quickSyncError}
+              onClearError={() => setQuickSyncError(null)}
+              onSetError={setQuickSyncError}
+              malOAuth={malOAuth}
+              onConnectMalOAuth={handleConnectMalOAuth}
+              onRunMalOAuthSync={handleRunMalOAuthSync}
+              onRunQuickSync={handleRunQuickSync}
+            />
+          )}
+        </Suspense>
 
-            <div className="mt-4 space-y-4">
-              <div className="grid grid-cols-2 gap-1.5 rounded-[10px] bg-[var(--bg-subtle)] p-1">
-                {(['mal', 'anilist'] as const).map((prov) => (
-                  <button
-                    key={prov}
-                    type="button"
-                    onClick={() => {
-                      setQuickSyncProvider(prov);
-                      setQuickSyncError(null);
-                      malOAuth.clearError();
-                    }}
-                    className={`h-8 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-                      quickSyncProvider === prov
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {prov === 'mal' ? 'MyAnimeList' : 'AniList'}
-                  </button>
-                ))}
-              </div>
+        {/* Apple Music-style Library Picker for Custom Lists & AI Concierge */}
+        <Suspense fallback={null}>
+          {pickerCollectionId !== null && (
+            <CustomCollectionPickerDialog
+              open={pickerCollectionId !== null}
+              onOpenChange={(open) => {
+                if (!open) setPickerCollectionId(null);
+              }}
+              collection={
+                pickerCollectionId
+                  ? customCollections.find((c) => c.id === pickerCollectionId) ?? null
+                  : null
+              }
+              libraryItems={games.filter((g) => {
+                const target = pickerCollectionId
+                  ? customCollections.find((c) => c.id === pickerCollectionId)
+                  : null;
+                return (
+                  getItemMediaType(g) === (target?.mediaType ?? activeMediaType)
+                );
+              })}
+              onToggleItem={handleToggleItemInCustomCollection}
+            />
+          )}
 
-              {/* Official MyAnimeList OAuth 2.0 (PKCE) section for real completion dates */}
-              {quickSyncProvider === 'mal' && (
-                <div
-                  data-testid="mal-oauth-panel"
-                  className="rounded-xl bg-[var(--bg-subtle)]/70 p-3.5 space-y-3"
-                >
-                  {malOAuth.status.connected ? (
-                    <>
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                          {format(t.quickSync.malConnectedAs, {
-                            username: malOAuth.status.username || 'MyAnimeList',
-                          })}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => void malOAuth.disconnect()}
-                          disabled={quickSyncBusy}
-                          data-testid="mal-oauth-disconnect-button"
-                          className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] transition-colors cursor-pointer"
-                        >
-                          <LogOut className="h-3 w-3" strokeWidth={2} />
-                          <span>{t.quickSync.malDisconnect}</span>
-                        </button>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={quickSyncBusy}
-                        data-testid="mal-oauth-sync-button"
-                        onClick={() => void handleRunMalOAuthSync()}
-                        className="w-full justify-center"
-                      >
-                        {quickSyncBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {quickSyncBusy
-                            ? t.quickSync.syncing
-                            : t.quickSync.malSyncOAuthButton}
-                        </span>
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                        {t.quickSync.malOAuthDescription}
-                      </p>
-                      {malOAuth.status.configured ? (
-                        <Button
-                          type="button"
-                          variant="primary"
-                          disabled={malOAuth.connecting || quickSyncBusy}
-                          data-testid="mal-oauth-connect-button"
-                          onClick={() => void handleConnectMalOAuth()}
-                          className="w-full justify-center"
-                        >
-                          {malOAuth.connecting && (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          )}
-                          <span>
-                            {malOAuth.connecting
-                              ? t.quickSync.malConnecting
-                              : t.quickSync.malConnectButton}
-                          </span>
-                        </Button>
-                      ) : (
-                        <div className="space-y-2">
-                          <p className="text-[12px] leading-relaxed text-[var(--text-tertiary)]">
-                            {t.quickSync.malSetupHint}
-                          </p>
-                          <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 border border-[var(--border-hairline)]">
-                            <code className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-secondary)]">
-                              {malOAuth.status.redirectUri}
-                            </code>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void navigator.clipboard
-                                  ?.writeText(malOAuth.status.redirectUri)
-                                  .then(() => {
-                                    setCopiedMalRedirect(true);
-                                    window.setTimeout(
-                                      () => setCopiedMalRedirect(false),
-                                      1800
-                                    );
-                                  });
-                              }}
-                              aria-label="Copy callback URL"
-                              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                            >
-                              {copiedMalRedirect ? (
-                                <Check className="h-3 w-3" strokeWidth={2.2} />
-                              ) : (
-                                <Copy className="h-3 w-3" strokeWidth={2} />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* Public username sync (always available for AniList, and fallback for MAL) */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleRunQuickSync();
-                }}
-                className="space-y-3 pt-1 border-t border-[var(--border-hairline)]"
-              >
-                <input
-                  type="text"
-                  value={quickSyncUsername}
-                  onChange={(e) => setQuickSyncUsername(e.target.value)}
-                  placeholder={t.quickSync.usernamePlaceholder}
-                  data-testid="quick-sync-username-input"
-                  className="h-10 w-full rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
-                />
-
-                {(quickSyncError || malOAuth.error) && (
-                  <p role="alert" className="text-[12.5px] text-[var(--danger)]">
-                    {quickSyncError || malOAuth.error}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={quickSyncBusy}
-                    onClick={() => setQuickSyncOpen(false)}
-                  >
-                    {t.library.cancel}
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant={
-                      quickSyncProvider === 'mal' && malOAuth.status.configured
-                        ? 'secondary'
-                        : 'primary'
-                    }
-                    disabled={quickSyncBusy || !quickSyncUsername.trim()}
-                    data-testid="quick-sync-submit-button"
-                  >
-                    {quickSyncBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {quickSyncBusy ? t.quickSync.syncing : t.quickSync.syncNow}
-                    </span>
-                  </Button>
-                </div>
-              </form>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Apple Music-style Library Picker for Custom Lists */}
-        <CustomCollectionPickerDialog
-          open={pickerCollectionId !== null}
-          onOpenChange={(open) => {
-            if (!open) setPickerCollectionId(null);
-          }}
-          collection={
-            pickerCollectionId
-              ? customCollections.find((c) => c.id === pickerCollectionId) ?? null
-              : null
-          }
-          libraryItems={games.filter((g) => {
-            const target = pickerCollectionId
-              ? customCollections.find((c) => c.id === pickerCollectionId)
-              : null;
-            return (
-              getItemMediaType(g) === (target?.mediaType ?? activeMediaType)
-            );
-          })}
-          onToggleItem={handleToggleItemInCustomCollection}
-        />
-
-        <RecommendationConciergeDialog
-          open={aiCuratorOpen}
-          onClose={() => setAiCuratorOpen(false)}
-          profileId={activeProfile.id}
-          library={games}
-          onboardingTaste={onboardingState.tasteProfile}
-          onAddAnimeToLibrary={async (input) => {
-            await addGame(input);
-            showToast(
-              isPt
-                ? `${input.title} adicionado em Quero assistir.`
-                : `${input.title} added to Plan to Watch.`
-            );
-          }}
-        />
+          {aiCuratorOpen && (
+            <RecommendationConciergeDialog
+              open={aiCuratorOpen}
+              onClose={() => setAiCuratorOpen(false)}
+              profileId={activeProfile.id}
+              library={games}
+              onboardingTaste={onboardingState.tasteProfile}
+              onAddAnimeToLibrary={async (input) => {
+                await addGame(input);
+                showToast(
+                  isPt
+                    ? `${input.title} adicionado em Quero assistir.`
+                    : `${input.title} added to Plan to Watch.`
+                );
+              }}
+            />
+          )}
+        </Suspense>
 
         {/* Floating Finder / Apple Photos Liquid Glass Batch Selection Bar */}
         <BatchSelectionBar
           selectedCount={selectedIds.size}
-          totalVisibleCount={pagedGames.length}
+          totalVisibleCount={visibleGames.length}
           mediaType={activeMediaType}
           customCollections={mediaCustomCollections}
           onSelectAll={() =>
-            setSelectedIds(new Set(pagedGames.map((item) => item.id)))
+            setSelectedIds(new Set(visibleGames.map((item) => item.id)))
           }
           onClearSelection={handleClearBatchSelection}
           onBatchSetStatus={(status) => void handleBatchSetStatus(status)}
@@ -4936,52 +4061,56 @@ function ReplayShell() {
         {/* Calm Offline Status Pill (shown only when navigator.onLine === false) */}
         <OfflineIndicator />
 
-        {cinemaPreviewOpen && (() => {
-          const sampleAnime =
-            games.find((g) => getItemMediaType(g) === 'anime') ?? games[0] ?? null;
-          const previewEpisodes: CinemaEpisodeItem[] = [
-            {
-              id: 'preview-ep-01',
-              name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 01.mkv`,
-              source: 'local',
-              sizeBytes: 1_180_000_000,
-              episodeNumber: 1,
-              previewDurationSeconds: 1440,
-              previewInitialSeconds: 98,
-              previewSubtitleLine: isPt
-                ? '“A jornada importa tanto quanto o destino.”'
-                : '“The journey matters just as much as the destination.”',
-            },
-            {
-              id: 'preview-ep-02',
-              name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 02.mkv`,
-              source: 'local',
-              sizeBytes: 1_210_000_000,
-              episodeNumber: 2,
-              previewDurationSeconds: 1440,
-              previewInitialSeconds: 1350,
-              previewSubtitleLine: isPt
-                ? '“Até nos momentos silenciosos, a memória permanece.”'
-                : '“Even in quiet moments, the memory remains.”',
-            },
-          ];
-          return (
-            <AnimeCinemaPlayer
-              open={cinemaPreviewOpen}
-              onClose={() => setCinemaPreviewOpen(false)}
-              animeTitle={sampleAnime?.title ?? 'Sousou no Frieren'}
-              coverUrl={sampleAnime?.coverUrl ?? null}
-              episodes={previewEpisodes}
-              activeEpisode={previewEpisodes[0]}
-              onSelectEpisode={() => {}}
-              driveAccessToken={null}
-              profileId={activeProfile.id}
-              episodesWatched={sampleAnime?.episodesWatched ?? 0}
-              totalEpisodes={sampleAnime?.totalEpisodes ?? 28}
-              onMarkEpisodeWatched={() => {}}
-            />
-          );
-        })()}
+        {cinemaPreviewOpen && (
+          <Suspense fallback={null}>
+            {(() => {
+              const sampleAnime =
+                games.find((g) => getItemMediaType(g) === 'anime') ?? games[0] ?? null;
+              const previewEpisodes: CinemaEpisodeItem[] = [
+                {
+                  id: 'preview-ep-01',
+                  name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 01.mkv`,
+                  source: 'local',
+                  sizeBytes: 1_180_000_000,
+                  episodeNumber: 1,
+                  previewDurationSeconds: 1440,
+                  previewInitialSeconds: 98,
+                  previewSubtitleLine: isPt
+                    ? '“A jornada importa tanto quanto o destino.”'
+                    : '“The journey matters just as much as the destination.”',
+                },
+                {
+                  id: 'preview-ep-02',
+                  name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 02.mkv`,
+                  source: 'local',
+                  sizeBytes: 1_210_000_000,
+                  episodeNumber: 2,
+                  previewDurationSeconds: 1440,
+                  previewInitialSeconds: 1350,
+                  previewSubtitleLine: isPt
+                    ? '“Até nos momentos silenciosos, a memória permanece.”'
+                    : '“Even in quiet moments, the memory remains.”',
+                },
+              ];
+              return (
+                <AnimeCinemaPlayer
+                  open={cinemaPreviewOpen}
+                  onClose={() => setCinemaPreviewOpen(false)}
+                  animeTitle={sampleAnime?.title ?? 'Sousou no Frieren'}
+                  coverUrl={sampleAnime?.coverUrl ?? null}
+                  episodes={previewEpisodes}
+                  activeEpisode={previewEpisodes[0]}
+                  onSelectEpisode={() => {}}
+                  driveAccessToken={null}
+                  profileId={activeProfile.id}
+                  episodesWatched={sampleAnime?.episodesWatched ?? 0}
+                  totalEpisodes={sampleAnime?.totalEpisodes ?? 28}
+                  onMarkEpisodeWatched={() => {}}
+                />
+              );
+            })()}
+          </Suspense>
+        )}
       </div>
   );
 }

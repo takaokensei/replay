@@ -759,10 +759,10 @@ export function buildReplayRecap(
       const eps = mediaType === 'anime' ? Math.max(0, item.episodesWatched ?? 0) : 0;
       const rankScore =
         engagedHours * 1.4 +
-        eps * 0.45 +
-        (item.rating ?? 0) * 6 +
-        (item.isFavorite ? 12 : 0) +
-        (yStats?.completedInYear ? 8 : 0) +
+        Math.min(18, Math.log2(eps + 1) * 3.1) +
+        (item.rating ?? 0) * 9 +
+        (item.isFavorite ? 18 : 0) +
+        (yStats?.completedInYear ? 12 : 0) +
         (yStats?.sessions ?? 0) * 3;
 
       let metricValue = engagedHours;

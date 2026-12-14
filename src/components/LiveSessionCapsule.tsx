@@ -224,7 +224,7 @@ export function LiveSessionCapsule({
                     step="0.1"
                     value={hoursDraft}
                     onChange={(e) => setHoursDraft(e.target.value)}
-                    className="w-14 bg-transparent text-[13px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none"
+                    className="w-14 rounded-md bg-transparent text-[13px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                   />
                   <span className="text-[11.5px] text-[var(--text-tertiary)]">
                     h
@@ -242,7 +242,7 @@ export function LiveSessionCapsule({
                   value={noteDraft}
                   onChange={(e) => setNoteDraft(e.target.value)}
                   placeholder={labels.notePlaceholder}
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                 />
               </div>
 

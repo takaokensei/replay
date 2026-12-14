@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -6,6 +6,7 @@ import {
   Download,
   FileJson,
   FileSpreadsheet,
+  Film,
   Gamepad2,
   Loader2,
   Sparkles,
@@ -26,6 +27,8 @@ import { buildApiUrl, getPublicApiOrigin } from '@/src/lib/api';
 import {
   type GameFormInput,
   type GameItem,
+  type GameStatus,
+  type MediaType,
 } from '@/src/lib/games-logic';
 import {
   buildReplayExportPayload,
@@ -34,6 +37,7 @@ import {
   parseRawImportText,
   partitionImportCandidates,
   serializeGamesToCsv,
+  type ImportMediaHint,
   type InlineEditorFormat,
 } from '@/src/lib/import-export';
 import type { MalFavoritesSyncPayload } from '@/src/lib/mal-favorites';
@@ -45,6 +49,7 @@ interface ImportExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   existingGames: GameItem[];
+  defaultMediaType?: MediaType;
   isSignedIn: boolean;
   onImportGames: (
     candidates: GameFormInput[],
@@ -59,22 +64,31 @@ interface ImportExportDialogProps {
 }
 
 type ModalTab = 'import' | 'export';
-type ImportMode = 'file' | 'editor' | 'steam' | 'mal' | 'anilist';
+type ImportMode = 'file' | 'editor' | 'imdb' | 'steam' | 'mal' | 'anilist';
 
 export function ImportExportDialog({
   open,
   onOpenChange,
   existingGames,
+  defaultMediaType = 'game',
   isSignedIn,
   onImportGames,
   onMalFavoritesImported,
   onExportJson,
   onExportCsv,
 }: ImportExportDialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isPt = locale === 'pt-BR';
   const ie = t.importExport;
   const [activeTab, setActiveTab] = useState<ModalTab>('import');
   const [importMode, setImportMode] = useState<ImportMode>('file');
+  const [targetMediaHint, setTargetMediaHint] = useState<ImportMediaHint>(
+    defaultMediaType === 'anime' ? 'anime' : 'auto'
+  );
+  const [lastLoadedFile, setLastLoadedFile] = useState<{
+    text: string;
+    name: string;
+  } | null>(null);
   const [editorFormat, setEditorFormat] = useState<InlineEditorFormat>('auto');
   const [editorText, setEditorText] = useState('');
   const [copiedEditor, setCopiedEditor] = useState(false);
@@ -89,13 +103,43 @@ export function ImportExportDialog({
   >('skip');
   const [steamProfileInput, setSteamProfileInput] = useState('');
   const [animeUsernameInput, setAnimeUsernameInput] = useState('');
+  const [imdbInput, setImdbInput] = useState('');
+  const [imdbDefaultStatus, setImdbDefaultStatus] =
+    useState<GameStatus>('wishlist');
   const [loadingSteam, setLoadingSteam] = useState(false);
   const [loadingAnimeAccount, setLoadingAnimeAccount] = useState(false);
+  const [loadingImdb, setLoadingImdb] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sync default import target whenever dialog opens from Games vs Animes library
+  useEffect(() => {
+    if (open) {
+      setTargetMediaHint(defaultMediaType === 'anime' ? 'anime' : 'auto');
+    }
+  }, [open, defaultMediaType]);
+
+  // Re-parse currently loaded file live if user toggles Auto / Animes / Jogos
+  useEffect(() => {
+    if (importMode !== 'file' || !lastLoadedFile) return;
+    try {
+      const parsed = parseImportFileContent(
+        lastLoadedFile.text,
+        lastLoadedFile.name,
+        { defaultMediaType: targetMediaHint }
+      );
+      setCandidates(parsed.games);
+      setPreviewLabel(parsed.formatLabel);
+      setError(null);
+    } catch (err: unknown) {
+      setCandidates([]);
+      setPreviewLabel(null);
+      setError(err instanceof Error ? err.message : ie.fileReadError);
+    }
+  }, [targetMediaHint, importMode, lastLoadedFile, ie.fileReadError]);
 
   const editorParseState = useMemo(() => {
     const trimmed = editorText.trim();
@@ -103,7 +147,9 @@ export function ImportExportDialog({
       return { status: 'empty' as const };
     }
     try {
-      const parsed = parseRawImportText(trimmed, editorFormat);
+      const parsed = parseRawImportText(trimmed, editorFormat, {
+        defaultMediaType: targetMediaHint,
+      });
       const part = partitionImportCandidates(parsed.games, existingGames);
       return {
         status: 'valid' as const,
@@ -114,13 +160,16 @@ export function ImportExportDialog({
     } catch (err: unknown) {
       return {
         status: 'invalid' as const,
-        error:
-          err instanceof Error
-            ? err.message
-            : ie.editorInvalidFormat,
+        error: err instanceof Error ? err.message : ie.editorInvalidFormat,
       };
     }
-  }, [editorText, editorFormat, existingGames, ie.editorInvalidFormat]);
+  }, [
+    editorText,
+    editorFormat,
+    targetMediaHint,
+    existingGames,
+    ie.editorInvalidFormat,
+  ]);
 
   const partition = useMemo(
     () => partitionImportCandidates(candidates, existingGames),
@@ -155,6 +204,7 @@ export function ImportExportDialog({
 
   const resetPreview = () => {
     setCandidates([]);
+    setLastLoadedFile(null);
     setPendingMalFavorites(null);
     setPreviewLabel(null);
     setError(null);
@@ -166,6 +216,7 @@ export function ImportExportDialog({
       resetPreview();
       setSteamProfileInput('');
       setAnimeUsernameInput('');
+      setImdbInput('');
       setEditorText('');
     }
     onOpenChange(nextOpen);
@@ -222,7 +273,9 @@ export function ImportExportDialog({
     setError(null);
     setSuccessMessage(null);
     try {
-      const parsed = parseRawImportText(editorText, editorFormat);
+      const parsed = parseRawImportText(editorText, editorFormat, {
+        defaultMediaType: targetMediaHint,
+      });
       setCandidates(parsed.games);
       setPreviewLabel(parsed.formatLabel);
     } catch (err: unknown) {
@@ -237,7 +290,9 @@ export function ImportExportDialog({
     setSuccessMessage(null);
     let parsed: ReturnType<typeof parseRawImportText>;
     try {
-      parsed = parseRawImportText(editorText, editorFormat);
+      parsed = parseRawImportText(editorText, editorFormat, {
+        defaultMediaType: targetMediaHint,
+      });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : ie.editorParseError);
       return;
@@ -298,22 +353,80 @@ export function ImportExportDialog({
     setError(null);
     setSuccessMessage(null);
 
-    if (file.size > 2 * 1024 * 1024) {
+    if (file.size > 5 * 1024 * 1024) {
       setError(ie.fileTooLarge);
       return;
     }
 
     try {
       const text = await file.text();
-      const parsed = parseImportFileContent(text, file.name);
+      setLastLoadedFile({ text, name: file.name });
+      const parsed = parseImportFileContent(text, file.name, {
+        defaultMediaType: targetMediaHint,
+      });
       setCandidates(parsed.games);
       setPreviewLabel(parsed.formatLabel);
     } catch (err: unknown) {
+      setLastLoadedFile(null);
       setCandidates([]);
       setPreviewLabel(null);
       setError(err instanceof Error ? err.message : ie.fileReadError);
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleFetchImdb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = imdbInput.trim();
+    if (!trimmed) return;
+    setError(null);
+    setSuccessMessage(null);
+    setLoadingImdb(true);
+
+    try {
+      const res = await fetch(buildApiUrl('/api/import/imdb'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: trimmed,
+          mediaType: targetMediaHint,
+          defaultStatus: imdbDefaultStatus,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        games?: GameFormInput[];
+        listName?: string;
+        authorUsername?: string | null;
+        totalFound?: number;
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.games)) {
+        throw new Error(
+          data.error ||
+            (isPt
+              ? 'Não foi possível importar esta lista do IMDb.'
+              : 'Could not import this IMDb list.')
+        );
+      }
+      setCandidates(data.games);
+      const authorSuffix = data.authorUsername ? ` · @${data.authorUsername}` : '';
+      const countText = `${data.totalFound ?? data.games.length}`;
+      setPreviewLabel(
+        `IMDb · ${data.listName || 'Lista'}${authorSuffix} (${countText})`
+      );
+    } catch (err: unknown) {
+      setCandidates([]);
+      setPreviewLabel(null);
+      setError(
+        err instanceof Error
+          ? err.message
+          : isPt
+            ? 'Erro ao consultar o IMDb.'
+            : 'Failed to reach IMDb.'
+      );
+    } finally {
+      setLoadingImdb(false);
     }
   };
 
@@ -451,6 +564,7 @@ export function ImportExportDialog({
           : interpolate(ie.allAlreadyInLibrary, { unit: unitPlural })
       );
       setCandidates([]);
+      setLastLoadedFile(null);
       setPendingMalFavorites(null);
       setPreviewLabel(null);
     } catch (err: unknown) {
@@ -479,6 +593,42 @@ export function ImportExportDialog({
     }
   };
 
+  const mediaTargetSelector = (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-3 py-2">
+      <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+        {isPt ? 'Importar como' : 'Import as'}
+      </span>
+      <div
+        role="group"
+        aria-label={isPt ? 'Tipo de mídia na importação' : 'Import media type'}
+        className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
+      >
+        {(
+          [
+            { id: 'auto', label: isPt ? 'Automático' : 'Auto' },
+            { id: 'anime', label: isPt ? 'Animes' : 'Anime' },
+            { id: 'game', label: isPt ? 'Jogos' : 'Games' },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            data-testid={`import-media-target-${opt.id}`}
+            onClick={() => setTargetMediaHint(opt.id)}
+            className={cn(
+              'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer',
+              targetMediaHint === opt.id
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -486,12 +636,16 @@ export function ImportExportDialog({
           'transition-[max-width] duration-200',
           activeTab === 'import' && importMode === 'editor'
             ? 'max-w-[780px]'
-            : 'max-w-[580px]'
+            : 'max-w-[600px]'
         )}
       >
         <DialogHeader>
           <DialogTitle>{ie.dialogTitle}</DialogTitle>
-          <DialogDescription>{ie.dialogDescription}</DialogDescription>
+          <DialogDescription>
+            {isPt
+              ? 'Traga jogos ou animes de arquivos JSON/CSV, IMDb, Steam, MyAnimeList e AniList, ou faça backup da sua coleção.'
+              : 'Bring games or anime from JSON/CSV files, IMDb, Steam, MyAnimeList, and AniList, or back up your collection.'}
+          </DialogDescription>
         </DialogHeader>
 
         {/* Apple Segmented Control (GPU-only sliding thumb) */}
@@ -544,6 +698,7 @@ export function ImportExportDialog({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                data-testid="import-source-file"
                 onClick={() => {
                   setImportMode('file');
                   resetPreview();
@@ -579,19 +734,20 @@ export function ImportExportDialog({
 
               <button
                 type="button"
+                data-testid="import-source-imdb"
                 onClick={() => {
-                  setImportMode('steam');
+                  setImportMode('imdb');
                   resetPreview();
                 }}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
-                  importMode === 'steam'
+                  importMode === 'imdb'
                     ? 'bg-[var(--bg-active)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 )}
               >
-                <Gamepad2 className="h-3.5 w-3.5" />
-                <span>{ie.sourceSteam}</span>
+                <Film className="h-3.5 w-3.5" />
+                <span>IMDb</span>
               </button>
 
               <button
@@ -629,6 +785,23 @@ export function ImportExportDialog({
                 <Tv className="h-3.5 w-3.5" />
                 <span>{ie.sourceAniList}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setImportMode('steam');
+                  resetPreview();
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer',
+                  importMode === 'steam'
+                    ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                )}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>{ie.sourceSteam}</span>
+              </button>
             </div>
 
             {error && (
@@ -652,6 +825,7 @@ export function ImportExportDialog({
 
             {importMode === 'file' ? (
               <div className="space-y-3">
+                {mediaTargetSelector}
                 <input
                   ref={fileInputRef}
                   id="library-import-file-input"
@@ -670,7 +844,7 @@ export function ImportExportDialog({
                     e.preventDefault();
                     void handleFileSelected(e.dataTransfer.files?.[0] ?? null);
                   }}
-                  className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/55 px-5 py-7 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/55 px-5 py-6 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
                   <Upload className="h-5 w-5 text-[var(--text-secondary)]" />
                   <div className="space-y-0.5">
@@ -678,7 +852,9 @@ export function ImportExportDialog({
                       {ie.fileDropTitle}
                     </p>
                     <p className="text-[12px] text-[var(--text-tertiary)]">
-                      {ie.fileDropSubtitle}
+                      {isPt
+                        ? 'Compatível com REPLAY, IMDb (CSV), Playnite, Epic/Heroic e planilhas de animes ou jogos'
+                        : 'Supports REPLAY, IMDb (CSV), Playnite, Epic/Heroic, and anime or game spreadsheets'}
                     </p>
                   </div>
                 </button>
@@ -698,6 +874,7 @@ export function ImportExportDialog({
               </div>
             ) : importMode === 'editor' ? (
               <div className="space-y-3" data-testid="inline-import-editor-panel">
+                {mediaTargetSelector}
                 {/* Editor Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
@@ -799,7 +976,7 @@ export function ImportExportDialog({
                     data-testid="import-text-editor"
                     aria-label={ie.editorTextareaAria}
                     placeholder={ie.editorPlaceholder}
-                    className="h-[235px] sm:h-[270px] w-full resize-y bg-transparent p-3.5 font-mono text-[12.5px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/45"
+                    className="h-[220px] sm:h-[250px] w-full resize-y bg-transparent p-3.5 font-mono text-[12.5px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/45"
                   />
                   {/* Live Validation Footer Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/65 px-3.5 py-2 text-[11.5px]">
@@ -883,6 +1060,102 @@ export function ImportExportDialog({
                   </div>
                 </div>
               </div>
+            ) : importMode === 'imdb' ? (
+              <form
+                onSubmit={(e) => void handleFetchImdb(e)}
+                className="space-y-3"
+                data-testid="import-imdb-panel"
+              >
+                {mediaTargetSelector}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="imdb-source-input"
+                    className="block text-[12.5px] font-medium text-[var(--text-primary)]"
+                  >
+                    {isPt
+                      ? 'URL de lista pública do IMDb ou ID de usuário'
+                      : 'Public IMDb list URL or user ID'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="imdb-source-input"
+                      data-testid="import-imdb-input"
+                      type="text"
+                      value={imdbInput}
+                      onChange={(e) => setImdbInput(e.target.value)}
+                      placeholder="https://www.imdb.com/pt/list/ls599752691/ ou ur..."
+                      className="h-10 sm:h-9 flex-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
+                    />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      size="md"
+                      data-testid="import-imdb-submit"
+                      disabled={loadingImdb || !imdbInput.trim()}
+                      className="h-9 shrink-0"
+                    >
+                      {loadingImdb ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <span>{ie.searchButton}</span>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 px-3 py-2">
+                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    {isPt ? 'Status inicial dos títulos' : 'Initial status'}
+                  </span>
+                  <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+                    {(
+                      [
+                        {
+                          id: 'wishlist',
+                          label:
+                            targetMediaHint === 'game'
+                              ? t.statuses.wishlist.shortLabel
+                              : t.animeStatuses.wishlist.shortLabel,
+                        },
+                        {
+                          id: 'completed',
+                          label:
+                            targetMediaHint === 'game'
+                              ? t.statuses.completed.shortLabel
+                              : t.animeStatuses.completed.shortLabel,
+                        },
+                        {
+                          id: 'playing',
+                          label:
+                            targetMediaHint === 'game'
+                              ? t.statuses.playing.shortLabel
+                              : t.animeStatuses.playing.shortLabel,
+                        },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setImdbDefaultStatus(st.id)}
+                        className={cn(
+                          'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer',
+                          imdbDefaultStatus === st.id
+                            ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        )}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="text-[12px] leading-relaxed text-[var(--text-tertiary)]">
+                  {isPt
+                    ? 'Aceita links de listas públicas (ls...), links de perfil/watchlist pública (ur...) e importa capas, gêneros, anos e episódios. Para listas privadas, exporte o CSV no IMDb e envie pela aba Arquivo.'
+                    : 'Supports public IMDb list links (ls...) and public user watchlists (ur...) with covers, genres, years, and episode counts. For private lists, export CSV from IMDb and use the File tab.'}
+                </p>
+              </form>
             ) : importMode === 'steam' ? (
               <form onSubmit={handleFetchSteamProfile} className="space-y-2.5">
                 <label
@@ -967,9 +1240,12 @@ export function ImportExportDialog({
               </form>
             )}
 
-            {/* Preview of Parsed Games */}
+            {/* Preview of Parsed Items */}
             {candidates.length > 0 && (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 p-4 space-y-3.5">
+              <div
+                data-testid="import-preview-card"
+                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/55 p-4 space-y-3.5"
+              >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-[13px] font-semibold text-[var(--text-primary)]">
                     {previewLabel}
@@ -1000,9 +1276,20 @@ export function ImportExportDialog({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                          {item.title}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            {item.title}
+                          </p>
+                          <span className="shrink-0 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                            {item.mediaType === 'anime'
+                              ? isPt
+                                ? 'Anime'
+                                : 'Anime'
+                              : isPt
+                                ? 'Jogo'
+                                : 'Game'}
+                          </span>
+                        </div>
                         <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
                           {item.platform} ·{' '}
                           {item.mediaType === 'anime'
@@ -1068,6 +1355,7 @@ export function ImportExportDialog({
                     type="button"
                     variant="primary"
                     size="sm"
+                    data-testid="import-confirm-button"
                     onClick={handleConfirmImport}
                     disabled={
                       importing ||

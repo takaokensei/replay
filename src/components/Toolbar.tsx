@@ -67,7 +67,6 @@ import type {
 import { useI18n } from '@/src/hooks/useI18n';
 import {
   APPLE_EASE,
-  APPLE_SPRING_SNAPPY,
   computeCollapsedTitleProgress,
   computeScrollEdgeProgress,
   getScrollEdgeRange,
@@ -596,10 +595,11 @@ export function Toolbar({
             <div
               ref={collapsedTitleRef}
               data-testid="toolbar-collapsed-title"
+              title={selectedGame.title}
               style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
-              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 items-center rounded-full px-3.5 will-change-[opacity,transform]"
+              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 max-w-[min(42vw,400px)] items-center overflow-hidden rounded-full px-3.5 will-change-[opacity,transform]"
             >
-              <span className="apple-display truncate max-w-[240px] lg:max-w-[360px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+              <span className="apple-display block min-w-0 truncate whitespace-nowrap leading-none text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
                 {selectedGame.title}
               </span>
             </div>
@@ -716,7 +716,7 @@ export function Toolbar({
           data-tauri-drag-region
           className="relative mx-auto flex h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-7 pt-2"
         >
-          <div className="pointer-events-auto flex items-center gap-2 min-w-0">
+          <div className="pointer-events-auto flex items-center gap-2.5 min-w-0">
             <AnimatePresence initial={false}>
               {sidebarCollapsed && (
                 <motion.button
@@ -751,10 +751,11 @@ export function Toolbar({
             <div
               ref={collapsedTitleRef}
               data-testid="toolbar-collapsed-title"
+              title={activeProfile.name}
               style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
-              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 items-center rounded-full px-3.5 will-change-[opacity,transform]"
+              className="replay-glass-pill pointer-events-none hidden sm:inline-flex h-[36px] min-w-0 max-w-[240px] items-center overflow-hidden rounded-full px-3.5 will-change-[opacity,transform]"
             >
-              <span className="apple-display truncate max-w-[240px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+              <span className="apple-display block min-w-0 truncate whitespace-nowrap leading-none text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
                 {activeProfile.name}
               </span>
             </div>
@@ -817,10 +818,11 @@ export function Toolbar({
             <div
               ref={collapsedTitleRef}
               data-testid="toolbar-collapsed-title"
+              title={collapsedTitle}
               style={{ opacity: 0, transform: 'translate3d(0, 5px, 0)' }}
-              className="replay-glass-pill pointer-events-none hidden lg:inline-flex h-[36px] min-w-0 items-center gap-2 rounded-full px-3.5 will-change-[opacity,transform]"
+              className="replay-glass-pill pointer-events-none hidden lg:inline-flex h-[36px] min-w-0 max-w-[min(36vw,340px)] items-center gap-2 overflow-hidden rounded-full px-3.5 will-change-[opacity,transform]"
             >
-              <span className="apple-display truncate max-w-[240px] xl:max-w-[320px] text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
+              <span className="apple-display block min-w-0 truncate whitespace-nowrap leading-none text-[13.5px] font-semibold tracking-[-0.018em] text-[var(--text-primary)]">
                 {collapsedTitle}
               </span>
               {typeof collapsedCount === 'number' && (
@@ -839,6 +841,16 @@ export function Toolbar({
               aria-label={t.media.switcherAria}
               className="replay-glass-pill relative inline-flex h-[36px] items-center rounded-full p-1 shrink-0"
             >
+              <span
+                aria-hidden="true"
+                style={{
+                  transform:
+                    activeMediaType === 'anime'
+                      ? 'translate3d(34px, 0, 0)'
+                      : 'translate3d(0px, 0, 0)',
+                }}
+                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[34px] rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.14] shadow-[0_1px_3px_rgba(0,0,0,0.12),inset_0_0.5px_0_rgba(255,255,255,0.7)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.18)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+              />
               <button
                 type="button"
                 role="tab"
@@ -846,21 +858,13 @@ export function Toolbar({
                 aria-label={t.media.games}
                 onClick={() => onSelectMediaType('game')}
                 className={cn(
-                  'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'game'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
                 )}
               >
-                {activeMediaType === 'game' && (
-                  <motion.span
-                    layoutId="replay-mobile-media-pill"
-                    aria-hidden="true"
-                    transition={APPLE_SPRING_SNAPPY}
-                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.14] shadow-[0_1px_3px_rgba(0,0,0,0.12),inset_0_0.5px_0_rgba(255,255,255,0.7)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
-                  />
-                )}
-                <Gamepad2 className="relative z-10 h-4 w-4" strokeWidth={2} />
+                <Gamepad2 className="h-4 w-4" strokeWidth={2} />
               </button>
               <button
                 type="button"
@@ -869,21 +873,13 @@ export function Toolbar({
                 aria-label={t.media.anime}
                 onClick={() => onSelectMediaType('anime')}
                 className={cn(
-                  'relative inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
                   activeMediaType === 'anime'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
                 )}
               >
-                {activeMediaType === 'anime' && (
-                  <motion.span
-                    layoutId="replay-mobile-media-pill"
-                    aria-hidden="true"
-                    transition={APPLE_SPRING_SNAPPY}
-                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.14] shadow-[0_1px_3px_rgba(0,0,0,0.12),inset_0_0.5px_0_rgba(255,255,255,0.7)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
-                  />
-                )}
-                <Tv className="relative z-10 h-4 w-4" strokeWidth={2} />
+                <Tv className="h-4 w-4" strokeWidth={2} />
               </button>
             </div>
           </div>
@@ -908,6 +904,16 @@ export function Toolbar({
             aria-label={t.toolbar.viewModeGroup}
             className="replay-glass-cluster relative hidden sm:inline-flex h-[38px] lg:h-[36px] items-center rounded-full p-1"
           >
+            <span
+              aria-hidden="true"
+              style={{
+                transform:
+                  viewMode === 'list'
+                    ? 'translate3d(32px, 0, 0)'
+                    : 'translate3d(0px, 0, 0)',
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[32px] rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.15] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),inset_0_0.5px_0_rgba(255,255,255,0.72)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.18)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+            />
             <button
               type="button"
               onClick={() => onViewModeChange('grid')}
@@ -915,21 +921,13 @@ export function Toolbar({
               aria-pressed={viewMode === 'grid'}
               title={t.toolbar.gridView}
               className={cn(
-                'relative inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                'relative z-10 inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                 viewMode === 'grid'
                   ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              {viewMode === 'grid' && (
-                <motion.span
-                  layoutId="replay-view-mode-pill"
-                  aria-hidden="true"
-                  transition={APPLE_SPRING_SNAPPY}
-                  className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.15] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),inset_0_0.5px_0_rgba(255,255,255,0.72)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
-                />
-              )}
-              <LayoutGrid className="relative z-10 h-[14.5px] w-[14.5px]" strokeWidth={1.95} />
+              <LayoutGrid className="h-[14.5px] w-[14.5px]" strokeWidth={1.95} />
             </button>
 
             <button
@@ -939,21 +937,13 @@ export function Toolbar({
               aria-pressed={viewMode === 'list'}
               title={t.toolbar.listView}
               className={cn(
-                'relative inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                'relative z-10 inline-flex h-[28px] lg:h-[26px] w-[32px] items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                 viewMode === 'list'
                   ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               )}
             >
-              {viewMode === 'list' && (
-                <motion.span
-                  layoutId="replay-view-mode-pill"
-                  aria-hidden="true"
-                  transition={APPLE_SPRING_SNAPPY}
-                  className="pointer-events-none absolute inset-0 rounded-full bg-[var(--bg-surface)] dark:bg-white/[0.15] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),inset_0_0.5px_0_rgba(255,255,255,0.72)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
-                />
-              )}
-              <List className="relative z-10 h-[15px] w-[15px]" strokeWidth={1.95} />
+              <List className="h-[15px] w-[15px]" strokeWidth={1.95} />
             </button>
           </div>
 

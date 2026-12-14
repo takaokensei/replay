@@ -551,7 +551,7 @@ export function QuickEpisodeControl({
               }}
               onBlur={commitPendingInput}
               onKeyDown={handleInputKeyDown}
-              className="w-full min-w-0 bg-transparent text-[13px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none"
+              className="w-full min-w-0 rounded-md bg-transparent text-[13px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
             />
             {meta.total !== null && (
               <span className="shrink-0 text-[11.5px] text-[var(--text-tertiary)] tabular-nums select-none">
@@ -589,7 +589,7 @@ export function QuickEpisodeControl({
                   ? `-1 episódio (Shift: -${meta.shiftStep})`
                   : `-1 episode (Shift: -${meta.shiftStep})`
               }
-              className="inline-flex h-full w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-35 transition-[background-color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--bg-active)]"
+              className="inline-flex h-full w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-35 transition-[background-color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:bg-[var(--bg-active)]"
             >
               <Minus className="h-3.5 w-3.5" strokeWidth={2.2} />
             </button>
@@ -614,7 +614,7 @@ export function QuickEpisodeControl({
                   ? `+1 episódio (Shift: +${meta.shiftStep})`
                   : `+1 episode (Shift: +${meta.shiftStep})`
               }
-              className="inline-flex h-full w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-35 transition-[background-color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--bg-active)]"
+              className="inline-flex h-full w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-35 transition-[background-color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:bg-[var(--bg-active)]"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
             </button>

@@ -335,7 +335,7 @@ export function ActivityHeatmapSection({
                 data-testid="activity-heatmap-year-select"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="h-7.5 appearance-none rounded-[8px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-2.5 pr-7 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                className="h-7.5 appearance-none rounded-[8px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-2.5 pr-7 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
               >
                 {calendar.availableYears.map((yr) => (
                   <option key={yr} value={yr}>
@@ -356,11 +356,11 @@ export function ActivityHeatmapSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Interactive macOS Segmented Control */}
+          {/* Interactive macOS Tahoe Segmented Control */}
           <div
             role="group"
             aria-label={copy.title}
-            className="inline-flex items-center rounded-[10px] bg-black/[0.05] dark:bg-white/[0.07] p-0.5"
+            className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
           >
             {(
               [
@@ -380,7 +380,7 @@ export function ActivityHeatmapSection({
                   className={cn(
                     'h-7 rounded-[8px] px-3 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer',
                     active
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2.5px_rgba(0,0,0,0.12)] ring-1 ring-inset ring-[var(--border-hairline)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   )}
                 >
@@ -404,30 +404,30 @@ export function ActivityHeatmapSection({
         </div>
       </div>
 
-      {/* 4-Metric Tabular Summary Strip (pixel-perfect symmetrical 1px hairlines across mobile 2x2 and desktop 4x1) */}
+      {/* 4-Metric Apple Health Editorial Summary Strip */}
       <div
         data-testid="activity-heatmap-metrics"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--border-hairline)]"
+        className="replay-editorial-inspector grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-[18px] overflow-hidden"
       >
-        <div className="bg-[var(--bg-surface)] px-4 py-3.5">
+        <div className="px-4.5 py-4">
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             {copy.activeDays}
           </p>
           <p
             data-testid="activity-metric-active-days"
-            className="mt-1 apple-display text-[24px] font-bold leading-none text-[var(--text-primary)] tabular-nums"
+            className="mt-1.5 apple-display text-[26px] font-bold leading-none tracking-[-0.025em] text-[var(--text-primary)] tabular-nums"
           >
             {calendar.totalActiveDays.toLocaleString(locale)}
           </p>
         </div>
 
-        <div className="bg-[var(--bg-surface)] px-4 py-3.5">
+        <div className="px-4.5 py-4">
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             {copy.sessionHours}
           </p>
           <p
             data-testid="activity-metric-hours"
-            className="mt-1 apple-display text-[24px] font-bold leading-none text-[var(--text-primary)] tabular-nums"
+            className="mt-1.5 apple-display text-[26px] font-bold leading-none tracking-[-0.025em] text-[var(--text-primary)] tabular-nums"
           >
             {calendar.totalHoursLogged.toLocaleString(locale)}
             <span className="ml-1 text-[13px] font-medium text-[var(--text-tertiary)]">
@@ -436,13 +436,13 @@ export function ActivityHeatmapSection({
           </p>
         </div>
 
-        <div className="bg-[var(--bg-surface)] px-4 py-3.5">
+        <div className="px-4.5 py-4">
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             {copy.longestStreak}
           </p>
           <p
             data-testid="activity-metric-streak"
-            className="mt-1 apple-display text-[24px] font-bold leading-none text-[var(--text-primary)] tabular-nums"
+            className="mt-1.5 apple-display text-[26px] font-bold leading-none tracking-[-0.025em] text-[var(--text-primary)] tabular-nums"
           >
             {calendar.longestStreakDays.toLocaleString(locale)}
             <span className="ml-1 text-[13px] font-medium text-[var(--text-tertiary)]">
@@ -451,13 +451,13 @@ export function ActivityHeatmapSection({
           </p>
         </div>
 
-        <div className="bg-[var(--bg-surface)] px-4 py-3.5">
+        <div className="px-4.5 py-4">
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             {copy.completions}
           </p>
           <p
             data-testid="activity-metric-completions"
-            className="mt-1 apple-display text-[24px] font-bold leading-none text-[var(--text-primary)] tabular-nums"
+            className="mt-1.5 apple-display text-[26px] font-bold leading-none tracking-[-0.025em] text-[var(--text-primary)] tabular-nums"
           >
             {calendar.totalCompletions.toLocaleString(locale)}
           </p>
@@ -651,7 +651,7 @@ export function ActivityHeatmapSection({
                   : { opacity: 0, y: -4 }
               }
               transition={{ duration: 0.18, ease: APPLE_EASE }}
-              className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 sm:px-5 py-4 space-y-3"
+              className="replay-editorial-inspector rounded-[18px] px-4 sm:px-5 py-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">

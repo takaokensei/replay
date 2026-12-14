@@ -231,6 +231,95 @@ export function normalizeMalDateString(raw: string | null | undefined): string |
   return null;
 }
 
+/**
+ * Parses MyAnimeList public `load.json` finish date strings (`MM-DD-YY`, `MM-DD-YYYY`,
+ * or `YYYY-MM-DD`) and falls back to Unix `updated_at` timestamp (seconds) for
+ * completed entries when the explicit finish date is empty.
+ */
+export function parseMalPublicFinishDate(
+  finishDateString: string | null | undefined,
+  updatedAtUnix?: number | null
+): string | null {
+  if (typeof finishDateString === 'string') {
+    const trimmed = finishDateString.trim();
+    if (trimmed) {
+      const iso = normalizeMalDateString(trimmed);
+      if (iso) return iso;
+
+      const mdyMatch = /^(\d{1,2})-(\d{1,2})-(\d{2,4})$/.exec(trimmed);
+      if (mdyMatch) {
+        const month = Number(mdyMatch[1]);
+        const day = Number(mdyMatch[2]);
+        let year = Number(mdyMatch[3]);
+        if (mdyMatch[3].length === 2) {
+          year = year >= 70 ? 1900 + year : 2000 + year;
+        }
+        if (
+          year >= 1970 &&
+          year <= 2035 &&
+          month >= 1 &&
+          month <= 12 &&
+          day >= 1 &&
+          day <= 31
+        ) {
+          return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
+      }
+    }
+  }
+
+  if (
+    typeof updatedAtUnix === 'number' &&
+    Number.isFinite(updatedAtUnix) &&
+    updatedAtUnix > 946684800 // >= 2000-01-01
+  ) {
+    const d = new Date(updatedAtUnix * 1000);
+    if (!Number.isNaN(d.getTime())) {
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const day = d.getUTCDate();
+      if (y >= 2000 && y <= 2035) {
+        return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Maps MyAnimeList OAuth token exchange errors into clear, safe user-facing
+ * instructions without leaking credentials.
+ */
+export function formatMalTokenErrorMessage(
+  errorCode: string | undefined,
+  description: string | undefined,
+  redirectUri: string
+): string {
+  const code = (errorCode || '').trim().toLowerCase();
+  const desc = (description || '').trim().toLowerCase();
+  if (code === 'invalid_client' || desc.includes('client')) {
+    return 'MyAnimeList rejeitou as credenciais do app (invalid_client). Verifique MAL_CLIENT_ID em Settings > Secrets — para apps do tipo "other", deixe MAL_CLIENT_SECRET vazio; para apps do tipo "web", informe o Client Secret correspondente.';
+  }
+  if (
+    code === 'invalid_grant' ||
+    code === 'invalid_request' ||
+    desc.includes('redirect')
+  ) {
+    return `MyAnimeList rejeitou a troca de código (${code || 'redirect_uri'}). Confirme se a URL de callback ${redirectUri} está cadastrada exatamente no seu app da API do MAL.`;
+  }
+  return 'Não foi possível concluir a autenticação com o MyAnimeList. Verifique as credenciais e tente novamente.';
+}
+
+/**
+ * Formats a clear user-facing explanation when MAL's /v1/oauth2/authorize
+ * returns HTTP 401 + WWW-Authenticate: Basic (which happens when the active
+ * APP_URL callback is not listed in the MAL API app's App Redirect URL field).
+ */
+export function formatMalRedirectMismatchMessage(redirectUri: string): string {
+  return `O MyAnimeList recusou a abertura do login porque esta URL de callback ainda não está cadastrada no seu app da API: ${redirectUri} — Abra myanimelist.net/apiconfig, adicione exatamente essa URL em "App Redirect URL", salve e tente novamente.`;
+}
+
 export function mapMalV2StatusToLibrary(status: string | undefined): GameStatus {
   switch (status) {
     case 'watching':

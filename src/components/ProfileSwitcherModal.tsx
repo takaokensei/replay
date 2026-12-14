@@ -935,7 +935,7 @@ export function ProfileSwitcherModal({
                             onClick={() => triggerSelectProfile(profile.id)}
                             data-testid={`switcher-profile-${profile.id}`}
                             className={cn(
-                              'relative flex flex-col items-center gap-3 rounded-3xl p-1.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer focus-visible:outline-none',
+                              'relative flex flex-col items-center gap-3 rounded-3xl p-1.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                               isFocused ? 'scale-[1.035]' : 'hover:scale-[1.03]'
                             )}
                           >
@@ -1024,7 +1024,7 @@ export function ProfileSwitcherModal({
                             setMode('create-profile');
                           }}
                           data-testid="add-profile-button"
-                          className="group flex flex-col items-center gap-3 rounded-3xl p-1.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:scale-[1.03] cursor-pointer focus-visible:outline-none"
+                          className="group flex flex-col items-center gap-3 rounded-3xl p-1.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:scale-[1.03] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <span className="flex items-center justify-center rounded-full p-[4px]">
                             <span className="flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center rounded-full border border-dashed border-white/30 bg-white/[0.06] text-white/80 transition-colors duration-150 group-hover:border-white/60 group-hover:bg-white/[0.12] group-hover:text-white">

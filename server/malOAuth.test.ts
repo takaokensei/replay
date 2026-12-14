@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   consumeMalOAuthState,
   createMalOAuthState,
+  formatMalTokenErrorMessage,
   generateMalCodeVerifier,
   isAllowedRequestOrigin,
   mapMalV2RowToLibrary,
   normalizeMalDateString,
+  parseMalPublicFinishDate,
   renderMalOAuthCallbackHtml,
 } from './malOAuth.ts';
 
@@ -116,4 +118,48 @@ test('renderMalOAuthCallbackHtml escapes script breakouts and targets window.loc
 test('isAllowedRequestOrigin rejects missing or foreign origins', () => {
   assert.equal(isAllowedRequestOrigin(undefined), false);
   assert.equal(isAllowedRequestOrigin('https://evil.example'), false);
+});
+
+test('parseMalPublicFinishDate parses YYYY-MM-DD, MM-DD-YY, MM-DD-YYYY and Unix updated_at fallback', () => {
+  assert.equal(parseMalPublicFinishDate('2025-07-14', null), '2025-07-14');
+  assert.equal(parseMalPublicFinishDate('03-22-24', null), '2024-03-22');
+  assert.equal(parseMalPublicFinishDate('11-05-1998', null), '1998-11-05');
+  assert.equal(parseMalPublicFinishDate('08-19-96', null), '1996-08-19');
+  // Placeholder dates fall back to updated_at Unix seconds
+  assert.equal(parseMalPublicFinishDate('00-00-00', 1735689600), '2025-01-01');
+  assert.equal(parseMalPublicFinishDate(null, 1735689600), '2025-01-01');
+  // Rejects invalid dates and out-of-range timestamps
+  assert.equal(parseMalPublicFinishDate('13-40-25', null), null);
+  assert.equal(parseMalPublicFinishDate('', 0), null);
+  assert.equal(parseMalPublicFinishDate(null, null), null);
+});
+
+test('formatMalTokenErrorMessage maps invalid_client, invalid_grant and redirect mismatches clearly', () => {
+  const clientErr = formatMalTokenErrorMessage(
+    'invalid_client',
+    'Client authentication failed',
+    'https://app.example/auth/mal/callback'
+  );
+  assert.match(clientErr, /MAL_CLIENT_ID/);
+  assert.match(clientErr, /MAL_CLIENT_SECRET/);
+
+  const redirectErr = formatMalTokenErrorMessage(
+    'invalid_grant',
+    'redirect_uri mismatch',
+    'https://app.example/auth/mal/callback'
+  );
+  assert.match(redirectErr, /https:\/\/app\.example\/auth\/mal\/callback/);
+
+  const genericErr = formatMalTokenErrorMessage('server_error', 'temporary outage', '');
+  assert.match(genericErr, /MyAnimeList/);
+  assert.equal(genericErr.includes('temporary outage'), false);
+});
+
+test('formatMalRedirectMismatchMessage instructs user to register the exact callback URL in MAL apiconfig', async () => {
+  const { formatMalRedirectMismatchMessage } = await import('./malOAuth.ts');
+  const msg = formatMalRedirectMismatchMessage(
+    'https://replay-it-1054476492339.us-west1.run.app/auth/mal/callback'
+  );
+  assert.match(msg, /https:\/\/replay-it-1054476492339\.us-west1\.run\.app\/auth\/mal\/callback/);
+  assert.match(msg, /myanimelist\.net\/apiconfig/i);
 });

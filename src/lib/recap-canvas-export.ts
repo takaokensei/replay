@@ -1,3 +1,4 @@
+import { buildApiUrl } from '@/src/lib/api';
 import type { AppLocale } from '@/src/lib/i18n';
 import {
   getRecapExportDimensions,
@@ -74,13 +75,12 @@ function wrapCanvasLines(
   return lines;
 }
 
-async function loadImageSafe(url: string | null): Promise<HTMLImageElement | null> {
-  if (!url || typeof window === 'undefined') return null;
+function loadRawImage(src: string, timeoutMs = 2600): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
-    const timer = window.setTimeout(() => resolve(null), 2200);
+    const timer = window.setTimeout(() => resolve(null), timeoutMs);
     img.onload = () => {
       window.clearTimeout(timer);
       resolve(img);
@@ -89,8 +89,18 @@ async function loadImageSafe(url: string | null): Promise<HTMLImageElement | nul
       window.clearTimeout(timer);
       resolve(null);
     };
-    img.src = url;
+    img.src = src;
   });
+}
+
+async function loadImageSafe(url: string | null): Promise<HTMLImageElement | null> {
+  if (!url || typeof window === 'undefined') return null;
+  if (/^https:\/\//i.test(url)) {
+    const proxied = buildApiUrl(`/api/recap/media-proxy?url=${encodeURIComponent(url)}`);
+    const viaProxy = await loadRawImage(proxied, 3600);
+    if (viaProxy) return viaProxy;
+  }
+  return loadRawImage(url, 2200);
 }
 
 function drawCoverFallback(

@@ -164,16 +164,19 @@ export function QuickLookDialog({
         className="sm:max-w-[680px]"
       >
         {/* Lightweight Finder Quick Look Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 shrink-0">
+        <div
+          data-scrolled="true"
+          className="replay-sheet-chrome-top flex items-center justify-between gap-2 px-4 py-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="replay-glass-cluster inline-flex items-center rounded-full p-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="quick-look-prev"
                 disabled={!prevItem}
                 onClick={() => prevItem && onSelectItem(prevItem)}
                 aria-label={copy.prev}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={2} />
               </button>
@@ -183,14 +186,14 @@ export function QuickLookDialog({
                 disabled={!nextItem}
                 onClick={() => nextItem && onSelectItem(nextItem)}
                 aria-label={copy.next}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <ChevronRight className="h-4 w-4" strokeWidth={2} />
               </button>
             </div>
 
             {currentIndex >= 0 && items.length > 1 && (
-              <span className="pl-1 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+              <span className="pl-0.5 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
                 {currentIndex + 1} / {items.length}
               </span>
             )}
@@ -230,7 +233,7 @@ export function QuickLookDialog({
         <div className="grid grid-cols-1 sm:grid-cols-[192px_minmax(0,1fr)] gap-5 p-5">
           {/* Crisp Cover Poster */}
           <div className="mx-auto w-[156px] sm:w-full shrink-0">
-            <div className="relative aspect-[2/3] overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] shadow-[0_14px_34px_rgba(0,0,0,0.18)] ring-1 ring-inset ring-[var(--cover-ring)]">
+            <div className="replay-cover-frame replay-hero-poster-shadow relative aspect-[2/3] overflow-hidden rounded-[14px] bg-[var(--bg-subtle)]">
               <GameCover
                 title={item.title}
                 developer={item.developer}
@@ -271,7 +274,7 @@ export function QuickLookDialog({
               </div>
 
               {/* Status + Rating + Quick Progress Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-3">
+              <div className="replay-editorial-inspector grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-[16px] p-3.5">
                 <div className="space-y-1">
                   <label
                     htmlFor="quick-look-status-select"
@@ -288,7 +291,7 @@ export function QuickLookDialog({
                         status: e.target.value as GameStatus,
                       })
                     }
-                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                   >
                     {GAME_STATUS_LIST.map((status) => (
                       <option key={status} value={status}>
@@ -377,7 +380,7 @@ export function QuickLookDialog({
                     onClose();
                     onOpenDetail(item);
                   }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-white hover:opacity-92 active:scale-[0.98] transition-[opacity,transform] cursor-pointer"
+                  className="replay-primary-pill inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium active:scale-[0.98] transition-[background-color,transform] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span>{isAnime ? copy.watch : copy.openDetails}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />

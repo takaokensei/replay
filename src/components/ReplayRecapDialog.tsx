@@ -1,22 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   Copy,
   Download,
+  Film,
+  Image as ImageIcon,
   Loader2,
+  Maximize2,
+  Minimize2,
   Monitor,
   Moon,
   Smartphone,
   Sun,
+  Video,
   X,
 } from 'lucide-react';
 import { GameCover } from '@/src/components/GameCover';
+import { RecapFilmStage } from '@/src/components/RecapFilmStage';
 import { ReplayLogo } from '@/src/components/ReplayLogo';
+import { buildApiUrl } from '@/src/lib/api';
 import type { GameItem } from '@/src/lib/games-logic';
 import type { CompletionDateMap } from '@/src/lib/completion-dates';
 import {
-  buildReplayRecap,
   formatRecapPlainText,
   getRecapExportDimensions,
   type RecapCardFormat,
@@ -28,9 +34,26 @@ import {
   renderReplayRecapPngBlob,
   triggerBlobDownload,
 } from '@/src/lib/recap-canvas-export';
+import {
+  buildRecapStoryTimeline,
+  computeRecapExportProfile,
+  countRecapCandidateHighlights,
+  getRecapLengthOptions,
+  type RecapLengthLimit,
+  type RecapStoryMediaAsset,
+  type RecapVideoFormat,
+} from '@/src/lib/recap-story';
+import {
+  createEmptyLoadedMedia,
+  exportRecapVideoBlob,
+  preloadRecapFilmMedia,
+  type RecapFilmLoadedMedia,
+  type RecapSoundtrackMode,
+} from '@/src/lib/recap-video-renderer';
 import { useI18n } from '@/src/hooks/useI18n';
 import type { ThemeMode } from '@/src/hooks/useTheme';
 import { APPLE_EASE } from '@/src/lib/motion';
+import { computeScrollEdgeState } from '@/src/lib/sheet-chrome';
 import { cn } from '@/src/lib/utils';
 
 interface ReplayRecapDialogProps {
@@ -62,56 +85,307 @@ export function ReplayRecapDialog({
   const prefersReducedMotion = useReducedMotion();
   const currentYear = useMemo(() => new Date().getFullYear(), []);
 
+  const [studioMode, setStudioMode] = useState<'film' | 'static'>('film');
   const [period, setPeriod] = useState<RecapPeriod>(initialPeriod ?? currentYear);
   const [mediaScope, setMediaScope] = useState<RecapMediaScope>('all');
   const [cardFormat, setCardFormat] = useState<RecapCardFormat>('landscape');
   const [cardTheme, setCardTheme] = useState<RecapCardTheme>(
     appTheme === 'light' ? 'light' : 'dark'
   );
+  const [soundtrackMode, setSoundtrackMode] = useState<RecapSoundtrackMode>('auto');
+  const [highlightLimit, setHighlightLimit] = useState<RecapLengthLimit>(10);
   const [exporting, setExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportingVideo, setExportingVideo] = useState(false);
+  const [videoExportProgress, setVideoExportProgress] = useState(0);
+  const [videoExportSuccess, setVideoExportSuccess] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
+  const [assetsByItemId, setAssetsByItemId] = useState<
+    Record<number, RecapStoryMediaAsset>
+  >({});
+  const [loadedMedia, setLoadedMedia] = useState<RecapFilmLoadedMedia>(() =>
+    createEmptyLoadedMedia()
+  );
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const dialogHostRef = useRef<HTMLDivElement>(null);
+  const nativeFullscreenActiveRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const videoExportAbortRef = useRef<AbortController | null>(null);
+  const loadedMediaRef = useRef<RecapFilmLoadedMedia>(loadedMedia);
+  loadedMediaRef.current = loadedMedia;
+
+  const [scrollEdge, setScrollEdge] = useState({
+    scrolledFromTop: false,
+    hasMoreBelow: false,
+  });
+
+  const syncStageScrollEdge = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    setScrollEdge(
+      computeScrollEdgeState(el.scrollTop, el.scrollHeight, el.clientHeight)
+    );
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+    if (document.fullscreenElement) {
+      nativeFullscreenActiveRef.current = false;
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        const host = dialogHostRef.current;
+        if (host && typeof host.requestFullscreen === 'function') {
+          void host.requestFullscreen().catch(() => {
+            // Sandboxed iframes may block native Fullscreen API; full-viewport theater fallback stays active.
+          });
+        }
+      } else if (document.fullscreenElement) {
+        nativeFullscreenActiveRef.current = false;
+        void document.exitFullscreen().catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    if (!open) return;
+    const onFullscreenChange = () => {
+      const host = dialogHostRef.current;
+      if (host && document.fullscreenElement === host) {
+        nativeFullscreenActiveRef.current = true;
+      } else if (nativeFullscreenActiveRef.current) {
+        nativeFullscreenActiveRef.current = false;
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      videoExportAbortRef.current?.abort();
+      videoExportAbortRef.current = null;
+      exitFullscreen();
+      return;
+    }
     if (initialPeriod !== undefined) {
       setPeriod(initialPeriod);
     }
     setCardTheme(appTheme === 'light' ? 'light' : 'dark');
     setExportSuccess(false);
+    setVideoExportSuccess(false);
     setExportError(null);
     setCopiedSummary(false);
-  }, [open, initialPeriod, appTheme]);
+  }, [open, initialPeriod, appTheme, exitFullscreen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => syncStageScrollEdge());
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, studioMode, cardFormat, period, mediaScope, isFullscreen, syncStageScrollEdge]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (isFullscreen) {
+          exitFullscreen();
+          return;
+        }
         onOpenChange(false);
+        return;
+      }
+      if (
+        studioMode === 'static' &&
+        tag !== 'INPUT' &&
+        tag !== 'TEXTAREA' &&
+        tag !== 'SELECT' &&
+        e.key.toLowerCase() === 'f' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        toggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onOpenChange]);
+  }, [open, isFullscreen, studioMode, exitFullscreen, toggleFullscreen, onOpenChange]);
 
-  const recap = useMemo(
+  const totalCandidateCount = useMemo(
     () =>
-      buildReplayRecap(allItems, {
+      countRecapCandidateHighlights(allItems, {
         period,
         mediaScope,
         completionDates,
-        locale,
-        translateGenre,
-      }),
-    [allItems, period, mediaScope, completionDates, locale, translateGenre]
+      }).totalAvailable,
+    [allItems, period, mediaScope, completionDates]
   );
 
-  const exportDims = useMemo(
-    () => getRecapExportDimensions(cardFormat),
-    [cardFormat]
+  const lengthOptions = useMemo(
+    () => getRecapLengthOptions(totalCandidateCount),
+    [totalCandidateCount]
   );
+
+  // If the current numeric preset exceeds available titles in this period/scope, snap to 'all'
+  const effectiveHighlightLimit: RecapLengthLimit = useMemo(() => {
+    if (highlightLimit === 'all') return 'all';
+    if (lengthOptions.includes(highlightLimit)) return highlightLimit;
+    return 'all';
+  }, [highlightLimit, lengthOptions]);
+
+  const timeline = useMemo(
+    () =>
+      buildRecapStoryTimeline(allItems, {
+        period,
+        mediaScope,
+        completionDates,
+        profileName,
+        locale,
+        translateGenre,
+        maxHighlights: effectiveHighlightLimit,
+      }),
+    [
+      allItems,
+      period,
+      mediaScope,
+      completionDates,
+      profileName,
+      locale,
+      translateGenre,
+      effectiveHighlightLimit,
+    ]
+  );
+
+  const recap = timeline.recap;
+  const videoFormat: RecapVideoFormat =
+    cardFormat === 'poster' ? 'vertical' : 'landscape';
+
+  const exportDims = useMemo(() => {
+    if (studioMode === 'film') {
+      const profile = computeRecapExportProfile(timeline.totalDurationMs, videoFormat);
+      return { width: profile.width, height: profile.height, fps: profile.fps };
+    }
+    const pngDims = getRecapExportDimensions(cardFormat);
+    return { ...pngDims, fps: 24 };
+  }, [studioMode, timeline.totalDurationMs, videoFormat, cardFormat]);
+
+  // Progressively enrich highlights with MAL OP/ED themes, multi-source 30s audio previews, and AniList banners
+  useEffect(() => {
+    if (!open || timeline.highlights.length === 0) return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    const runEnrichment = async () => {
+      // Immediately preload local/existing covers so frame 0 is crisp with zero blank wait
+      const quickCovers = await preloadRecapFilmMedia(timeline, assetsByItemId, {
+        existing: loadedMediaRef.current,
+        decodeAudio: false,
+        signal: controller.signal,
+      });
+      if (active && !controller.signal.aborted) {
+        setLoadedMedia(quickCovers);
+      }
+
+      const missingHighlights = timeline.highlights.filter(
+        (h) => !assetsByItemId[h.itemId]
+      );
+      if (missingHighlights.length === 0) {
+        const hydrated = await preloadRecapFilmMedia(timeline, assetsByItemId, {
+          existing: quickCovers,
+          decodeAudio: true,
+          signal: controller.signal,
+        });
+        if (active && !controller.signal.aborted) {
+          setLoadedMedia(hydrated);
+        }
+        return;
+      }
+
+      // Split into fast priority batch (first 8 items) + background batches of 20
+      const batches: typeof missingHighlights[] = [];
+      batches.push(missingHighlights.slice(0, 8));
+      for (let i = 8; i < missingHighlights.length; i += 20) {
+        batches.push(missingHighlights.slice(i, i + 20));
+      }
+
+      setMediaLoading(true);
+      let mergedAssets: Record<number, RecapStoryMediaAsset> = { ...assetsByItemId };
+      let currentLoaded = quickCovers;
+
+      try {
+        for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+          const batch = batches[bIdx];
+          if (!active || controller.signal.aborted || batch.length === 0) break;
+
+          const res = await fetch(buildApiUrl('/api/recap/story-media'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              items: batch.map((h) => ({
+                itemId: h.itemId,
+                malId: h.malId,
+                title: h.title,
+                mediaType: h.mediaType,
+                coverUrl: h.coverUrl,
+              })),
+            }),
+            signal: controller.signal,
+          });
+
+          if (res.ok) {
+            const data = (await res.json()) as {
+              assets?: Record<number, RecapStoryMediaAsset>;
+            };
+            if (data.assets && typeof data.assets === 'object') {
+              mergedAssets = { ...mergedAssets, ...data.assets };
+              if (active) setAssetsByItemId(mergedAssets);
+            }
+          }
+
+          // Hydrate images & decode audio for everything fetched so far
+          currentLoaded = await preloadRecapFilmMedia(timeline, mergedAssets, {
+            existing: currentLoaded,
+            decodeAudio: true,
+            signal: controller.signal,
+          });
+          if (active && !controller.signal.aborted) {
+            setLoadedMedia(currentLoaded);
+          }
+
+          // Clear primary loading indicator right after first batch so user sees audio ready immediately
+          if (bIdx === 0 && active) {
+            setMediaLoading(false);
+          }
+        }
+      } catch {
+        // Offline or cancelled — film continues smoothly with already-hydrated media
+      } finally {
+        if (active) setMediaLoading(false);
+      }
+    };
+
+    void runEnrichment();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, timeline]);
 
   const monthInitials = useMemo(() => {
     const fmt = new Intl.DateTimeFormat(locale, {
@@ -128,11 +402,15 @@ export function ReplayRecapDialog({
       return {
         dialogTitle: 'REPLAY Recap',
         close: 'Close REPLAY Recap',
+        filmMode: 'Film',
+        staticMode: 'Static card',
         allTime: 'All-Time',
         allMedia: 'All',
         games: 'Games',
         anime: 'Anime',
+        titlesShort: 'titles',
         posterLabel: 'Poster 4:5',
+        verticalVideoLabel: 'Stories 9:16',
         landscapeLabel: 'Wide 16:9',
         darkFinish: 'Dark',
         lightFinish: 'Light',
@@ -149,21 +427,33 @@ export function ReplayRecapDialog({
         exportPng: 'Export HD PNG',
         exporting: 'Rendering HD PNG…',
         exported: 'HD PNG saved',
+        exportVideo: 'Download HD Video',
+        exportingVideo: 'Rendering Video…',
+        exportedVideo: 'HD video saved',
+        cancelExport: 'Cancel',
+        viewStaticCard: 'Static card',
         copySummary: 'Copy summary',
         copied: 'Summary copied',
         exportFailed: 'Could not generate PNG image in this browser.',
+        videoExportFailed: 'Could not record HD video in this browser.',
         noTitlesYet: 'Log sessions or complete titles to showcase your top highlights here.',
+        enterFullscreen: 'Expand fullscreen (F)',
+        exitFullscreen: 'Exit fullscreen (Esc)',
       };
     }
     if (locale === 'ja') {
       return {
         dialogTitle: 'REPLAY Recap',
         close: 'REPLAY Recapを閉じる',
+        filmMode: 'ムービー',
+        staticMode: '静止カード',
         allTime: '全期間',
         allMedia: 'すべて',
         games: 'ゲーム',
         anime: 'アニメ',
+        titlesShort: '作品',
         posterLabel: 'ポスター 4:5',
+        verticalVideoLabel: '縦型 9:16',
         landscapeLabel: 'ワイド 16:9',
         darkFinish: 'ダーク',
         lightFinish: 'ライト',
@@ -180,20 +470,32 @@ export function ReplayRecapDialog({
         exportPng: '高画質PNGを保存',
         exporting: 'PNGを生成中…',
         exported: '高画質PNGを保存しました',
+        exportVideo: 'HD動画をダウンロード',
+        exportingVideo: '動画を書き出し中…',
+        exportedVideo: 'HD動画を保存しました',
+        cancelExport: 'キャンセル',
+        viewStaticCard: '静止カード',
         copySummary: '要約をコピー',
         copied: 'コピーしました',
         exportFailed: 'PNG画像の生成に失敗しました。',
+        videoExportFailed: 'このブラウザではHD動画の書き出しに対応していません。',
         noTitlesYet: 'セッションや完了作品を記録すると、ここにベスト作品が表示されます。',
+        enterFullscreen: 'フルスクリーン表示 (F)',
+        exitFullscreen: 'フルスクリーン終了 (Esc)',
       };
     }
     return {
       dialogTitle: 'REPLAY Recap',
       close: 'Fechar REPLAY Recap',
+      filmMode: 'Filme',
+      staticMode: 'Cartão estático',
       allTime: 'Geral',
       allMedia: 'Todos',
       games: 'Jogos',
       anime: 'Animes',
+      titlesShort: 'títulos',
       posterLabel: 'Poster 4:5',
+      verticalVideoLabel: 'Stories 9:16',
       landscapeLabel: 'Widescreen 16:9',
       darkFinish: 'Escuro',
       lightFinish: 'Claro',
@@ -210,10 +512,18 @@ export function ReplayRecapDialog({
       exportPng: 'Exportar PNG HD',
       exporting: 'Renderizando PNG HD…',
       exported: 'Imagem HD salva',
+      exportVideo: 'Baixar Vídeo HD',
+      exportingVideo: 'Renderizando Vídeo…',
+      exportedVideo: 'Vídeo HD salvo',
+      cancelExport: 'Cancelar',
+      viewStaticCard: 'Cartão estático',
       copySummary: 'Copiar resumo',
       copied: 'Resumo copiado',
       exportFailed: 'Não foi possível gerar a imagem PNG neste navegador.',
+      videoExportFailed: 'Não foi possível gravar o vídeo HD neste navegador.',
       noTitlesYet: 'Registre sessões ou conclua títulos para destacar suas obras favoritas aqui.',
+      enterFullscreen: 'Expandir tela cheia (F)',
+      exitFullscreen: 'Sair da tela cheia (Esc)',
     };
   }, [locale]);
 
@@ -242,6 +552,61 @@ export function ReplayRecapDialog({
     }
   };
 
+  const handleExportVideo = async () => {
+    if (exportingVideo) return;
+    const controller = new AbortController();
+    videoExportAbortRef.current = controller;
+    setExportingVideo(true);
+    setVideoExportProgress(0);
+    setExportError(null);
+    setVideoExportSuccess(false);
+
+    try {
+      // Ensure latest images & decoded OP/ED buffers are ready before recording
+      const readyMedia = await preloadRecapFilmMedia(timeline, assetsByItemId, {
+        existing: loadedMediaRef.current,
+        decodeAudio: true,
+        signal: controller.signal,
+      });
+      setLoadedMedia(readyMedia);
+
+      const { blob, extension } = await exportRecapVideoBlob({
+        timeline,
+        assetsByItemId,
+        loadedMedia: readyMedia,
+        format: videoFormat,
+        cardTheme,
+        soundtrackMode,
+        locale,
+        reducedMotion: Boolean(prefersReducedMotion),
+        includeAudio: true,
+        signal: controller.signal,
+        onProgress: (p) => setVideoExportProgress(p),
+      });
+
+      const slugPeriod = period === 'all' ? 'all-time' : String(period);
+      const slugFormat = videoFormat === 'vertical' ? '9x16' : '16x9';
+      triggerBlobDownload(
+        blob,
+        `replay-recap-${slugPeriod}-${slugFormat}.${extension}`
+      );
+      setVideoExportSuccess(true);
+      window.setTimeout(() => setVideoExportSuccess(false), 3600);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setExportError(copy.videoExportFailed);
+      }
+    } finally {
+      videoExportAbortRef.current = null;
+      setExportingVideo(false);
+      setVideoExportProgress(0);
+    }
+  };
+
+  const handleCancelVideoExport = () => {
+    videoExportAbortRef.current?.abort();
+  };
+
   const handleCopySummary = async () => {
     const text = formatRecapPlainText(recap, profileName, locale);
     try {
@@ -257,8 +622,11 @@ export function ReplayRecapDialog({
 
   const isCardDark = cardTheme === 'dark';
 
-  const primaryMetricValue =
-    recap.totalHours > 0
+  const preferAnimeEpisodes =
+    mediaScope === 'anime' && recap.episodesWatched > 0 && recap.totalHours < 10;
+  const primaryMetricValue = preferAnimeEpisodes
+    ? `${recap.episodesWatched.toLocaleString(locale)} ep`
+    : recap.totalHours > 0
       ? `${recap.totalHours.toLocaleString(locale)} ${t.sidebar.hoursShort}`
       : recap.episodesWatched > 0
         ? `${recap.episodesWatched.toLocaleString(locale)} ep`
@@ -308,15 +676,22 @@ export function ReplayRecapDialog({
       ? recap.topTitles.slice(0, 4)
       : recap.topTitles.slice(0, 3);
 
+  const isFilmFullscreen = isFullscreen && studioMode === 'film';
+
   return (
     <AnimatePresence>
       {open && (
         <div
+          ref={dialogHostRef}
           role="dialog"
           aria-modal="true"
           aria-label={copy.dialogTitle}
           data-testid="replay-recap-dialog"
-          className="fixed inset-0 z-[92] flex items-end sm:items-center justify-center sm:p-5"
+          data-fullscreen={isFullscreen ? 'true' : 'false'}
+          className={cn(
+            'fixed inset-0 z-[92] flex justify-center',
+            isFullscreen ? 'items-stretch p-0' : 'items-end sm:items-center sm:p-4'
+          )}
         >
           {/* Dimmed backdrop */}
           <motion.div
@@ -324,11 +699,11 @@ export function ReplayRecapDialog({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
-            onClick={() => onOpenChange(false)}
-            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
+            onClick={() => (isFullscreen ? exitFullscreen() : onOpenChange(false))}
+            className="fixed inset-0 bg-black/42 dark:bg-black/66 backdrop-blur-[6px]"
           />
 
-          {/* macOS Sheet Surface */}
+          {/* macOS Sheet Surface (expands cleanly into edge-to-edge Fullscreen/Theater view) */}
           <motion.div
             initial={
               prefersReducedMotion
@@ -342,39 +717,114 @@ export function ReplayRecapDialog({
                 : { opacity: 0, y: 12, scale: 0.99 }
             }
             transition={{ duration: prefersReducedMotion ? 0.1 : 0.2, ease: APPLE_EASE }}
-            className="relative z-10 flex max-h-[92dvh] w-full sm:max-w-[980px] flex-col overflow-hidden rounded-t-[26px] sm:rounded-[24px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[0_32px_90px_rgba(0,0,0,0.42)]"
+            className={cn(
+              'relative z-10 flex w-full flex-col overflow-hidden',
+              isFilmFullscreen
+                ? cn(
+                    'h-full max-h-none max-w-none rounded-none border-0 shadow-none',
+                    isCardDark ? 'bg-[#0B0B0D]' : 'bg-[#ECECF0]'
+                  )
+                : isFullscreen
+                  ? 'replay-tahoe-sheet h-full max-h-none max-w-none rounded-none'
+                  : 'replay-tahoe-sheet max-h-[94dvh] sm:max-w-[min(1200px,95vw)] rounded-t-[26px] sm:rounded-[22px]'
+            )}
           >
-            {/* Top Sheet Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 sm:px-6 py-3.5 shrink-0">
+            {/* Top Sheet Header (hidden in Theater Film Fullscreen for pure cinema focus) */}
+            {!isFilmFullscreen && (
+            <div
+              data-scrolled={scrollEdge.scrolledFromTop ? 'true' : 'false'}
+              className="replay-sheet-chrome-top flex items-center justify-between gap-3 px-4 sm:px-6 py-3 shrink-0"
+            >
               <div className="flex items-center gap-2.5 min-w-0">
                 <ReplayLogo className="h-5 w-5 shrink-0 text-[var(--accent)]" />
                 <h2 className="apple-display truncate text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                   {copy.dialogTitle}
                 </h2>
-                <span className="hidden sm:inline text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
-                  {exportDims.width} × {exportDims.height} PNG
+                <span className="hidden md:inline text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+                  {exportDims.width} × {exportDims.height}{' '}
+                  {studioMode === 'film' ? 'HD' : 'PNG'}
                 </span>
               </div>
 
-              <button
-                type="button"
-                data-testid="recap-close-button"
-                onClick={() => onOpenChange(false)}
-                aria-label={copy.close}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
-              >
-                <X className="h-4 w-4" strokeWidth={2} />
-              </button>
+              <div className="flex items-center gap-2">
+                {/* Primary Studio Mode Switcher: Film vs Static Card */}
+                <div
+                  role="tablist"
+                  aria-label="Recap studio mode"
+                  className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="recap-mode-film"
+                    aria-selected={studioMode === 'film'}
+                    onClick={() => setStudioMode('film')}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer',
+                      studioMode === 'film'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.14)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    <Film className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>{copy.filmMode}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="recap-mode-static"
+                    aria-selected={studioMode === 'static'}
+                    onClick={() => setStudioMode('static')}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer',
+                      studioMode === 'static'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.14)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>{copy.staticMode}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="recap-fullscreen-button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? copy.exitFullscreen : copy.enterFullscreen}
+                  title={isFullscreen ? copy.exitFullscreen : copy.enterFullscreen}
+                  aria-pressed={isFullscreen}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-4 w-4" strokeWidth={2} />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" strokeWidth={2} />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="recap-close-button"
+                  onClick={() => onOpenChange(false)}
+                  aria-label={copy.close}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
             </div>
+            )}
 
             {/* Studio Control Bar (Period + Media + Format + Finish) */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 sm:px-6 py-2.5 shrink-0">
+            {!isFilmFullscreen && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 sm:px-6 py-2.5 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 {/* Period Switcher */}
                 <div
                   role="group"
                   aria-label="Recap period"
-                  className="inline-flex items-center rounded-[10px] bg-black/[0.06] dark:bg-white/[0.08] p-0.5"
+                  className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
                 >
                   {recap.availableYears.slice(0, 4).map((yr) => {
                     const active = period === yr;
@@ -416,7 +866,7 @@ export function ReplayRecapDialog({
                 <div
                   role="group"
                   aria-label="Media scope"
-                  className="inline-flex items-center rounded-[10px] bg-black/[0.06] dark:bg-white/[0.08] p-0.5"
+                  className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
                 >
                   {(
                     [
@@ -445,6 +895,44 @@ export function ReplayRecapDialog({
                     );
                   })}
                 </div>
+
+                {/* Variable Recap Length (adaptive presets + full period count) */}
+                {studioMode === 'film' && totalCandidateCount > 0 && (
+                  <div
+                    role="group"
+                    aria-label="Recap highlight count"
+                    className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
+                  >
+                    {lengthOptions.map((opt) => {
+                      const active = effectiveHighlightLimit === opt;
+                      const isAll = opt === 'all';
+                      const label = isAll
+                        ? locale === 'en'
+                          ? `All (${totalCandidateCount})`
+                          : locale === 'ja'
+                            ? `全${totalCandidateCount}作`
+                            : `Todos (${totalCandidateCount})`
+                        : String(opt);
+                      return (
+                        <button
+                          key={String(opt)}
+                          type="button"
+                          data-testid={`recap-length-${opt}`}
+                          aria-pressed={active}
+                          onClick={() => setHighlightLimit(opt)}
+                          className={cn(
+                            'h-7 rounded-[8px] px-2.5 text-[12px] font-medium tabular-nums whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer',
+                            active
+                              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.14)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Format & Surface Theme Toggles */}
@@ -452,7 +940,7 @@ export function ReplayRecapDialog({
                 <div
                   role="group"
                   aria-label="Export aspect ratio"
-                  className="inline-flex items-center rounded-[10px] bg-black/[0.06] dark:bg-white/[0.08] p-0.5"
+                  className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
                 >
                   <button
                     type="button"
@@ -482,14 +970,18 @@ export function ReplayRecapDialog({
                     )}
                   >
                     <Smartphone className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>{copy.posterLabel}</span>
+                    <span>
+                      {studioMode === 'film'
+                        ? copy.verticalVideoLabel
+                        : copy.posterLabel}
+                    </span>
                   </button>
                 </div>
 
                 <div
                   role="group"
                   aria-label="Card surface finish"
-                  className="inline-flex items-center rounded-[10px] bg-black/[0.06] dark:bg-white/[0.08] p-0.5"
+                  className="inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)]/90 ring-1 ring-inset ring-[var(--border-hairline)] p-0.5"
                 >
                   <button
                     type="button"
@@ -524,9 +1016,44 @@ export function ReplayRecapDialog({
                 </div>
               </div>
             </div>
+            )}
 
-            {/* Live Editorial Preview Stage */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 flex items-start justify-center bg-[#EFEFF4] dark:bg-[#141416]">
+            {/* Live Editorial Preview Stage (Film Player OR Static Card) */}
+            <div
+              ref={stageRef}
+              onScroll={syncStageScrollEdge}
+              className={cn(
+                'flex-1 flex justify-center',
+                isFilmFullscreen
+                  ? 'overflow-hidden items-center p-3 sm:p-5 bg-transparent'
+                  : 'overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 items-start bg-[var(--bg-inset)]'
+              )}
+            >
+              {studioMode === 'film' ? (
+                <RecapFilmStage
+                  timeline={timeline}
+                  assetsByItemId={assetsByItemId}
+                  loadedMedia={loadedMedia}
+                  mediaLoading={mediaLoading}
+                  videoFormat={videoFormat}
+                  cardTheme={cardTheme}
+                  soundtrackMode={soundtrackMode}
+                  onSoundtrackModeChange={setSoundtrackMode}
+                  locale={locale}
+                  reducedMotion={Boolean(prefersReducedMotion)}
+                  isExportingVideo={exportingVideo}
+                  exportProgress={videoExportProgress}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={toggleFullscreen}
+                  onToggleCardTheme={() =>
+                    setCardTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+                  }
+                  onSwitchToStaticCard={() => {
+                    exitFullscreen();
+                    setStudioMode('static');
+                  }}
+                />
+              ) : (
               <div
                 data-testid="recap-preview-card"
                 data-format={cardFormat}
@@ -534,8 +1061,12 @@ export function ReplayRecapDialog({
                 className={cn(
                   'w-full rounded-[22px] border transition-[background-color,border-color,color,max-width] duration-200 shadow-[0_20px_54px_rgba(0,0,0,0.18)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.48)]',
                   cardFormat === 'poster'
-                    ? 'max-w-[490px] p-4 sm:p-5'
-                    : 'max-w-[880px] p-5 sm:p-7',
+                    ? isFullscreen
+                      ? 'max-w-[580px] p-5 sm:p-6 my-auto'
+                      : 'max-w-[520px] p-4 sm:p-5'
+                    : isFullscreen
+                      ? 'max-w-[1120px] p-6 sm:p-8 my-auto'
+                      : 'max-w-[1000px] p-5 sm:p-7',
                   isCardDark
                     ? 'border-white/[0.11] bg-[#1C1C1F] text-[#F5F5F7]'
                     : 'border-black/[0.09] bg-white text-[#1D1D1F]'
@@ -801,13 +1332,26 @@ export function ReplayRecapDialog({
                   </span>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Bottom Action Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 sm:px-6 py-3.5 shrink-0">
+            {!isFilmFullscreen && (
+            <div
+              data-scrolled={scrollEdge.hasMoreBelow ? 'true' : 'false'}
+              className="replay-sheet-chrome-bottom flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 shrink-0"
+            >
               <div className="min-h-[20px] text-[12.5px]">
                 {exportError ? (
                   <span className="text-red-500 font-medium">{exportError}</span>
+                ) : videoExportSuccess ? (
+                  <span
+                    data-testid="recap-video-export-success"
+                    className="inline-flex items-center gap-1.5 font-medium text-[var(--accent)]"
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    <span>{copy.exportedVideo}</span>
+                  </span>
                 ) : exportSuccess ? (
                   <span
                     data-testid="recap-export-success"
@@ -824,6 +1368,13 @@ export function ReplayRecapDialog({
                     <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
                     <span>{copy.copied}</span>
                   </span>
+                ) : studioMode === 'film' ? (
+                  <span className="text-[var(--text-tertiary)] tabular-nums">
+                    {exportDims.width} × {exportDims.height} · {exportDims.fps} fps
+                    {loadedMedia.audioBuffersByUrl.size > 0
+                      ? ` · ${loadedMedia.audioBuffersByUrl.size} OP/ED`
+                      : ''}
+                  </span>
                 ) : (
                   <span className="text-[var(--text-tertiary)] tabular-nums">
                     {exportDims.width} × {exportDims.height} px · PNG
@@ -831,37 +1382,82 @@ export function ReplayRecapDialog({
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  data-testid="recap-copy-summary-button"
-                  onClick={() => void handleCopySummary()}
-                  className="inline-flex h-9.5 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                >
-                  {copiedSummary ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2.2} />
+              {studioMode === 'film' ? (
+                <div className="flex items-center gap-2.5">
+                  {exportingVideo ? (
+                    <button
+                      type="button"
+                      data-testid="recap-cancel-video-button"
+                      onClick={handleCancelVideoExport}
+                      className="inline-flex h-9.5 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <span>{copy.cancelExport}</span>
+                    </button>
                   ) : (
-                    <Copy className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={2} />
+                    <button
+                      type="button"
+                      data-testid="recap-footer-static-button"
+                      onClick={() => setStudioMode('static')}
+                      className="inline-flex h-9.5 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={2} />
+                      <span>{copy.viewStaticCard}</span>
+                    </button>
                   )}
-                  <span>{copiedSummary ? copy.copied : copy.copySummary}</span>
-                </button>
 
-                <button
-                  type="button"
-                  data-testid="recap-export-png-button"
-                  disabled={exporting}
-                  onClick={() => void handleExportPng()}
-                  className="replay-primary-pill inline-flex h-9.5 items-center gap-2 rounded-full px-5 text-[13px] font-semibold active:scale-[0.98] disabled:opacity-60 transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" strokeWidth={2} />
-                  )}
-                  <span>{exporting ? copy.exporting : copy.exportPng}</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    data-testid="recap-export-video-button"
+                    disabled={exportingVideo}
+                    onClick={() => void handleExportVideo()}
+                    className="replay-primary-pill inline-flex h-9.5 items-center gap-2 rounded-full px-5 text-[13px] font-semibold active:scale-[0.98] disabled:opacity-60 transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]"
+                  >
+                    {exportingVideo ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Video className="h-4 w-4" strokeWidth={2} />
+                    )}
+                    <span>
+                      {exportingVideo
+                        ? `${copy.exportingVideo} ${Math.round(videoExportProgress * 100)}%`
+                        : copy.exportVideo}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="recap-copy-summary-button"
+                    onClick={() => void handleCopySummary()}
+                    className="inline-flex h-9.5 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    {copiedSummary ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2.2} />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={2} />
+                    )}
+                    <span>{copiedSummary ? copy.copied : copy.copySummary}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="recap-export-png-button"
+                    disabled={exporting}
+                    onClick={() => void handleExportPng()}
+                    className="replay-primary-pill inline-flex h-9.5 items-center gap-2 rounded-full px-5 text-[13px] font-semibold active:scale-[0.98] disabled:opacity-60 transition-[background-color,transform] duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" strokeWidth={2} />
+                    )}
+                    <span>{exporting ? copy.exporting : copy.exportPng}</span>
+                  </button>
+                </div>
+              )}
             </div>
+            )}
           </motion.div>
         </div>
       )}

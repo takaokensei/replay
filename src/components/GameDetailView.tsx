@@ -95,7 +95,6 @@ import {
 import {
   buildSteamHeroUrl,
   extractSteamAppId,
-  formatMalScore,
   GAME_STATUS_LIST,
   getItemMediaType,
   STATUS_META,
@@ -107,6 +106,12 @@ import {
   type GameSession,
   type GameStatus,
 } from '@/src/lib/games-logic';
+import {
+  buildDetailKickerSegments,
+  isWideHeroBackdrop,
+  resolveHeroBackdropCandidates,
+  stepGalleryIndex,
+} from '@/src/lib/detail-stage';
 import {
   APPLE_EASE,
   APPLE_SPRING_SNAPPY,
@@ -496,11 +501,9 @@ export function GameDetailView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxIndex(null);
       if (e.key === 'ArrowRight')
-        setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % total));
+        setLightboxIndex((prev) => stepGalleryIndex(prev, 1, total));
       if (e.key === 'ArrowLeft')
-        setLightboxIndex((prev) =>
-          prev === null ? null : (prev - 1 + total) % total
-        );
+        setLightboxIndex((prev) => stepGalleryIndex(prev, -1, total));
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -601,56 +604,37 @@ export function GameDetailView({
     steamDetails,
   ]);
 
-  const heroCandidates = useMemo(() => {
-    const list: string[] = [];
-    const pushUnique = (url?: string | null) => {
-      if (!url) return;
-      const trimmed = url.trim();
-      if (!trimmed || list.includes(trimmed)) return;
-      list.push(trimmed);
-    };
-
-    if (selectedWallpaperUrl) {
-      pushUnique(selectedWallpaperUrl);
-    }
-
-    if (isAnime) {
-      pushUnique(animeDetails?.bannerUrl);
-      for (const wp of animeDetails?.wallpapers ?? []) {
-        if (wp.aspect !== 'portrait') {
-          pushUnique(wp.url);
-        }
-      }
-      if (
-        game.coverUrl &&
-        (game.coverUrl.startsWith('https://') ||
-          game.coverUrl.startsWith('http://'))
-      ) {
-        pushUnique(game.coverUrl);
-      }
-      return list;
-    }
-
-    if (directAppId) pushUnique(buildSteamHeroUrl(directAppId));
-    pushUnique(steamDetails?.heroUrl);
-    pushUnique(steamDetails?.screenshots?.[0]?.full);
-    pushUnique(steamDetails?.backgroundUrl);
-    return list;
-  }, [
-    selectedWallpaperUrl,
-    animeDetails?.bannerUrl,
-    animeDetails?.wallpapers,
-    directAppId,
-    game.coverUrl,
-    isAnime,
-    steamDetails,
-  ]);
+  const heroCandidates = useMemo(
+    () =>
+      resolveHeroBackdropCandidates({
+        selectedWallpaperUrl,
+        isAnime,
+        animeBannerUrl: animeDetails?.bannerUrl,
+        animeWallpapers: animeDetails?.wallpapers,
+        coverUrl: game.coverUrl,
+        directSteamAppId: directAppId,
+        steamHeroUrl: steamDetails?.heroUrl,
+        steamFirstScreenshotUrl: steamDetails?.screenshots?.[0]?.full,
+        steamBackgroundUrl: steamDetails?.backgroundUrl,
+      }),
+    [
+      selectedWallpaperUrl,
+      animeDetails?.bannerUrl,
+      animeDetails?.wallpapers,
+      directAppId,
+      game.coverUrl,
+      isAnime,
+      steamDetails,
+    ]
+  );
 
   const activeHeroUrl = heroCandidates[heroSrcIndex] ?? null;
-  const usingWideBanner =
-    !isAnime ||
-    Boolean(selectedWallpaperUrl && activeHeroUrl === selectedWallpaperUrl) ||
-    Boolean(activeHeroUrl && activeHeroUrl !== game.coverUrl);
+  const usingWideBanner = isWideHeroBackdrop({
+    isAnime,
+    activeHeroUrl,
+    selectedWallpaperUrl,
+    coverUrl: game.coverUrl,
+  });
 
   const resolvedDeveloper =
     isAnime &&
@@ -662,6 +646,24 @@ export function GameDetailView({
     isAnime && animeDetails?.releaseYear ? animeDetails.releaseYear : game.releaseYear;
   const resolvedSummary =
     game.summary || (isAnime ? animeDetails?.summary : steamDetails?.summary) || '';
+
+  const kickerSegments = useMemo(
+    () =>
+      buildDetailKickerSegments({
+        developer: resolvedDeveloper,
+        releaseYear: resolvedYear,
+        isAnime,
+        metacriticScore: steamDetails?.metacriticScore,
+        malScore: animeDetails?.malScore,
+      }),
+    [
+      resolvedDeveloper,
+      resolvedYear,
+      isAnime,
+      steamDetails?.metacriticScore,
+      animeDetails?.malScore,
+    ]
+  );
 
   useLayoutEffect(() => {
     if (!activeHeroUrl) {
@@ -820,17 +822,17 @@ export function GameDetailView({
       transition={{ duration: 0.16, ease: APPLE_EASE }}
       className="relative w-full pb-28 lg:pb-20"
     >
-      {/* Full-bleed Atmospheric Hero Backdrop with non-repeating alpha mask + 16px bottom clearance (zero 1px seam at any fractional DPR) */}
-      <div className="relative h-[284px] sm:h-[364px] w-full overflow-hidden">
+      {/* Full-bleed Apple TV+ Atmospheric Hero Stage with multi-stage seamless optical dissolve */}
+      <div className="relative h-[300px] sm:h-[396px] lg:h-[430px] w-full overflow-hidden">
         {activeHeroUrl && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 bottom-4 overflow-hidden"
             style={{
               maskImage:
-                'linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, 0.42) 62%, transparent 86%, transparent 100%)',
+                'linear-gradient(to bottom, #000 0%, #000 34%, rgba(0, 0, 0, 0.56) 60%, rgba(0, 0, 0, 0.14) 80%, transparent 94%, transparent 100%)',
               WebkitMaskImage:
-                'linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, 0.42) 62%, transparent 86%, transparent 100%)',
+                'linear-gradient(to bottom, #000 0%, #000 34%, rgba(0, 0, 0, 0.56) 60%, rgba(0, 0, 0, 0.14) 80%, transparent 94%, transparent 100%)',
               maskRepeat: 'no-repeat',
               WebkitMaskRepeat: 'no-repeat',
               maskSize: '100% 100%',
@@ -852,41 +854,42 @@ export function GameDetailView({
                 setHeroSrcIndex((idx) => idx + 1);
               }}
               className={cn(
-                'h-full w-full object-cover object-center transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                usingWideBanner ? 'scale-[1.01]' : 'scale-105 blur-md',
+                'h-full w-full object-cover object-center transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                usingWideBanner ? 'scale-[1.015]' : 'scale-105 blur-md',
                 heroLoaded
                   ? usingWideBanner
-                    ? 'opacity-62 dark:opacity-62'
-                    : 'opacity-26 dark:opacity-32'
+                    ? 'opacity-52 dark:opacity-70'
+                    : 'opacity-26 dark:opacity-34'
                   : 'opacity-0'
               )}
             />
           </div>
         )}
-        {/* Subtle top vignette for floating toolbar capsule + Light Mode title legibility veil */}
+        {/* Measured top vignette behind floating Tahoe toolbar capsules */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[40%]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[36%]"
           style={{
             background:
-              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 22%, transparent) 0%, transparent 100%)',
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 26%, transparent) 0%, transparent 100%)',
           }}
         />
+        {/* Multi-stage bottom dissolve into the neutral editorial canvas (zero 1px seam at any DPR) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 -bottom-0.5 h-[56%]"
+          className="pointer-events-none absolute inset-x-0 -bottom-0.5 h-[62%]"
           style={{
             background:
-              'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg-canvas) 54%, transparent) 52%, var(--bg-canvas) 92%, var(--bg-canvas) 100%)',
+              'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg-canvas) 32%, transparent) 34%, color-mix(in srgb, var(--bg-canvas) 78%, transparent) 68%, var(--bg-canvas) 94%, var(--bg-canvas) 100%)',
           }}
         />
       </div>
 
-      {/* Main Content Container overlapping the hero dissolve cleanly */}
-      <div className="relative z-10 mx-auto w-full max-w-[1060px] -mt-[142px] sm:-mt-[190px] px-4 sm:px-8 space-y-8 sm:space-y-10">
-        {/* Top Hero Split: Shared-Element Artwork + Core Identity */}
-        <div className="grid grid-cols-1 md:grid-cols-[232px_1fr] gap-6 md:gap-7 lg:gap-11 items-start">
-          <div className="mx-auto w-full max-w-[178px] sm:max-w-[232px] md:mx-0 space-y-3.5">
+      {/* Main Content Container rising effortlessly out of the hero dissolve */}
+      <div className="relative z-10 mx-auto w-full max-w-[1120px] -mt-[144px] sm:-mt-[198px] lg:-mt-[218px] px-4 sm:px-8 lg:px-10 space-y-10 sm:space-y-12">
+        {/* Top Hero Lockup: Crisp Unblurred Artwork + Editorial Identity + Primary CTA & Liquid Glass Cluster */}
+        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[246px_1fr] gap-6 md:gap-9 lg:gap-12 items-start">
+          <div className="mx-auto w-full max-w-[184px] sm:max-w-[220px] lg:max-w-[246px] md:mx-0">
             <ContextMenu>
               <ContextMenuTrigger asChild>
                 <div className="rounded-[18px]">
@@ -896,7 +899,7 @@ export function GameDetailView({
                     releaseYear={game.releaseYear}
                     coverUrl={game.coverUrl}
                     accentTone={game.accentTone}
-                    className="rounded-[18px] shadow-[0_24px_54px_-12px_rgba(0,0,0,0.28),0_8px_20px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.72)]"
+                    className="replay-hero-poster-shadow rounded-[18px]"
                   />
                 </div>
               </ContextMenuTrigger>
@@ -1001,52 +1004,32 @@ export function GameDetailView({
             </ContextMenu>
           </div>
 
-          <div className="min-w-0 md:pt-12 space-y-6">
+          <div className="min-w-0 md:pt-12 lg:pt-16 space-y-5">
             <div className="space-y-2 text-center md:text-left">
-              <p className="text-[13px] font-medium text-[var(--text-secondary)]">
-                {resolvedDeveloper ? (
-                  <>
-                    <span>{resolvedDeveloper}</span>
-                    <span
-                      aria-hidden="true"
-                      className="mx-2 text-[var(--text-tertiary)]"
-                    >
-                      ·
+              {kickerSegments.length > 0 && (
+                <p className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  {kickerSegments.map((seg, idx) => (
+                    <span key={seg.id}>
+                      {idx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="mx-2 text-[var(--text-tertiary)]"
+                        >
+                          ·
+                        </span>
+                      )}
+                      <span
+                        data-testid={seg.testId}
+                        className={cn(seg.tabular && 'tabular-nums')}
+                      >
+                        {seg.text}
+                      </span>
                     </span>
-                  </>
-                ) : null}
-                <span className="tabular-nums">{resolvedYear}</span>
-                {!isAnime && steamDetails?.metacriticScore ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="mx-2 text-[var(--text-tertiary)]"
-                    >
-                      ·
-                    </span>
-                    <span className="tabular-nums text-[var(--text-secondary)]">
-                      Metacritic {steamDetails.metacriticScore}
-                    </span>
-                  </>
-                ) : isAnime && formatMalScore(animeDetails?.malScore) ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="mx-2 text-[var(--text-tertiary)]"
-                    >
-                      ·
-                    </span>
-                    <span
-                      data-testid="anime-mal-score"
-                      className="tabular-nums text-[var(--text-secondary)]"
-                    >
-                      MAL {formatMalScore(animeDetails?.malScore)}
-                    </span>
-                  </>
-                ) : null}
-              </p>
+                  ))}
+                </p>
+              )}
 
-              <h1 className="apple-display text-[28px] sm:text-[38px] font-semibold leading-[1.1] text-[var(--text-primary)]">
+              <h1 className="apple-display text-[30px] sm:text-[40px] lg:text-[44px] font-bold leading-[1.07] tracking-[-0.03em] text-[var(--text-primary)]">
                 {game.title}
               </h1>
 
@@ -1105,20 +1088,14 @@ export function GameDetailView({
               </p>
             </div>
 
-            {resolvedSummary && (
-              <p className="mx-auto md:mx-0 max-w-[64ch] text-center md:text-left text-[15px] leading-[1.6] text-[var(--text-secondary)]">
-                {resolvedSummary}
-              </p>
-            )}
-
+            {/* Single Dominant Primary CTA + Unified Tahoe Liquid Glass Secondary Controls */}
             {isAnime ? (
-              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
-                <Button
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 pt-0.5">
+                <button
                   type="button"
-                  variant="primary"
                   onClick={() => setWatchModalOpen(true)}
                   data-testid="anime-watch-button"
-                  className="h-11 sm:h-10 rounded-full px-5 text-[14px] font-medium"
+                  className="replay-primary-pill inline-flex h-11 sm:h-10 items-center justify-center gap-2 rounded-full px-6 text-[14px] font-semibold whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>
@@ -1131,11 +1108,10 @@ export function GameDetailView({
                         })
                       : t.driveWatch.watchButton}
                   </span>
-                </Button>
+                </button>
 
-                <Button
+                <button
                   type="button"
-                  variant="secondary"
                   onClick={() => setWallpaperGalleryOpen(true)}
                   data-testid="open-wallpaper-gallery-button"
                   aria-label={
@@ -1143,11 +1119,14 @@ export function GameDetailView({
                       ? 'Abrir galeria de wallpapers'
                       : 'Open wallpaper gallery'
                   }
-                  className="h-11 sm:h-10 rounded-full px-3.5 text-[13px] font-medium"
+                  className="replay-glass-pill-interactive inline-flex h-11 sm:h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                  <ImageIcon
+                    className="h-3.5 w-3.5 text-[var(--text-secondary)]"
+                    strokeWidth={1.9}
+                  />
                   <span>Wallpapers</span>
-                </Button>
+                </button>
 
                 {effectiveDriveSource && (
                   <span className="text-[12.5px] text-[var(--text-tertiary)] truncate max-w-[260px]">
@@ -1158,80 +1137,108 @@ export function GameDetailView({
                 )}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3 pt-0.5">
                 <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
-                  <Button
+                  <button
                     type="button"
-                    variant="primary"
                     onClick={handleLaunchGame}
                     data-testid="game-play-button"
-                    className="h-11 sm:h-10 rounded-full px-6 text-[14px] font-medium"
+                    className="replay-primary-pill inline-flex h-11 sm:h-10 items-center justify-center gap-2 rounded-full px-6 text-[14px] font-semibold whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>{locale === 'pt-BR' ? 'Jogar' : 'Play'}</span>
-                  </Button>
+                  </button>
 
-                  {onStartSession && (
-                    <Button
+                  {/* Unified Tahoe Liquid Glass Secondary Action Island */}
+                  <div
+                    role="group"
+                    aria-label={
+                      locale === 'pt-BR' ? 'Ações do jogo' : 'Game actions'
+                    }
+                    className="replay-glass-cluster inline-flex max-w-full items-center rounded-full p-1"
+                  >
+                    {onStartSession && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onStartSession(game)}
+                          data-testid="game-start-session-button"
+                          aria-pressed={activeSessionGameId === game.id}
+                          className={cn(
+                            'inline-flex h-9 sm:h-8 items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap transition-[background-color,color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                            activeSessionGameId === game.id
+                              ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                          )}
+                        >
+                          <Timer className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                          <span>
+                            {activeSessionGameId === game.id
+                              ? locale === 'pt-BR'
+                                ? 'Sessão ativa'
+                                : locale === 'ja'
+                                  ? '計測中'
+                                  : 'Session Active'
+                              : locale === 'pt-BR'
+                                ? 'Sessão'
+                                : locale === 'ja'
+                                  ? '計測'
+                                  : 'Session'}
+                          </span>
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-divider)]"
+                        />
+                      </>
+                    )}
+
+                    <button
                       type="button"
-                      variant="secondary"
-                      onClick={() => onStartSession(game)}
-                      data-testid="game-start-session-button"
-                      aria-pressed={activeSessionGameId === game.id}
+                      onClick={() => setLauncherPanelOpen((prev) => !prev)}
+                      data-testid="game-launcher-config-button"
+                      aria-expanded={launcherPanelOpen}
                       className={cn(
-                        'h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium whitespace-nowrap',
-                        activeSessionGameId === game.id &&
-                          'border-[var(--accent)]/40 bg-[var(--bg-active)] text-[var(--accent)]'
+                        'inline-flex h-9 sm:h-8 items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap transition-[background-color,color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                        launcherPanelOpen
+                          ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                       )}
                     >
-                      <Timer className="h-3.5 w-3.5" strokeWidth={1.9} />
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]"
+                        strokeWidth={1.9}
+                      />
                       <span>
-                        {activeSessionGameId === game.id
-                          ? locale === 'pt-BR'
-                            ? 'Sessão ativa'
-                            : locale === 'ja'
-                              ? '計測中'
-                              : 'Session Active'
-                          : locale === 'pt-BR'
-                            ? 'Iniciar sessão'
-                            : locale === 'ja'
-                              ? 'セッション開始'
-                              : 'Start Session'}
+                        {launchConfig
+                          ? LAUNCHER_PROVIDER_LABELS[launchConfig.provider]
+                          : 'Launcher'}
                       </span>
-                    </Button>
-                  )}
+                    </button>
 
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setLauncherPanelOpen((prev) => !prev)}
-                    data-testid="game-launcher-config-button"
-                    aria-expanded={launcherPanelOpen}
-                    className="h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                    <span>
-                      {launchConfig
-                        ? LAUNCHER_PROVIDER_LABELS[launchConfig.provider]
-                        : 'Launcher'}
-                    </span>
-                  </Button>
+                    <span
+                      aria-hidden="true"
+                      className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-divider)]"
+                    />
 
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setWallpaperGalleryOpen(true)}
-                    data-testid="open-wallpaper-gallery-button"
-                    aria-label={
-                      locale === 'pt-BR'
-                        ? 'Abrir galeria de wallpapers'
-                        : 'Open wallpaper gallery'
-                    }
-                    className="h-10 sm:h-9 rounded-full px-3.5 text-[12.5px] font-medium"
-                  >
-                    <ImageIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                    <span>Wallpapers</span>
-                  </Button>
+                    <button
+                      type="button"
+                      onClick={() => setWallpaperGalleryOpen(true)}
+                      data-testid="open-wallpaper-gallery-button"
+                      aria-label={
+                        locale === 'pt-BR'
+                          ? 'Abrir galeria de wallpapers'
+                          : 'Open wallpaper gallery'
+                      }
+                      className="inline-flex h-9 sm:h-8 items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] whitespace-nowrap transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      <ImageIcon
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]"
+                        strokeWidth={1.9}
+                      />
+                      <span>Wallpapers</span>
+                    </button>
+                  </div>
 
                   {launchFeedback && (
                     <span
@@ -1247,7 +1254,7 @@ export function GameDetailView({
                   <form
                     onSubmit={handleSaveLauncherConfig}
                     data-testid="game-launcher-config-panel"
-                    className="max-w-[520px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 space-y-3 text-left"
+                    className="replay-editorial-inspector max-w-[520px] rounded-[18px] p-4 space-y-3 text-left"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[13px] font-semibold text-[var(--text-primary)]">
@@ -1360,8 +1367,560 @@ export function GameDetailView({
               </div>
             )}
 
-            {/* Unified macOS Architectural Inspector Bar (Status · Rating · Playtime / Episodes) */}
-            <div className="replay-inspector-strip grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)] rounded-2xl overflow-hidden">
+            {resolvedSummary && (
+              <p className="mx-auto md:mx-0 max-w-[66ch] pt-1 text-center md:text-left text-[15px] leading-[1.64] text-[var(--text-secondary)]">
+                {resolvedSummary}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <hr className="border-0 border-t border-[var(--border-hairline)]" />
+
+        {/* Two-Column Open Editorial Workspace (Fluid Editorial Column + Quiet Sticky Tahoe Inspector) */}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_312px] gap-10 xl:gap-14 items-start">
+          {/* Main Editorial Column: Open typography, hairline dividers, zero nested cards */}
+          <div className="order-2 lg:order-1 min-w-0 space-y-10">
+            {/* 1. Anime: Open Episode Progress, Runtime & Cast | Games: Imported Achievements & Official Gallery */}
+            {isAnime ? (
+              <AnimeDetailInsights
+                anime={game}
+                animeDetails={animeDetails}
+                loadingDetails={loadingAnimeDetails}
+                onSetEpisodes={handleEpisodesCommit}
+                favoriteCharacters={favoriteCharacters}
+                onToggleFavoriteCharacter={onToggleFavoriteCharacter}
+              />
+            ) : (
+              <>
+                <GameAchievementsSection achievements={game.achievements ?? []} />
+
+                {/* Official Gallery (Uniform 16:9 Cinema Frames + Apple Photos Lightbox) */}
+                {(loadingMedia || (steamDetails?.screenshots?.length ?? 0) > 0) && (
+                  <section
+                    aria-labelledby="gallery-heading"
+                    className={cn(
+                      'space-y-4',
+                      (game.achievements?.length ?? 0) > 0 &&
+                        'border-t border-[var(--border-hairline)] pt-8'
+                    )}
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ImageIcon
+                          className="h-4 w-4 text-[var(--text-tertiary)]"
+                          strokeWidth={1.85}
+                        />
+                        <h2
+                          id="gallery-heading"
+                          className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
+                        >
+                          {t.detail.officialGalleryTitle}
+                        </h2>
+                      </div>
+                      {steamDetails?.screenshots?.length ? (
+                        <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+                          {steamDetails.screenshots.length}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {loadingMedia && !steamDetails ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                        {[0, 1, 2].map((i) => (
+                          <div
+                            key={i}
+                            className="replay-skeleton-shimmer aspect-video rounded-[12px] ring-1 ring-inset ring-[var(--border-hairline)]"
+                          />
+                        ))}
+                      </div>
+                    ) : steamDetails?.screenshots?.length ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                        {steamDetails.screenshots.map((shot, idx) => (
+                          <ContextMenu key={shot.id}>
+                            <ContextMenuTrigger asChild>
+                              <button
+                                type="button"
+                                onClick={() => setLightboxIndex(idx)}
+                                aria-label={`${t.detail.enlargeShot} ${idx + 1}`}
+                                className="group replay-cover-frame relative aspect-video overflow-hidden rounded-[12px] bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+                              >
+                                <img
+                                  src={shot.thumbnail}
+                                  alt={`${game.title} screenshot ${idx + 1}`}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  className="replay-group-hover-zoom h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0 rounded-[12px]"
+                                  style={{
+                                    boxShadow: 'inset 0 1px 0 var(--cover-specular)',
+                                  }}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="replay-card-hover-control replay-media-glass pointer-events-none absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full text-white"
+                                >
+                                  <Maximize2 className="h-3.5 w-3.5" strokeWidth={2} />
+                                </span>
+                              </button>
+                            </ContextMenuTrigger>
+
+                            <ContextMenuContent aria-label={t.detail.officialGalleryTitle}>
+                              <ContextMenuItem
+                                onSelect={() => setLightboxIndex(idx)}
+                              >
+                                <Maximize2
+                                  className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                  strokeWidth={1.85}
+                                />
+                                <span>{t.detail.enlargeShot}</span>
+                              </ContextMenuItem>
+                              <ContextMenuItem
+                                onSelect={() => copyToClipboard(shot.full)}
+                              >
+                                <Link2
+                                  className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                  strokeWidth={1.85}
+                                />
+                                <span>{t.detail.copyShotLink}</span>
+                              </ContextMenuItem>
+                            </ContextMenuContent>
+                          </ContextMenu>
+                        ))}
+                      </div>
+                    ) : null}
+                  </section>
+                )}
+
+                {/* 2. Personal Play Diary (Sessions — Games only) */}
+                <section
+                  aria-labelledby="diary-heading"
+                  className={cn(
+                    'space-y-4',
+                    ((game.achievements?.length ?? 0) > 0 ||
+                      loadingMedia ||
+                      (steamDetails?.screenshots?.length ?? 0) > 0) &&
+                      'border-t border-[var(--border-hairline)] pt-8'
+                  )}
+                >
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div className="flex items-center gap-2">
+                      <BookOpen
+                        className="h-4 w-4 text-[var(--text-tertiary)]"
+                        strokeWidth={1.85}
+                      />
+                      <h2
+                        id="diary-heading"
+                        className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
+                      >
+                        {t.detail.playDiaryTitle}
+                      </h2>
+                    </div>
+                    {sessions.length > 0 && (
+                      <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+                        {sessions.length}{' '}
+                        {sessions.length === 1
+                          ? t.detail.recordSingular
+                          : t.detail.recordPlural}
+                      </span>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={handleAddSession}
+                    className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-inset)]/65 dark:bg-[var(--bg-subtle)]/38 p-3.5 space-y-3 transition-[background-color,border-color,box-shadow] focus-within:bg-[var(--bg-surface)] focus-within:border-[var(--accent)]/60 focus-within:ring-2 focus-within:ring-[var(--accent)]/20"
+                  >
+                    <input
+                      id="session-note-input"
+                      type="text"
+                      value={sessionNote}
+                      onChange={(e) => setSessionNote(e.target.value)}
+                      placeholder={t.detail.diaryPlaceholder}
+                      aria-label={t.detail.diaryInputAria}
+                      maxLength={400}
+                      className="w-full rounded-lg bg-transparent text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-hairline)]">
+                      <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+                        <Clock className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                        <label htmlFor="session-hours-input" className="sr-only">
+                          {t.detail.sessionDurationAria}
+                        </label>
+                        <input
+                          id="session-hours-input"
+                          type="number"
+                          min={0}
+                          max={48}
+                          step={0.5}
+                          value={sessionHours}
+                          onChange={(e) => setSessionHours(e.target.value)}
+                          className="h-7 w-14 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-center text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums"
+                        />
+                        <span className="text-[12px] text-[var(--text-tertiary)]">
+                          {t.detail.hoursAddedHint}
+                        </span>
+                      </div>
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        size="sm"
+                        disabled={
+                          addingSession ||
+                          (!sessionNote.trim() && (Number(sessionHours) || 0) <= 0)
+                        }
+                        className="h-8 rounded-full px-3.5"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t.detail.logSession}</span>
+                      </Button>
+                    </div>
+                  </form>
+
+                  {sessions.length === 0 ? (
+                    <p className="text-[13.5px] text-[var(--text-tertiary)]">
+                      {t.detail.noSessionsYet}
+                    </p>
+                  ) : (
+                    <ol className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
+                      <AnimatePresence initial={false}>
+                        {sessions.map((entry) => (
+                          <motion.li
+                            key={entry.id}
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.2, ease: APPLE_EASE }}
+                          >
+                            <ContextMenu>
+                              <ContextMenuTrigger asChild>
+                                <div className="group flex items-start justify-between gap-4 py-3.5">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                                      <span>
+                                        {formatLocalizedDate(entry.date, locale, 'short')}
+                                      </span>
+                                      {entry.hours > 0 && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-medium text-[var(--text-secondary)]">
+                                            +{entry.hours}h
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                    <p className="text-[14px] leading-[1.58] text-[var(--text-primary)]">
+                                      {entry.note}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteSession(entry.id)}
+                                    aria-label={t.detail.removeSessionAria}
+                                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </ContextMenuTrigger>
+
+                              <ContextMenuContent aria-label={t.detail.sessionOptionsAria}>
+                                <ContextMenuItem
+                                  onSelect={() => copyToClipboard(entry.note)}
+                                >
+                                  <Copy
+                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span>{t.detail.copyEntry}</span>
+                                </ContextMenuItem>
+                                <ContextMenuSeparator />
+                                <ContextMenuItem
+                                  destructive
+                                  onSelect={() => void handleDeleteSession(entry.id)}
+                                >
+                                  <Trash2
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span>{t.detail.removeEntry}</span>
+                                </ContextMenuItem>
+                              </ContextMenuContent>
+                            </ContextMenu>
+                          </motion.li>
+                        ))}
+                      </AnimatePresence>
+                    </ol>
+                  )}
+                </section>
+
+                {/* 3. Personal Goals (Open Apple Reminders-style Playthrough Checklist) */}
+                <section
+                  aria-labelledby="goals-heading"
+                  className="space-y-4 border-t border-[var(--border-hairline)] pt-8"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ListChecks
+                        className="h-4 w-4 text-[var(--text-tertiary)]"
+                        strokeWidth={1.85}
+                      />
+                      <h2
+                        id="goals-heading"
+                        className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
+                      >
+                        {t.detail.personalGoalsTitle}
+                      </h2>
+                    </div>
+                    {goals.length > 0 && (
+                      <span
+                        data-testid="detail-goals-count"
+                        className="text-[12.5px] font-medium text-[var(--text-tertiary)] tabular-nums"
+                      >
+                        {completedGoalsCount}/{goals.length}
+                      </span>
+                    )}
+                  </div>
+
+                  {goals.length > 0 && (
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-hover)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300 ease-out"
+                        style={{
+                          width: `${Math.round(
+                            (completedGoalsCount / goals.length) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {goals.length > 0 && (
+                    <ul className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
+                      <AnimatePresence initial={false}>
+                        {goals.map((goal) => (
+                          <motion.li
+                            key={goal.id}
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.16, ease: APPLE_EASE }}
+                          >
+                            <ContextMenu>
+                              <ContextMenuTrigger asChild>
+                                <div className="group flex items-center gap-3 py-2.5">
+                                  <motion.button
+                                    type="button"
+                                    whileTap={{ scale: 0.85 }}
+                                    onClick={() => void handleToggleGoal(goal.id)}
+                                    aria-pressed={goal.completed}
+                                    aria-label={
+                                      goal.completed
+                                        ? `${t.detail.uncheckGoal}: ${goal.text}`
+                                        : `${t.detail.completeGoal}: ${goal.text}`
+                                    }
+                                    className={cn(
+                                      'flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                                      goal.completed
+                                        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                        : 'border-[var(--border-strong)] bg-transparent hover:border-[var(--accent)]'
+                                    )}
+                                  >
+                                    {goal.completed && (
+                                      <Check className="h-3 w-3" strokeWidth={2.7} />
+                                    )}
+                                  </motion.button>
+                                  <span
+                                    className={cn(
+                                      'flex-1 text-[14px] leading-[1.45] transition-colors',
+                                      goal.completed
+                                        ? 'line-through text-[var(--text-tertiary)]'
+                                        : 'text-[var(--text-primary)]'
+                                    )}
+                                  >
+                                    {goal.text}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteGoal(goal.id)}
+                                    aria-label={`${t.detail.removeGoal}: ${goal.text}`}
+                                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-7 w-7 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-[opacity,background-color,color] cursor-pointer"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </ContextMenuTrigger>
+
+                              <ContextMenuContent aria-label={t.detail.goalOptionsAria}>
+                                <ContextMenuItem
+                                  onSelect={() => void handleToggleGoal(goal.id)}
+                                >
+                                  {goal.completed ? (
+                                    <RotateCcw
+                                      className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                      strokeWidth={1.85}
+                                    />
+                                  ) : (
+                                    <Check
+                                      className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                      strokeWidth={2}
+                                    />
+                                  )}
+                                  <span>
+                                    {goal.completed
+                                      ? t.detail.reopenGoal
+                                      : t.detail.completeGoal}
+                                  </span>
+                                </ContextMenuItem>
+                                <ContextMenuItem
+                                  onSelect={() => copyToClipboard(goal.text)}
+                                >
+                                  <Copy
+                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span>{t.detail.copyGoal}</span>
+                                </ContextMenuItem>
+                                <ContextMenuSeparator />
+                                <ContextMenuItem
+                                  destructive
+                                  onSelect={() => void handleDeleteGoal(goal.id)}
+                                >
+                                  <Trash2
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span>{t.detail.removeGoal}</span>
+                                </ContextMenuItem>
+                              </ContextMenuContent>
+                            </ContextMenu>
+                          </motion.li>
+                        ))}
+                      </AnimatePresence>
+                    </ul>
+                  )}
+
+                  <form
+                    onSubmit={handleAddGoal}
+                    className="flex items-center gap-2.5"
+                  >
+                    <input
+                      id="new-goal-input"
+                      type="text"
+                      value={goalDraft}
+                      onChange={(e) => setGoalDraft(e.target.value)}
+                      placeholder={t.detail.addGoalPlaceholder}
+                      aria-label={t.detail.addGoalAria}
+                      maxLength={160}
+                      className="h-9 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-inset)]/65 dark:bg-[var(--bg-subtle)]/38 px-3 text-[16px] sm:text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors focus:bg-[var(--bg-surface)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
+                    />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      size="icon"
+                      disabled={addingGoal || !goalDraft.trim()}
+                      aria-label={t.detail.saveGoalAria}
+                      className="h-9 w-9 shrink-0 rounded-full"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Button>
+                  </form>
+                </section>
+              </>
+            )}
+
+            {/* 4. Personal Notes */}
+            <section
+              aria-labelledby="personal-notes-heading"
+              className="space-y-3.5 border-t border-[var(--border-hairline)] pt-8"
+            >
+              <div className="flex items-center justify-between gap-4 min-h-[32px]">
+                <h2
+                  id="personal-notes-heading"
+                  className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
+                >
+                  {t.detail.personalNotesTitle}
+                </h2>
+
+                <div className="flex items-center gap-2">
+                  <AnimatePresence initial={false}>
+                    {notesSavedFeedback && !notesDirty && (
+                      <motion.span
+                        key="saved-badge"
+                        initial={{ opacity: 0, y: 2 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.14, ease: APPLE_EASE }}
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#248A3D] dark:text-[#30D158]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {t.detail.notesSaved}
+                      </motion.span>
+                    )}
+                    {notesDirty && (
+                      <motion.div
+                        key="save-btn"
+                        initial={{ opacity: 0, scale: 0.96 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.96 }}
+                        transition={{ duration: 0.14, ease: APPLE_EASE }}
+                      >
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={handleSaveNotes}
+                          disabled={savingNotes}
+                          className="rounded-full px-3.5"
+                        >
+                          {savingNotes ? t.detail.saving : t.detail.saveNotes}
+                        </Button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+
+              <textarea
+                id="detail-notes-textarea"
+                aria-label={
+                  isAnime
+                    ? t.media.animeNotesTextareaAria
+                    : t.detail.notesTextareaAria
+                }
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                rows={5}
+                placeholder={
+                  isAnime
+                    ? t.detail.animeNotesPlaceholder
+                    : t.detail.notesPlaceholder
+                }
+                className="w-full resize-y rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-inset)]/65 dark:bg-[var(--bg-subtle)]/38 p-4 text-[16px] sm:text-[14.5px] leading-[1.65] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[background-color,border-color,box-shadow] focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/20"
+              />
+            </section>
+
+            {/* 5. Playtime by Platform (Games only — unboxed editorial bar chart) */}
+            {!isAnime && (
+              <div className="border-t border-[var(--border-hairline)] pt-8">
+                <PlatformPlaytimeChart
+                  games={sameMediaItems}
+                  currentPlatform={game.platform}
+                  mediaType="game"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Right Quiet Sticky Tahoe Inspector Column: Status, Rating, Progress & Technical Info */}
+          <aside className="order-1 lg:order-2 space-y-8 lg:sticky lg:top-20">
+            {/* Single Cohesive Tahoe Inspector Surface (Status · Rating · Playtime / Episodes) */}
+            <div
+              data-testid="detail-inspector-card"
+              className="replay-editorial-inspector divide-y divide-[var(--border-hairline)] rounded-[20px] overflow-hidden"
+            >
               {/* Status */}
               <div className="px-4 py-3.5 space-y-2">
                 <label
@@ -1376,6 +1935,7 @@ export function GameDetailView({
                     aria-label={
                       isAnime ? t.media.animeStatusAria : t.detail.gameStatusAria
                     }
+                    className="h-9 w-full rounded-[10px]"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -1391,11 +1951,18 @@ export function GameDetailView({
 
               {/* Rating */}
               <div className="px-4 py-3.5 space-y-2">
-                <span className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-                  {t.detail.yourRating}
-                </span>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                    {t.detail.yourRating}
+                  </span>
+                  {game.rating !== null && (
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] tabular-nums">
+                      {game.rating}/5
+                    </span>
+                  )}
+                </div>
                 <div
-                  className="flex h-9 items-center gap-0.5"
+                  className="flex h-9 items-center gap-0.5 -ml-1.5"
                   role="group"
                   aria-label={t.detail.ratingGroupAria}
                   onMouseLeave={() => setHoverStar(null)}
@@ -1434,11 +2001,6 @@ export function GameDetailView({
                       </motion.button>
                     );
                   })}
-                  {game.rating !== null && (
-                    <span className="ml-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-                      {game.rating}/5
-                    </span>
-                  )}
                 </div>
               </div>
 
@@ -1479,7 +2041,7 @@ export function GameDetailView({
                             setEpisodesDraft(String(game.episodesWatched ?? 0));
                           }
                         }}
-                        className="w-9 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                        className="w-10 rounded-md bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                       />
                       <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--text-tertiary)] tabular-nums">
                         {game.totalEpisodes
@@ -1534,7 +2096,7 @@ export function GameDetailView({
                             setHoursDraft(String(game.hoursPlayed));
                           }
                         }}
-                        className="w-12 bg-transparent text-center text-[13px] font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                        className="w-12 rounded-md bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                       />
                       <span className="text-[12px] text-[var(--text-tertiary)]">
                         h
@@ -1553,506 +2115,12 @@ export function GameDetailView({
                 </div>
               )}
             </div>
-          </div>
-        </div>
 
-        <hr className="border-0 border-t border-[var(--border-hairline)]" />
-
-        {/* Two-Column Personal Editorial Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-10 lg:gap-12 items-start">
-          {/* Left Main Column: Personal Diary, Notes & Official Media */}
-          <div className="min-w-0 space-y-10">
-            {/* 1. Imported Achievements & Trophies (Games only — shown when imported from Steam, PSN, Xbox, etc.) */}
-            {!isAnime && (
-              <GameAchievementsSection achievements={game.achievements ?? []} />
-            )}
-
-            {/* 2. Games: Playtime by Platform Bar Chart | Anime: Episode Progress, Runtime & Main Cast */}
-            {isAnime ? (
-              <AnimeDetailInsights
-                anime={game}
-                animeDetails={animeDetails}
-                loadingDetails={loadingAnimeDetails}
-                onSetEpisodes={handleEpisodesCommit}
-                favoriteCharacters={favoriteCharacters}
-                onToggleFavoriteCharacter={onToggleFavoriteCharacter}
-              />
-            ) : (
-              <PlatformPlaytimeChart
-                games={sameMediaItems}
-                currentPlatform={game.platform}
-                mediaType="game"
-              />
-            )}
-
-            {/* 3. Personal Play Diary (Sessions — Games only) */}
-            {!isAnime && (
-            <section aria-labelledby="diary-heading" className="space-y-4">
-              <div className="flex items-baseline justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <BookOpen
-                    className="h-4 w-4 text-[var(--text-secondary)]"
-                    strokeWidth={1.85}
-                  />
-                  <h2
-                    id="diary-heading"
-                    className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
-                  >
-                    {t.detail.playDiaryTitle}
-                  </h2>
-                </div>
-                {sessions.length > 0 && (
-                  <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
-                    {sessions.length}{' '}
-                    {sessions.length === 1
-                      ? t.detail.recordSingular
-                      : t.detail.recordPlural}
-                  </span>
-                )}
-              </div>
-
-              <form
-                onSubmit={handleAddSession}
-                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-3 transition-[border-color,box-shadow] focus-within:border-[var(--accent)]/60 focus-within:ring-2 focus-within:ring-[var(--accent)]/25"
-              >
-                <input
-                  id="session-note-input"
-                  type="text"
-                  value={sessionNote}
-                  onChange={(e) => setSessionNote(e.target.value)}
-                  placeholder={
-                    isAnime
-                      ? t.detail.animeDiaryPlaceholder
-                      : t.detail.diaryPlaceholder
-                  }
-                  aria-label={t.detail.diaryInputAria}
-                  maxLength={400}
-                  className="w-full bg-transparent text-[16px] sm:text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
-                  <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
-                    <Clock className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-                    <label htmlFor="session-hours-input" className="sr-only">
-                      {t.detail.sessionDurationAria}
-                    </label>
-                    <input
-                      id="session-hours-input"
-                      type="number"
-                      min={0}
-                      max={48}
-                      step={0.5}
-                      value={sessionHours}
-                      onChange={(e) => setSessionHours(e.target.value)}
-                      className="h-7 w-14 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-center text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums"
-                    />
-                    <span className="text-[12px] text-[var(--text-tertiary)]">
-                      {t.detail.hoursAddedHint}
-                    </span>
-                  </div>
-                  <Button
-                    type="submit"
-                    variant="secondary"
-                    size="sm"
-                    disabled={
-                      addingSession ||
-                      (!sessionNote.trim() && (Number(sessionHours) || 0) <= 0)
-                    }
-                    className="h-8 px-3"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{t.detail.logSession}</span>
-                  </Button>
-                </div>
-              </form>
-
-              {sessions.length === 0 ? (
-                <p className="text-[13.5px] text-[var(--text-tertiary)] px-1">
-                  {isAnime
-                    ? t.detail.animeNoSessionsYet
-                    : t.detail.noSessionsYet}
-                </p>
-              ) : (
-                <ol className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
-                  <AnimatePresence initial={false}>
-                    {sessions.map((entry) => (
-                      <motion.li
-                        key={entry.id}
-                        initial={{ opacity: 0, y: -6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.2, ease: APPLE_EASE }}
-                      >
-                        <ContextMenu>
-                          <ContextMenuTrigger asChild>
-                            <div className="group flex items-start justify-between gap-4 py-3.5">
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex items-center gap-2 text-[12px] text-[var(--text-tertiary)] tabular-nums">
-                                  <span>
-                                    {formatLocalizedDate(entry.date, locale, 'short')}
-                                  </span>
-                                  {entry.hours > 0 && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="font-medium text-[var(--text-secondary)]">
-                                        +{entry.hours}h
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-                                <p className="text-[14px] leading-[1.55] text-[var(--text-primary)]">
-                                  {entry.note}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteSession(entry.id)}
-                                aria-label={t.detail.removeSessionAria}
-                                className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </ContextMenuTrigger>
-
-                          <ContextMenuContent aria-label={t.detail.sessionOptionsAria}>
-                            <ContextMenuItem
-                              onSelect={() => copyToClipboard(entry.note)}
-                            >
-                              <Copy
-                                className="h-3.5 w-3.5 shrink-0 opacity-80"
-                                strokeWidth={1.85}
-                              />
-                              <span>{t.detail.copyEntry}</span>
-                            </ContextMenuItem>
-                            <ContextMenuSeparator />
-                            <ContextMenuItem
-                              destructive
-                              onSelect={() => void handleDeleteSession(entry.id)}
-                            >
-                              <Trash2
-                                className="h-3.5 w-3.5 shrink-0"
-                                strokeWidth={1.85}
-                              />
-                              <span>{t.detail.removeEntry}</span>
-                            </ContextMenuItem>
-                          </ContextMenuContent>
-                        </ContextMenu>
-                      </motion.li>
-                    ))}
-                  </AnimatePresence>
-                </ol>
-              )}
-            </section>
-            )}
-
-            {/* 4. Personal Notes */}
-            <section
-              aria-labelledby="personal-notes-heading"
-              className="space-y-3"
-            >
-              <div className="flex items-center justify-between gap-4 min-h-[32px]">
-                <h2
-                  id="personal-notes-heading"
-                  className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
-                >
-                  {t.detail.personalNotesTitle}
-                </h2>
-
-                <div className="flex items-center gap-2">
-                  <AnimatePresence initial={false}>
-                    {notesSavedFeedback && !notesDirty && (
-                      <motion.span
-                        key="saved-badge"
-                        initial={{ opacity: 0, y: 2 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.14, ease: APPLE_EASE }}
-                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#248A3D] dark:text-[#30D158]"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {t.detail.notesSaved}
-                      </motion.span>
-                    )}
-                    {notesDirty && (
-                      <motion.div
-                        key="save-btn"
-                        initial={{ opacity: 0, scale: 0.96 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.96 }}
-                        transition={{ duration: 0.14, ease: APPLE_EASE }}
-                      >
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          onClick={handleSaveNotes}
-                          disabled={savingNotes}
-                        >
-                          {savingNotes ? t.detail.saving : t.detail.saveNotes}
-                        </Button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </div>
-
-              <textarea
-                id="detail-notes-textarea"
-                aria-label={
-                  isAnime
-                    ? t.media.animeNotesTextareaAria
-                    : t.detail.notesTextareaAria
-                }
-                value={notesDraft}
-                onChange={(e) => setNotesDraft(e.target.value)}
-                rows={5}
-                placeholder={
-                  isAnime
-                    ? t.detail.animeNotesPlaceholder
-                    : t.detail.notesPlaceholder
-                }
-                className="w-full resize-y rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-4 text-[16px] sm:text-[14.5px] leading-[1.65] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-colors focus:bg-[var(--bg-surface)] focus:border-[var(--accent)]"
-              />
-            </section>
-
-            {/* 5. Official Gallery (Steam Screenshots) */}
-            {(loadingMedia || (steamDetails?.screenshots?.length ?? 0) > 0) && (
-              <section aria-labelledby="gallery-heading" className="space-y-3.5">
-                <div className="flex items-center gap-2">
-                  <ImageIcon
-                    className="h-4 w-4 text-[var(--text-secondary)]"
-                    strokeWidth={1.85}
-                  />
-                  <h2
-                    id="gallery-heading"
-                    className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
-                  >
-                    {t.detail.officialGalleryTitle}
-                  </h2>
-                </div>
-
-                {loadingMedia && !steamDetails ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {[0, 1, 2].map((i) => (
-                      <div
-                        key={i}
-                        className="aspect-video rounded-xl bg-[var(--bg-subtle)] animate-pulse"
-                      />
-                    ))}
-                  </div>
-                ) : steamDetails?.screenshots?.length ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {steamDetails.screenshots.map((shot, idx) => (
-                      <ContextMenu key={shot.id}>
-                        <ContextMenuTrigger asChild>
-                          <motion.button
-                            type="button"
-                            whileHover={{ scale: 1.02 }}
-                            whileTap={{ scale: 0.985 }}
-                            transition={APPLE_SPRING_SNAPPY}
-                            onClick={() => setLightboxIndex(idx)}
-                            aria-label={`${t.detail.enlargeShot} ${idx + 1}`}
-                            className="group relative aspect-video overflow-hidden rounded-xl bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--cover-ring)] cursor-pointer"
-                          >
-                            <img
-                              src={shot.thumbnail}
-                              alt={`${game.title} screenshot ${idx + 1}`}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                            />
-                          </motion.button>
-                        </ContextMenuTrigger>
-
-                        <ContextMenuContent aria-label={t.detail.officialGalleryTitle}>
-                          <ContextMenuItem
-                            onSelect={() => setLightboxIndex(idx)}
-                          >
-                            <Maximize2
-                              className="h-3.5 w-3.5 shrink-0 opacity-80"
-                              strokeWidth={1.85}
-                            />
-                            <span>{t.detail.enlargeShot}</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
-                            onSelect={() => copyToClipboard(shot.full)}
-                          >
-                            <Link2
-                              className="h-3.5 w-3.5 shrink-0 opacity-80"
-                              strokeWidth={1.85}
-                            />
-                            <span>{t.detail.copyShotLink}</span>
-                          </ContextMenuItem>
-                        </ContextMenuContent>
-                      </ContextMenu>
-                    ))}
-                  </div>
-                ) : null}
-              </section>
-            )}
-          </div>
-
-          {/* Right Quiet Sidebar Column: Personal Goals (Games only) + Apple Technical Info Table */}
-          <aside className="space-y-8">
-            {/* Personal Goals (Playthrough Checklist — Games only) */}
-            {!isAnime && (
-            <section aria-labelledby="goals-heading" className="space-y-3.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ListChecks
-                    className="h-4 w-4 text-[var(--text-secondary)]"
-                    strokeWidth={1.85}
-                  />
-                  <h2
-                    id="goals-heading"
-                    className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
-                  >
-                    {t.detail.personalGoalsTitle}
-                  </h2>
-                </div>
-                {goals.length > 0 && (
-                  <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">
-                    {completedGoalsCount}/{goals.length}
-                  </span>
-                )}
-              </div>
-
-              <div className="replay-inspector-strip rounded-[20px] p-4 space-y-3">
-                {goals.length > 0 && (
-                  <ul className="space-y-1.5">
-                    <AnimatePresence initial={false}>
-                      {goals.map((goal) => (
-                        <motion.li
-                          key={goal.id}
-                          initial={{ opacity: 0, y: -4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.16, ease: APPLE_EASE }}
-                        >
-                          <ContextMenu>
-                            <ContextMenuTrigger asChild>
-                              <div className="group flex items-start gap-2.5 rounded-lg py-1">
-                                <motion.button
-                                  type="button"
-                                  whileTap={{ scale: 0.85 }}
-                                  onClick={() => void handleToggleGoal(goal.id)}
-                                  aria-pressed={goal.completed}
-                                  aria-label={
-                                    goal.completed
-                                      ? `${t.detail.uncheckGoal}: ${goal.text}`
-                                      : `${t.detail.completeGoal}: ${goal.text}`
-                                  }
-                                  className={cn(
-                                    'mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer',
-                                    goal.completed
-                                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                                      : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--accent)]'
-                                  )}
-                                >
-                                  {goal.completed && (
-                                    <Check className="h-3 w-3" strokeWidth={2.6} />
-                                  )}
-                                </motion.button>
-                                <span
-                                  className={cn(
-                                    'flex-1 text-[13.5px] leading-[1.4] transition-colors',
-                                    goal.completed
-                                      ? 'line-through text-[var(--text-tertiary)]'
-                                      : 'text-[var(--text-primary)]'
-                                  )}
-                                >
-                                  {goal.text}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteGoal(goal.id)}
-                                  aria-label={`${t.detail.removeGoal}: ${goal.text}`}
-                                  className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 inline-flex h-7 w-7 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:text-[var(--danger)] transition-opacity cursor-pointer"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </ContextMenuTrigger>
-
-                            <ContextMenuContent aria-label={t.detail.goalOptionsAria}>
-                              <ContextMenuItem
-                                onSelect={() => void handleToggleGoal(goal.id)}
-                              >
-                                {goal.completed ? (
-                                  <RotateCcw
-                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
-                                    strokeWidth={1.85}
-                                  />
-                                ) : (
-                                  <Check
-                                    className="h-3.5 w-3.5 shrink-0 opacity-80"
-                                    strokeWidth={2}
-                                  />
-                                )}
-                                <span>
-                                  {goal.completed
-                                    ? t.detail.reopenGoal
-                                    : t.detail.completeGoal}
-                                </span>
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onSelect={() => copyToClipboard(goal.text)}
-                              >
-                                <Copy
-                                  className="h-3.5 w-3.5 shrink-0 opacity-80"
-                                  strokeWidth={1.85}
-                                />
-                                <span>{t.detail.copyGoal}</span>
-                              </ContextMenuItem>
-                              <ContextMenuSeparator />
-                              <ContextMenuItem
-                                destructive
-                                onSelect={() => void handleDeleteGoal(goal.id)}
-                              >
-                                <Trash2
-                                  className="h-3.5 w-3.5 shrink-0"
-                                  strokeWidth={1.85}
-                                />
-                                <span>{t.detail.removeGoal}</span>
-                              </ContextMenuItem>
-                            </ContextMenuContent>
-                          </ContextMenu>
-                        </motion.li>
-                      ))}
-                    </AnimatePresence>
-                  </ul>
-                )}
-
-                <form onSubmit={handleAddGoal} className="flex items-center gap-2">
-                  <input
-                    id="new-goal-input"
-                    type="text"
-                    value={goalDraft}
-                    onChange={(e) => setGoalDraft(e.target.value)}
-                    placeholder={t.detail.addGoalPlaceholder}
-                    aria-label={t.detail.addGoalAria}
-                    maxLength={160}
-                    className="h-9 sm:h-8 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
-                  />
-                  <Button
-                    type="submit"
-                    variant="secondary"
-                    size="icon"
-                    disabled={addingGoal || !goalDraft.trim()}
-                    aria-label={t.detail.saveGoalAria}
-                    className="h-8 w-8 shrink-0"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </Button>
-                </form>
-              </div>
-            </section>
-            )}
-
-            {/* Technical Information Table */}
+            {/* Technical Information Table (Open Apple Specification List) */}
             <section aria-labelledby="specs-heading" className="space-y-3">
               <h2
                 id="specs-heading"
-                className="apple-display text-[16px] font-semibold text-[var(--text-primary)]"
+                className="apple-display text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]"
               >
                 {t.detail.informationTitle}
               </h2>
@@ -2252,28 +2320,44 @@ export function GameDetailView({
         </div>
       </div>
 
-      {/* Screenshot Lightbox */}
+      {/* Apple Photos-style Fullscreen Screenshot Lightbox */}
       <AnimatePresence>
         {lightboxIndex !== null && steamDetails?.screenshots[lightboxIndex] && (
           <motion.div
             role="dialog"
             aria-modal="true"
             aria-label={`${game.title} ${lightboxIndex + 1}`}
+            data-testid="detail-screenshot-lightbox"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: APPLE_EASE }}
             onClick={() => setLightboxIndex(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 sm:p-8"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/88 backdrop-blur-xl p-4 sm:p-8"
           >
-            <button
-              type="button"
-              onClick={() => setLightboxIndex(null)}
-              aria-label={t.detail.closeLightbox}
-              className="absolute right-5 top-5 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+            {/* Floating Tahoe Liquid Glass Top Bar */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-5 py-4 sm:px-7 sm:py-5"
             >
-              <X className="h-5 w-5" />
-            </button>
+              <span className="replay-media-glass pointer-events-auto rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-white/92 tabular-nums">
+                {game.title}
+                <span aria-hidden="true" className="mx-2 text-white/45">
+                  ·
+                </span>
+                {lightboxIndex + 1} {t.detail.ofWord}{' '}
+                {steamDetails.screenshots.length}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(null)}
+                aria-label={t.detail.closeLightbox}
+                className="replay-media-glass pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/22 active:scale-95 transition-[background-color,transform] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
 
             {steamDetails.screenshots.length > 1 && (
               <>
@@ -2281,13 +2365,16 @@ export function GameDetailView({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setLightboxIndex(
-                      (lightboxIndex - 1 + steamDetails.screenshots.length) %
+                    setLightboxIndex((prev) =>
+                      stepGalleryIndex(
+                        prev,
+                        -1,
                         steamDetails.screenshots.length
+                      )
                     );
                   }}
                   aria-label={t.detail.prevShot}
-                  className="absolute left-4 sm:left-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                  className="replay-media-glass absolute left-4 sm:left-6 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/22 active:scale-95 transition-[background-color,transform] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </button>
@@ -2295,12 +2382,16 @@ export function GameDetailView({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setLightboxIndex(
-                      (lightboxIndex + 1) % steamDetails.screenshots.length
+                    setLightboxIndex((prev) =>
+                      stepGalleryIndex(
+                        prev,
+                        1,
+                        steamDetails.screenshots.length
+                      )
                     );
                   }}
                   aria-label={t.detail.nextShot}
-                  className="absolute right-4 sm:right-6 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                  className="replay-media-glass absolute right-4 sm:right-6 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/22 active:scale-95 transition-[background-color,transform] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <ChevronRight className="h-5 w-5" />
                 </button>
@@ -2309,19 +2400,51 @@ export function GameDetailView({
 
             <motion.img
               key={steamDetails.screenshots[lightboxIndex].full}
-              initial={{ opacity: 0, scale: 0.96 }}
+              initial={{ opacity: 0, scale: 0.965 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.97 }}
+              exit={{ opacity: 0, scale: 0.975 }}
               transition={{ duration: 0.2, ease: APPLE_EASE }}
               src={steamDetails.screenshots[lightboxIndex].full}
               alt={`${game.title} screenshot ${lightboxIndex + 1}`}
+              referrerPolicy="no-referrer"
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+              className="max-h-[76dvh] max-w-[90vw] rounded-[16px] object-contain ring-1 ring-white/14 shadow-[0_28px_80px_rgba(0,0,0,0.72)]"
             />
 
-            <p className="absolute bottom-5 text-[12.5px] font-medium text-white/80 tabular-nums">
-              {lightboxIndex + 1} {t.detail.ofWord} {steamDetails.screenshots.length}
-            </p>
+            {/* Apple Photos-style Bottom Filmstrip */}
+            {steamDetails.screenshots.length > 1 && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="replay-media-glass absolute bottom-5 flex max-w-[90vw] items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl p-1.5"
+              >
+                {steamDetails.screenshots.map((shot, idx) => {
+                  const active = idx === lightboxIndex;
+                  return (
+                    <button
+                      key={shot.id}
+                      type="button"
+                      onClick={() => setLightboxIndex(idx)}
+                      aria-label={`${t.detail.enlargeShot} ${idx + 1}`}
+                      aria-current={active ? 'true' : undefined}
+                      className={cn(
+                        'relative h-10 w-[64px] shrink-0 overflow-hidden rounded-[8px] transition-[opacity,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                        active
+                          ? 'opacity-100 ring-2 ring-white scale-[1.03]'
+                          : 'opacity-55 hover:opacity-90'
+                      )}
+                    >
+                      <img
+                        src={shot.thumbnail}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

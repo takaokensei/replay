@@ -100,7 +100,7 @@ export function CustomCollectionPickerDialog({
                 placeholder={t.customLists.pickerSearchPlaceholder}
                 data-testid="custom-collection-picker-search"
                 autoFocus
-                className="h-9 w-full rounded-[10px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-8.5 pr-8 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,background-color] duration-150 focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:outline-none"
+                className="h-9 w-full rounded-[10px] border border-[var(--border-hairline)] bg-black/[0.04] dark:bg-white/[0.06] pl-8.5 pr-8 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,background-color] duration-150 focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
               />
               {query && (
                 <button

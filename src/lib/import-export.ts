@@ -1,4 +1,6 @@
 import {
+  ANIME_GENRES,
+  ANIME_PLATFORMS,
   buildSteamLibraryCoverUrl,
   GAME_STATUS_LIST,
   GENRES,
@@ -12,6 +14,7 @@ import {
   type GameFormInput,
   type GameItem,
   type GameStatus,
+  type MediaType,
 } from './games-logic.ts';
 
 export type ImportSourceFormat =
@@ -19,8 +22,15 @@ export type ImportSourceFormat =
   | 'playnite-json'
   | 'epic-heroic-json'
   | 'generic-json'
+  | 'imdb-csv'
   | 'csv'
   | 'steam-profile';
+
+export type ImportMediaHint = 'auto' | 'game' | 'anime';
+
+export interface ParseImportOptions {
+  defaultMediaType?: ImportMediaHint;
+}
 
 export interface ParsedImportResult {
   format: ImportSourceFormat;
@@ -36,6 +46,8 @@ export interface ReplayExportPayload {
   totalGames: number;
   games: Array<Omit<GameItem, 'id'>>;
 }
+
+const MAX_IMPORT_ROWS = 1000;
 
 export function buildReplayExportPayload(
   games: GameItem[]
@@ -108,7 +120,10 @@ export function mapExternalStatus(raw: unknown): GameStatus {
   if (
     norm.includes('playing') ||
     norm.includes('jogando') ||
-    norm.includes('in progress')
+    norm.includes('watching') ||
+    norm.includes('assistindo') ||
+    norm.includes('in progress') ||
+    norm.includes('current')
   ) {
     return 'playing';
   }
@@ -116,12 +131,20 @@ export function mapExternalStatus(raw: unknown): GameStatus {
     norm.includes('completed') ||
     norm.includes('beaten') ||
     norm.includes('zerado') ||
+    norm.includes('concluido') ||
+    norm.includes('watched') ||
+    norm.includes('assistido') ||
     norm.includes('finished') ||
     norm.includes('100%')
   ) {
     return 'completed';
   }
-  if (norm.includes('hold') || norm.includes('paused') || norm.includes('pausado')) {
+  if (
+    norm.includes('hold') ||
+    norm.includes('paused') ||
+    norm.includes('pausado') ||
+    norm.includes('em pausa')
+  ) {
     return 'paused';
   }
   if (
@@ -131,12 +154,46 @@ export function mapExternalStatus(raw: unknown): GameStatus {
   ) {
     return 'dropped';
   }
+  if (
+    norm.includes('plan to watch') ||
+    norm.includes('quero assistir') ||
+    norm.includes('planning') ||
+    norm.includes('wishlist') ||
+    norm.includes('na fila')
+  ) {
+    return 'wishlist';
+  }
   return 'wishlist';
 }
 
-export function mapExternalPlatform(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.trim()) return 'PC';
+export function mapExternalPlatform(
+  raw: unknown,
+  mediaType: MediaType = 'game',
+  isImdbSource = false
+): string {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    if (mediaType === 'anime') {
+      return isImdbSource ? 'IMDb' : 'Crunchyroll';
+    }
+    return 'PC';
+  }
+
   const norm = normalizeText(raw);
+  if (mediaType === 'anime') {
+    if (norm.includes('imdb')) return 'IMDb';
+    if (norm.includes('crunchyroll')) return 'Crunchyroll';
+    if (norm.includes('netflix')) return 'Netflix';
+    if (norm.includes('prime') || norm.includes('amazon')) return 'Prime Video';
+    if (norm.includes('hidive')) return 'HIDIVE';
+    if (norm.includes('blu-ray') || norm.includes('bluray') || norm.includes('bd'))
+      return 'Blu-ray';
+    if (norm.includes('myanimelist') || norm === 'mal') return 'MyAnimeList';
+    if (norm.includes('anilist')) return 'AniList';
+    const exactAnime = ANIME_PLATFORMS.find((p) => normalizeText(p) === norm);
+    if (exactAnime) return exactAnime;
+    return isImdbSource ? 'IMDb' : raw.trim().slice(0, 40);
+  }
+
   if (norm.includes('ps5') || norm.includes('playstation')) return 'PlayStation 5';
   if (norm.includes('switch') || norm.includes('nintendo')) return 'Nintendo Switch';
   if (norm.includes('xbox')) return 'Xbox Series X';
@@ -156,13 +213,48 @@ export function mapExternalPlatform(raw: unknown): string {
   return exact ?? 'PC';
 }
 
-export function mapExternalGenre(raw: unknown): string {
-  const text = Array.isArray(raw)
-    ? raw.map((v) => (typeof v === 'object' && v && 'Name' in v ? String((v as { Name: unknown }).Name) : String(v))).join(' ')
+export function mapExternalGenre(
+  raw: unknown,
+  mediaType: MediaType = 'game'
+): string {
+  const parts = Array.isArray(raw)
+    ? raw.map((v) =>
+        typeof v === 'object' && v && 'Name' in v
+          ? String((v as { Name: unknown }).Name)
+          : String(v)
+      )
     : typeof raw === 'string'
-      ? raw
-      : '';
-  const norm = normalizeText(text);
+      ? raw.split(/[,/|;]+/)
+      : [];
+
+  const cleaned = parts.map((p) => normalizeText(p)).filter(Boolean);
+
+  if (mediaType === 'anime') {
+    // Skip generic "animation" / "anime" when a more specific genre is present
+    const specific = cleaned.filter(
+      (g) => g !== 'animation' && g !== 'animacao' && g !== 'anime'
+    );
+    const searchList = specific.length > 0 ? specific : cleaned;
+
+    for (const g of searchList) {
+      if (g.includes('sci-fi') || g.includes('science fiction') || g.includes('ficcao'))
+        return 'Ficção Científica';
+      if (g.includes('fantasy') || g.includes('fantasia')) return 'Fantasia';
+      if (g.includes('slice of life') || g.includes('cotidiano'))
+        return 'Slice of Life';
+      if (g.includes('comedy') || g.includes('comedia')) return 'Comédia';
+      if (g.includes('mystery') || g.includes('misterio') || g.includes('thriller'))
+        return 'Mistério';
+      if (g.includes('adventure') || g.includes('aventura')) return 'Aventura';
+      if (g.includes('action') || g.includes('acao')) return 'Ação';
+      if (g.includes('drama') || g.includes('romance')) return 'Drama';
+      const exactAnime = ANIME_GENRES.find((ag) => normalizeText(ag) === g);
+      if (exactAnime) return exactAnime;
+    }
+    return 'Fantasia';
+  }
+
+  const norm = cleaned.join(' ');
   if (!norm) return 'Indie';
   if (norm.includes('rpg') || norm.includes('role')) return 'RPG';
   if (norm.includes('roguelike') || norm.includes('roguelite')) return 'Roguelike';
@@ -194,7 +286,7 @@ function parseRating(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const num = Number(raw);
   if (!Number.isFinite(num) || num <= 0) return null;
-  // Support Playnite 0-100 UserScore or 1-10 scales as well as 1-5
+  // Support Playnite 0-100 UserScore or 1-10 scales (MAL/IMDb) as well as 1-5
   if (num > 10) {
     return Math.max(1, Math.min(5, Math.round(num / 20)));
   }
@@ -234,16 +326,123 @@ function extractStringField(obj: Record<string, unknown>, keys: string[]): strin
   return '';
 }
 
+function looksLikeImdbCsvRecord(raw: Record<string, unknown>): boolean {
+  const constVal = extractStringField(raw, ['Const', 'const', 'IMDb ID']);
+  if (/^tt\d{5,12}$/i.test(constVal)) return true;
+  if ('Title Type' in raw && ('IMDb Rating' in raw || 'URL' in raw || 'Num Votes' in raw)) {
+    return true;
+  }
+  const url = extractStringField(raw, ['URL', 'url']);
+  if (url.toLowerCase().includes('imdb.com/title/tt')) return true;
+  return false;
+}
+
+function resolveRecordMediaType(
+  raw: Record<string, unknown>,
+  format: ImportSourceFormat,
+  isImdbRecord: boolean,
+  defaultMediaType: ImportMediaHint
+): MediaType {
+  // 1. Explicit mediaType column always wins unless overridden by explicit hint when absent
+  const explicitRaw = extractStringField(raw, ['mediaType', 'MediaType']).toLowerCase();
+  if (explicitRaw === 'anime') return 'anime';
+  if (explicitRaw === 'game' || explicitRaw === 'jogo') return 'game';
+
+  // 2. Explicit non-auto override chosen by the user in the Import dialog
+  if (defaultMediaType === 'anime') return 'anime';
+  if (defaultMediaType === 'game') return 'game';
+
+  // 3. Auto-detect IMDb CSV rows (TV Series / Animation / Movie vs Video Game)
+  if (isImdbRecord || format === 'imdb-csv') {
+    const titleType = normalizeText(
+      extractStringField(raw, ['Title Type', 'titleType', 'type'])
+    );
+    if (titleType.includes('video game') || titleType === 'videogame') {
+      return 'game';
+    }
+    const genresNorm = normalizeText(
+      String(raw.Genres ?? raw.genres ?? raw.Genre ?? raw.genre ?? '')
+    );
+    if (
+      genresNorm.includes('animation') ||
+      genresNorm.includes('animacao') ||
+      genresNorm.includes('anime') ||
+      titleType.includes('tv') ||
+      titleType.includes('series') ||
+      titleType.includes('movie') ||
+      titleType.includes('ova')
+    ) {
+      return 'anime';
+    }
+  }
+
+  // 4. Auto-detect anime-specific fields or platforms in generic JSON / CSV
+  const typeField = extractStringField(raw, ['type']).toLowerCase();
+  if (typeField === 'anime') return 'anime';
+
+  if (
+    raw.episodesWatched !== undefined ||
+    raw.EpisodesWatched !== undefined ||
+    raw.totalEpisodes !== undefined ||
+    raw.TotalEpisodes !== undefined ||
+    raw.malId !== undefined ||
+    raw.anilistId !== undefined
+  ) {
+    return 'anime';
+  }
+
+  const platNorm = normalizeText(
+    extractStringField(raw, ['platform', 'Platform', 'Source', 'source'])
+  );
+  if (
+    platNorm.includes('crunchyroll') ||
+    platNorm.includes('myanimelist') ||
+    platNorm.includes('anilist') ||
+    platNorm.includes('hidive') ||
+    platNorm.includes('imdb')
+  ) {
+    return 'anime';
+  }
+
+  return 'game';
+}
+
 function normalizeRecordToGameInput(
   raw: Record<string, unknown>,
-  format: ImportSourceFormat
+  format: ImportSourceFormat,
+  defaultMediaType: ImportMediaHint = 'auto'
 ): GameFormInput | null {
-  const title = extractStringField(raw, ['title', 'Title', 'Name', 'name', 'app_name', 'game']);
+  const title = extractStringField(raw, [
+    'title',
+    'Title',
+    'Original Title',
+    'Name',
+    'name',
+    'app_name',
+    'game',
+  ]);
   if (!title) return null;
 
+  const isImdbRecord = format === 'imdb-csv' || looksLikeImdbCsvRecord(raw);
+  const mediaType = resolveRecordMediaType(
+    raw,
+    format,
+    isImdbRecord,
+    defaultMediaType
+  );
+
   const developer =
-    extractStringField(raw, ['developer', 'Developer', 'Developers', 'developers', 'studio', 'Publisher']) ||
-    'Estúdio não informado';
+    extractStringField(raw, [
+      'developer',
+      'Developer',
+      'Developers',
+      'developers',
+      'studio',
+      'Studio',
+      'Directors',
+      'Director',
+      'Publisher',
+    ]) || (isImdbRecord ? 'IMDb' : 'Estúdio não informado');
 
   const platformRaw = extractStringField(raw, [
     'platform',
@@ -254,56 +453,127 @@ function normalizeRecordToGameInput(
     'store',
     'launcher',
   ]);
-  const platform = mapExternalPlatform(platformRaw || (format === 'epic-heroic-json' ? 'PC' : 'PC'));
+  const platform = mapExternalPlatform(platformRaw, mediaType, isImdbRecord);
 
-  const genreRaw =
-    raw.genre ?? raw.Genre ?? raw.Genres ?? raw.genres ?? '';
-  const genre = mapExternalGenre(genreRaw);
+  const genreRaw = raw.genre ?? raw.Genre ?? raw.Genres ?? raw.genres ?? '';
+  const genre = mapExternalGenre(genreRaw, mediaType);
 
   const releaseYear = parseYear(
-    raw.releaseYear ?? raw.ReleaseYear ?? raw.ReleaseDate ?? raw.year ?? raw.Year
+    raw.releaseYear ??
+      raw.ReleaseYear ??
+      raw.ReleaseDate ??
+      raw['Release Date'] ??
+      raw.year ??
+      raw.Year
   );
 
   const isPlaynite = format === 'playnite-json';
   const playtimeRaw =
-    raw.hoursPlayed ?? raw.HoursPlayed ?? raw.hours ?? raw.Playtime ?? raw.playtime_forever;
+    raw.hoursPlayed ??
+    raw.HoursPlayed ??
+    raw.hours ??
+    raw.Playtime ??
+    raw.playtime_forever;
   const hoursPlayed =
     raw.playtime_forever !== undefined
       ? Math.round(Number(raw.playtime_forever || 0) / 60)
       : parseHours(playtimeRaw, isPlaynite || raw.Playtime !== undefined);
 
+  const episodesWatched = parseHours(
+    raw.episodesWatched ?? raw.EpisodesWatched ?? raw.episodes ?? 0,
+    false
+  );
+  const totalEpNum = Number(
+    raw.totalEpisodes ?? raw.TotalEpisodes ?? raw.Episodes ?? ''
+  );
+  const totalEpisodes =
+    mediaType === 'anime' && Number.isFinite(totalEpNum) && totalEpNum > 0
+      ? Math.round(totalEpNum)
+      : null;
+
+  const yourRating = parseRating(
+    raw['Your Rating'] ?? raw.yourRating ?? raw.rating ?? raw.Rating ?? raw.UserScore ?? raw.score
+  );
+
   const statusRaw =
-    raw.status ?? raw.Status ?? raw.CompletionStatus ?? (hoursPlayed > 0 ? 'playing' : 'wishlist');
+    raw.status ??
+    raw.Status ??
+    raw.CompletionStatus ??
+    (isImdbRecord
+      ? yourRating
+        ? 'completed'
+        : 'wishlist'
+      : mediaType === 'anime'
+        ? episodesWatched > 0
+          ? totalEpisodes && episodesWatched >= totalEpisodes
+            ? 'completed'
+            : 'playing'
+          : 'wishlist'
+        : hoursPlayed > 0
+          ? 'playing'
+          : 'wishlist');
+
   const status = mapExternalStatus(
     typeof statusRaw === 'object' && statusRaw && 'Name' in statusRaw
       ? (statusRaw as { Name: unknown }).Name
       : statusRaw
   );
 
-  const rating = parseRating(raw.rating ?? raw.Rating ?? raw.UserScore ?? raw.score);
   const favRaw = raw.isFavorite ?? raw.Favorite ?? raw.favorite;
   const isFavorite =
     favRaw === true || favRaw === 'true' || favRaw === '1' || favRaw === 'yes';
 
   let coverUrl: string | null = null;
-  const rawCover = extractStringField(raw, ['coverUrl', 'CoverUrl', 'art_cover', 'cover', 'CoverImage']);
+  const rawCover = extractStringField(raw, [
+    'coverUrl',
+    'CoverUrl',
+    'art_cover',
+    'cover',
+    'CoverImage',
+    'image',
+    'poster',
+  ]);
   if (rawCover && isSafeCoverUrl(rawCover)) {
     coverUrl = rawCover;
-  } else {
-    const appIdCandidate = Number(raw.appId ?? raw.appid ?? raw.steamAppId ?? raw.GameId);
+  } else if (mediaType === 'game') {
+    const appIdCandidate = Number(
+      raw.appId ?? raw.appid ?? raw.steamAppId ?? raw.GameId
+    );
     if (
       Number.isInteger(appIdCandidate) &&
       appIdCandidate > 0 &&
-      (normalizeText(platformRaw).includes('steam') || raw.appid !== undefined || raw.steamAppId !== undefined)
+      (normalizeText(platformRaw).includes('steam') ||
+        raw.appid !== undefined ||
+        raw.steamAppId !== undefined)
     ) {
       coverUrl = buildSteamLibraryCoverUrl(appIdCandidate);
     }
   }
 
-  const summary = extractStringField(raw, ['summary', 'Summary', 'Description', 'description'])
+  let summary = extractStringField(raw, [
+    'summary',
+    'Summary',
+    'Description',
+    'description',
+  ])
     .replace(/<[^>]*>/g, '')
     .slice(0, 260);
-  const notes = extractStringField(raw, ['notes', 'Notes']).slice(0, 2000);
+
+  if (!summary && isImdbRecord) {
+    const parts: string[] = [];
+    const orig = extractStringField(raw, ['Original Title']);
+    const tType = extractStringField(raw, ['Title Type']);
+    const imdbRate = extractStringField(raw, ['IMDb Rating']);
+    if (orig && orig.toLowerCase() !== title.toLowerCase()) parts.push(orig);
+    if (tType) parts.push(tType);
+    if (imdbRate) parts.push(`IMDb ${imdbRate}/10`);
+    summary = parts.join(' · ').slice(0, 260);
+  }
+
+  const notes = extractStringField(raw, ['notes', 'Notes', 'Comment']).slice(
+    0,
+    2000
+  );
 
   const rawAchievements =
     raw.achievements ?? raw.Achievements ?? raw.trophies ?? raw.Trophies;
@@ -314,13 +584,10 @@ function normalizeRecordToGameInput(
         (format === 'playnite-json' ? 'playnite' : null)
     ) ?? null;
 
-  const rawMedia = extractStringField(raw, ['mediaType', 'MediaType', 'type']).toLowerCase();
-  const mediaType = rawMedia === 'anime' ? ('anime' as const) : ('game' as const);
-  const episodesWatched = parseHours(raw.episodesWatched ?? raw.EpisodesWatched ?? 0, false);
-  const totalEpNum = Number(raw.totalEpisodes ?? raw.TotalEpisodes ?? '');
-  const totalEpisodes =
-    Number.isFinite(totalEpNum) && totalEpNum > 0 ? Math.round(totalEpNum) : null;
-  const externalId = extractStringField(raw, ['externalId', 'malId']) || null;
+  const rawImdbId = extractStringField(raw, ['Const', 'const', 'IMDb ID']);
+  const externalId =
+    extractStringField(raw, ['externalId', 'malId']) ||
+    (/^tt\d{5,12}$/i.test(rawImdbId) ? `imdb:${rawImdbId.toLowerCase()}` : null);
 
   return {
     title: title.slice(0, 120),
@@ -329,7 +596,7 @@ function normalizeRecordToGameInput(
     genre,
     releaseYear,
     status,
-    rating,
+    rating: yourRating,
     hoursPlayed,
     isFavorite,
     coverUrl,
@@ -413,13 +680,15 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
 
 export function parseImportFileContent(
   content: string,
-  fileName = ''
+  fileName = '',
+  options?: ParseImportOptions
 ): ParsedImportResult {
   const trimmed = content.trim();
   if (!trimmed) {
     throw new Error('O arquivo está vazio.');
   }
 
+  const defaultMediaType: ImportMediaHint = options?.defaultMediaType ?? 'auto';
   const lowerName = fileName.toLowerCase();
   const looksJson =
     trimmed.startsWith('{') || trimmed.startsWith('[') || lowerName.endsWith('.json');
@@ -439,7 +708,10 @@ export function parseImportFileContent(
     if (Array.isArray(parsed)) {
       rawList = parsed;
       const sample = parsed[0] as Record<string, unknown> | undefined;
-      if (sample && ('CompletionStatus' in sample || 'Playtime' in sample || 'Source' in sample)) {
+      if (
+        sample &&
+        ('CompletionStatus' in sample || 'Playtime' in sample || 'Source' in sample)
+      ) {
         format = 'playnite-json';
         formatLabel = 'Playnite (JSON)';
       } else if (sample && ('app_name' in sample || 'art_cover' in sample)) {
@@ -454,7 +726,13 @@ export function parseImportFileContent(
         rawList = obj.games;
       } else if (Array.isArray(obj.games)) {
         rawList = obj.games;
-        formatLabel = 'Lista de jogos (JSON)';
+        formatLabel = 'Lista de títulos (JSON)';
+      } else if (Array.isArray(obj.animes)) {
+        rawList = obj.animes;
+        formatLabel = 'Lista de animes (JSON)';
+      } else if (Array.isArray(obj.items)) {
+        rawList = obj.items;
+        formatLabel = 'Lista de títulos (JSON)';
       } else if (Array.isArray(obj.library)) {
         rawList = obj.library;
         format = 'epic-heroic-json';
@@ -465,7 +743,7 @@ export function parseImportFileContent(
         formatLabel = 'Playnite (JSON)';
       } else {
         throw new Error(
-          'Estrutura JSON não reconhecida. Envie um backup REPLAY, Playnite, Heroic/Epic ou lista de jogos.'
+          'Estrutura JSON não reconhecida. Envie um backup REPLAY, Playnite, Heroic/Epic ou lista de títulos.'
         );
       }
     }
@@ -473,14 +751,15 @@ export function parseImportFileContent(
     const games: GameFormInput[] = [];
     let skippedCount = 0;
 
-    for (const item of rawList.slice(0, 300)) {
+    for (const item of rawList.slice(0, MAX_IMPORT_ROWS)) {
       if (!item || typeof item !== 'object') {
         skippedCount += 1;
         continue;
       }
       const mapped = normalizeRecordToGameInput(
         item as Record<string, unknown>,
-        format
+        format,
+        defaultMediaType
       );
       if (mapped) {
         games.push(mapped);
@@ -490,13 +769,13 @@ export function parseImportFileContent(
     }
 
     if (games.length === 0) {
-      throw new Error('Nenhum jogo válido encontrado neste arquivo JSON.');
+      throw new Error('Nenhum título válido encontrado neste arquivo JSON.');
     }
 
     return { format, formatLabel, games, skippedCount };
   }
 
-  // CSV path (supports REPLAY CSV, Playnite CSV, or generic spreadsheet)
+  // CSV path (supports IMDb CSV, REPLAY CSV, Playnite CSV, or generic spreadsheet)
   const records = parseCsvText(trimmed);
   if (records.length === 0) {
     throw new Error(
@@ -504,10 +783,13 @@ export function parseImportFileContent(
     );
   }
 
+  const isImdbCsv = records.slice(0, 5).some((r) => looksLikeImdbCsvRecord(r));
+  const format: ImportSourceFormat = isImdbCsv ? 'imdb-csv' : 'csv';
+
   const games: GameFormInput[] = [];
   let skippedCount = 0;
-  for (const rec of records.slice(0, 300)) {
-    const mapped = normalizeRecordToGameInput(rec, 'csv');
+  for (const rec of records.slice(0, MAX_IMPORT_ROWS)) {
+    const mapped = normalizeRecordToGameInput(rec, format, defaultMediaType);
     if (mapped) {
       games.push(mapped);
     } else {
@@ -516,12 +798,19 @@ export function parseImportFileContent(
   }
 
   if (games.length === 0) {
-    throw new Error('Nenhum jogo válido encontrado nas linhas do CSV.');
+    throw new Error('Nenhum título válido encontrado nas linhas do CSV.');
   }
 
+  const allAnime = games.every((g) => g.mediaType === 'anime');
+  const formatLabel = isImdbCsv
+    ? 'IMDb (CSV)'
+    : allAnime
+      ? 'Planilha de Animes (CSV)'
+      : 'Planilha / Playnite (CSV)';
+
   return {
-    format: 'csv',
-    formatLabel: 'Planilha / Playnite (CSV)',
+    format,
+    formatLabel,
     games,
     skippedCount,
   };
@@ -534,9 +823,10 @@ export function partitionImportCandidates(
   fresh: GameFormInput[];
   duplicates: Array<{ incoming: GameFormInput; existing: GameItem }>;
 } {
-  const existingByTitle = new Map<string, GameItem>();
+  const existingByKey = new Map<string, GameItem>();
   for (const item of existing) {
-    existingByTitle.set(normalizeText(item.title), item);
+    const mt = item.mediaType ?? 'game';
+    existingByKey.set(`${mt}:${normalizeText(item.title)}`, item);
   }
 
   const seenIncoming = new Set<string>();
@@ -544,11 +834,13 @@ export function partitionImportCandidates(
   const duplicates: Array<{ incoming: GameFormInput; existing: GameItem }> = [];
 
   for (const candidate of incoming) {
-    const key = normalizeText(candidate.title);
-    if (!key || seenIncoming.has(key)) continue;
+    const mt = candidate.mediaType ?? 'game';
+    const normTitle = normalizeText(candidate.title);
+    const key = `${mt}:${normTitle}`;
+    if (!normTitle || seenIncoming.has(key)) continue;
     seenIncoming.add(key);
 
-    const match = existingByTitle.get(key);
+    const match = existingByKey.get(key);
     if (match) {
       duplicates.push({ incoming: candidate, existing: match });
     } else {
@@ -567,7 +859,8 @@ export type InlineEditorFormat = 'auto' | 'json' | 'csv';
  */
 export function parseRawImportText(
   rawText: string,
-  preferredFormat: InlineEditorFormat = 'auto'
+  preferredFormat: InlineEditorFormat = 'auto',
+  options?: ParseImportOptions
 ): ParsedImportResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
@@ -584,7 +877,8 @@ export function parseRawImportText(
 
   return parseImportFileContent(
     trimmed,
-    resolvedFormat === 'json' ? 'editor-input.json' : 'editor-input.csv'
+    resolvedFormat === 'json' ? 'editor-input.json' : 'editor-input.csv',
+    options
   );
 }
 
@@ -635,4 +929,3 @@ export function buildSampleImportTemplate(format: 'json' | 'csv'): string {
     2
   );
 }
-

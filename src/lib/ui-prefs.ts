@@ -4,6 +4,7 @@ import {
   type MediaType,
 } from './games-logic.ts';
 import type { StorageLike } from './player-prefs.ts';
+import { shouldDefaultUiSoundsEnabled } from './api.ts';
 
 export const GRID_DENSITY_OPTIONS = [
   'compact',
@@ -16,13 +17,24 @@ export interface UiPreferences {
   gridDensity: GridDensity;
   showContinueShelf: boolean;
   enableQuickLook: boolean;
+  soundEffectsEnabled: boolean;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   gridDensity: 'comfortable',
   showContinueShelf: true,
   enableQuickLook: true,
+  soundEffectsEnabled: false,
 };
+
+export function getDefaultUiPreferences(
+  platformOpts?: Parameters<typeof shouldDefaultUiSoundsEnabled>[0]
+): UiPreferences {
+  return {
+    ...DEFAULT_UI_PREFERENCES,
+    soundEffectsEnabled: shouldDefaultUiSoundsEnabled(platformOpts),
+  };
+}
 
 const UI_PREFS_STORAGE_KEY = 'replay:ui-prefs:v1';
 
@@ -42,9 +54,12 @@ function getUiPrefsKey(profileId?: string): string {
   return `${UI_PREFS_STORAGE_KEY}:${clean}`;
 }
 
-export function sanitizeUiPreferences(raw: unknown): UiPreferences {
+export function sanitizeUiPreferences(
+  raw: unknown,
+  fallbackDefaults: UiPreferences = getDefaultUiPreferences()
+): UiPreferences {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_UI_PREFERENCES };
+    return { ...fallbackDefaults };
   }
   const obj = raw as Record<string, unknown>;
   const rawDensity =
@@ -53,18 +68,22 @@ export function sanitizeUiPreferences(raw: unknown): UiPreferences {
     rawDensity
   )
     ? (rawDensity as GridDensity)
-    : DEFAULT_UI_PREFERENCES.gridDensity;
+    : fallbackDefaults.gridDensity;
 
   return {
     gridDensity,
     showContinueShelf:
       typeof obj.showContinueShelf === 'boolean'
         ? obj.showContinueShelf
-        : DEFAULT_UI_PREFERENCES.showContinueShelf,
+        : fallbackDefaults.showContinueShelf,
     enableQuickLook:
       typeof obj.enableQuickLook === 'boolean'
         ? obj.enableQuickLook
-        : DEFAULT_UI_PREFERENCES.enableQuickLook,
+        : fallbackDefaults.enableQuickLook,
+    soundEffectsEnabled:
+      typeof obj.soundEffectsEnabled === 'boolean'
+        ? obj.soundEffectsEnabled
+        : fallbackDefaults.soundEffectsEnabled,
   };
 }
 
@@ -72,8 +91,9 @@ export function loadUiPreferences(
   storage?: StorageLike | null,
   profileId?: string
 ): UiPreferences {
+  const defaults = getDefaultUiPreferences();
   const store = getBrowserStorage(storage);
-  if (!store) return { ...DEFAULT_UI_PREFERENCES };
+  if (!store) return { ...defaults };
   try {
     const key = getUiPrefsKey(profileId);
     const raw =
@@ -81,10 +101,10 @@ export function loadUiPreferences(
       (key !== UI_PREFS_STORAGE_KEY
         ? store.getItem(UI_PREFS_STORAGE_KEY)
         : null);
-    if (!raw) return { ...DEFAULT_UI_PREFERENCES };
-    return sanitizeUiPreferences(JSON.parse(raw));
+    if (!raw) return { ...defaults };
+    return sanitizeUiPreferences(JSON.parse(raw), defaults);
   } catch {
-    return { ...DEFAULT_UI_PREFERENCES };
+    return { ...defaults };
   }
 }
 

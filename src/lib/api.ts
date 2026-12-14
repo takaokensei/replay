@@ -315,6 +315,26 @@ export function isAndroidTvDevice(opts?: {
   return false;
 }
 
+/**
+ * Platform-aware default for tactile UI sound effects:
+ * - Desktop (Windows, macOS, Linux): OFF by default (physical mouse/trackpad already clicks).
+ * - Mobile (iOS / iPadOS, Android) & TV (tvOS, Android TV, Smart TV): ON by default.
+ */
+export function shouldDefaultUiSoundsEnabled(opts?: {
+  userAgent?: string;
+  platform?: string;
+  search?: string;
+  maxTouchPoints?: number;
+  screenWidth?: number;
+  screenHeight?: number;
+}): boolean {
+  if (isAndroidTvDevice(opts)) {
+    return true;
+  }
+  const os = detectOperatingSystem(opts);
+  return os === 'ios' || os === 'android';
+}
+
 export interface ShortcutCombo {
   key: string;
   mod?: boolean;

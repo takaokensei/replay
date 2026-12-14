@@ -440,7 +440,7 @@ export function ProfileEditorSheet({
                     }}
                     placeholder={isPt ? 'Ex: Sala TV' : 'e.g. Living Room'}
                     data-testid="profile-editor-name-input"
-                    className="w-full min-w-0 bg-transparent text-right text-[14px] font-medium text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
+                    className="w-full min-w-0 rounded-md bg-transparent text-right text-[14px] font-medium text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                   />
                 </label>
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowLeftRight,
@@ -61,7 +61,9 @@ import {
 import { PLAYBACK_SPEEDS, type PlaybackSpeed } from '@/src/lib/player-utils';
 import type { UserProfile } from '@/src/lib/profiles';
 import type { GridDensity, UiPreferences } from '@/src/lib/ui-prefs';
+import { triggerAppleUiSound } from '@/src/lib/ui-sound';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
+import { computeScrollEdgeState } from '@/src/lib/sheet-chrome';
 import { cn } from '@/src/lib/utils';
 
 export type SettingsTabId =
@@ -144,11 +146,11 @@ function SettingsGroup({
   return (
     <section className="space-y-2">
       {title && (
-        <h3 className="px-1 text-[12px] font-semibold text-[var(--text-secondary)]">
+        <h3 className="px-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
           {title}
         </h3>
       )}
-      <div className="divide-y divide-[var(--border-hairline)] rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+      <div className="replay-settings-group divide-y divide-[var(--border-hairline)] rounded-[16px] overflow-hidden">
         {children}
       </div>
     </section>
@@ -209,16 +211,37 @@ export function SystemSettingsDialog({
   const isJa = locale === 'ja';
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [scrolledTop, setScrolledTop] = useState(false);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [playerPrefs, setPlayerPrefs] = useState<PlayerPreferences>(() =>
     loadPlayerPreferences(undefined, activeProfile.id)
   );
+
+  const handleCanvasScroll = useCallback(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const edge = computeScrollEdgeState(
+      el.scrollTop,
+      el.scrollHeight,
+      el.clientHeight
+    );
+    setScrolledTop(edge.scrolledFromTop);
+  }, []);
 
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
       setPlayerPrefs(loadPlayerPreferences(undefined, activeProfile.id));
+      setScrolledTop(false);
     }
   }, [open, initialTab, activeProfile.id]);
+
+  useEffect(() => {
+    if (canvasRef.current) {
+      canvasRef.current.scrollTop = 0;
+    }
+    setScrolledTop(false);
+  }, [activeTab]);
 
   const updatePlayerPref = (patch: Partial<PlayerPreferences>) => {
     const next = savePlayerPreferences(patch, undefined, activeProfile.id);
@@ -261,6 +284,9 @@ export function SystemSettingsDialog({
           reduceTransparency: 'Reduzir transparência',
           reduceTransparencyDesc:
             'Substitui camadas translúcidas Liquid Glass por superfícies sólidas de maior contraste.',
+          soundEffects: 'Efeitos sonoros táteis',
+          soundEffectsDesc:
+            'Toque físico discreto em botões, alternadores e capas. Ativo por padrão no celular e TV; opcional no PC.',
         },
         library: {
           layoutGroup: 'Grade e densidade',
@@ -371,6 +397,9 @@ export function SystemSettingsDialog({
             reduceTransparency: '透明度を下げる',
             reduceTransparencyDesc:
               'Liquid Glass の半透明レイヤーを高コントラストな不透明サーフェスに切り替えます。',
+            soundEffects: 'タッチ操作音',
+            soundEffectsDesc:
+              'ボタンやカード選択時の控えめなクリック音。スマホ・TVでは標準オン、PCではオフです。',
           },
           library: {
             layoutGroup: 'グリッドと密度',
@@ -476,6 +505,9 @@ export function SystemSettingsDialog({
             reduceTransparency: 'Reduce Transparency',
             reduceTransparencyDesc:
               'Replaces translucent Liquid Glass layers with higher-contrast opaque surfaces.',
+            soundEffects: 'Tactile Sound Effects',
+            soundEffectsDesc:
+              'Subtle physical clicks on buttons, switches, and cards. On by default on mobile & TV; optional on desktop.',
           },
           library: {
             layoutGroup: 'Grid & Density',
@@ -593,7 +625,10 @@ export function SystemSettingsDialog({
         className="sm:max-w-[820px] sm:h-[640px] sm:max-h-[86dvh]"
       >
         {/* Top macOS System Settings Window Bar */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-3.5 shrink-0">
+        <div
+          data-scrolled={scrolledTop ? 'true' : 'false'}
+          className="replay-sheet-chrome-top flex items-center justify-between gap-3 px-5 py-3.5 shrink-0"
+        >
           <DialogHeader className="space-y-0.5 pr-0 text-left">
             <DialogTitle className="flex items-center gap-2 text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               <Settings className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} />
@@ -607,7 +642,7 @@ export function SystemSettingsDialog({
             type="button"
             onClick={() => onOpenChange(false)}
             aria-label={copy.close}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
@@ -649,7 +684,7 @@ export function SystemSettingsDialog({
           {/* Desktop Left Settings Source List */}
           <aside
             aria-label={copy.title}
-            className="hidden md:flex w-[212px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-2.5 gap-0.5 overflow-y-auto"
+            className="hidden md:flex w-[220px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/85 p-2.5 gap-0.5 overflow-y-auto"
           >
             {tabItems.map((tab) => {
               const Icon = tab.icon;
@@ -662,19 +697,22 @@ export function SystemSettingsDialog({
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    'flex h-[34px] w-full items-center gap-2.5 rounded-[8px] px-2.5 text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                    'flex h-[36px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                     active
-                      ? 'bg-[var(--accent)] text-white font-medium'
+                      ? 'bg-[var(--accent)] text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
                       : 'text-[var(--text-primary)]/90 hover:bg-[var(--bg-hover)] font-normal'
                   )}
                 >
-                  <Icon
+                  <span
                     className={cn(
-                      'h-[15px] w-[15px] shrink-0',
-                      active ? 'text-white' : 'text-[var(--accent)]'
+                      'inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] transition-colors',
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[var(--bg-subtle)] text-[var(--accent)]'
                     )}
-                    strokeWidth={1.9}
-                  />
+                  >
+                    <Icon className="h-[13.5px] w-[13.5px]" strokeWidth={2} />
+                  </span>
                   <span className="truncate">{tab.label}</span>
                 </button>
               );
@@ -682,7 +720,12 @@ export function SystemSettingsDialog({
           </aside>
 
           {/* Right Settings Detail Canvas */}
-          <div className="min-w-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-[var(--bg-canvas)]">
+          <div
+            ref={canvasRef}
+            onScroll={handleCanvasScroll}
+            data-testid="settings-detail-canvas"
+            className="replay-settings-canvas min-w-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"
+          >
             {activeTab === 'general' && (
               <>
                 <SettingsGroup title={copy.general.languageGroup}>
@@ -753,7 +796,7 @@ export function SystemSettingsDialog({
                           onOpenChange(false);
                           onOpenProfileSwitcher();
                         }}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:opacity-92 transition-opacity cursor-pointer"
+                        className="replay-primary-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium cursor-pointer"
                       >
                         <Users className="h-3.5 w-3.5" />
                         <span>{copy.general.switchProfile}</span>
@@ -819,7 +862,7 @@ export function SystemSettingsDialog({
                             })
                           }
                           className={cn(
-                            'group flex flex-col items-start gap-2.5 rounded-[12px] border p-3 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                            'group flex flex-col items-start gap-2.5 rounded-[12px] border p-3 text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                             active
                               ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/25 bg-[var(--bg-active)]/40'
                               : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
@@ -882,6 +925,26 @@ export function SystemSettingsDialog({
                         onChange={onToggleReduceTransparency}
                         ariaLabel={copy.appearance.reduceTransparency}
                         testId="settings-reduce-transparency-switch"
+                      />
+                    }
+                  />
+                  <SettingsRow
+                    label={copy.appearance.soundEffects}
+                    description={copy.appearance.soundEffectsDesc}
+                    control={
+                      <MacSwitch
+                        checked={uiPrefs.soundEffectsEnabled}
+                        onChange={() => {
+                          const nextEnabled = !uiPrefs.soundEffectsEnabled;
+                          onUpdateUiPrefs({
+                            soundEffectsEnabled: nextEnabled,
+                          });
+                          if (nextEnabled) {
+                            triggerAppleUiSound('toggleOn', true);
+                          }
+                        }}
+                        ariaLabel={copy.appearance.soundEffects}
+                        testId="settings-sound-effects-switch"
                       />
                     }
                   />
@@ -986,7 +1049,7 @@ export function SystemSettingsDialog({
                             playbackRate: Number(e.target.value) as PlaybackSpeed,
                           })
                         }
-                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                       >
                         {PLAYBACK_SPEEDS.map((speed) => (
                           <option key={speed} value={speed}>
@@ -1045,7 +1108,7 @@ export function SystemSettingsDialog({
                   <div
                     data-testid="settings-caption-preview"
                     className={cn(
-                      'relative flex h-[116px] w-full justify-center overflow-hidden bg-[#141417] px-5 transition-all duration-150',
+                      'relative flex h-[116px] w-full justify-center overflow-hidden bg-[#141417] px-5 transition-[background-color,padding] duration-150',
                       playerPrefs.subtitleBottomPosition === 'high'
                         ? 'items-center pb-5'
                         : playerPrefs.subtitleBottomPosition === 'low'
@@ -1064,7 +1127,7 @@ export function SystemSettingsDialog({
                         color: SUBTITLE_COLOR_HEX_MAP[playerPrefs.subtitleColor],
                       }}
                       className={cn(
-                        'relative z-10 max-w-full text-center font-medium leading-snug transition-all duration-150',
+                        'relative z-10 max-w-full text-center font-medium leading-snug transition-[color,background-color,opacity,font-size] duration-150',
                         captionSizeClass[playerPrefs.subtitleSize],
                         captionStyleClass[playerPrefs.subtitleStyle]
                       )}
@@ -1102,7 +1165,7 @@ export function SystemSettingsDialog({
                                 data-testid={`settings-caption-preset-${preset.id}`}
                                 onClick={() => updatePlayerPref(preset.patch)}
                                 className={cn(
-                                  'group flex flex-col items-start gap-1.5 rounded-[10px] border p-2 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                                  'group flex flex-col items-start gap-1.5 rounded-[10px] border p-2 text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                                   selected
                                     ? 'border-[var(--accent)] bg-[var(--bg-active)]/50 ring-1 ring-[var(--accent)]/30'
                                     : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
@@ -1186,7 +1249,7 @@ export function SystemSettingsDialog({
                             subtitleStyle: e.target.value as SubtitleVisualStyle,
                           })
                         }
-                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                       >
                         {SUBTITLE_STYLE_OPTIONS.map((style) => (
                           <option key={style} value={style}>
@@ -1209,7 +1272,7 @@ export function SystemSettingsDialog({
                               .value as SubtitleFontFamily,
                           })
                         }
-                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                        className="h-8 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 cursor-pointer"
                       >
                         {SUBTITLE_FONT_OPTIONS.map((font) => (
                           <option key={font} value={font}>

@@ -25,7 +25,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { CustomCollection } from '@/src/lib/custom-collections';
-import { getSmartListIconComponent } from '@/src/components/SmartListDialog';
+import { getSmartListIconComponent } from '@/src/lib/smart-list-icons';
 import {
   isSidebarCollectionDroppable,
   parseLibraryDragPayload,
@@ -55,7 +55,7 @@ import {
   type SidebarCollection,
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
-import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
+import { APPLE_EASE } from '@/src/lib/motion';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
 
@@ -260,22 +260,14 @@ export function Sidebar({
               tabIndex={collapsed ? -1 : 0}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                 isDragOver
                   ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
                   : isActive
-                    ? 'text-[var(--text-primary)] font-medium'
+                    ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
               )}
             >
-              {isActive && !isDragOver && (
-                <motion.span
-                  layoutId="replay-sidebar-active-row"
-                  aria-hidden="true"
-                  transition={APPLE_SPRING_SNAPPY}
-                  className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
-                />
-              )}
               <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                 <Icon
                   className={cn(
@@ -419,6 +411,18 @@ export function Sidebar({
               aria-label={t.media.switcherAria}
               className="relative grid grid-cols-2 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.065] p-[3px] shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.28)]"
             >
+              {/* Pure GPU-composited sliding thumb — never drifts vertically on view/scroll restoration */}
+              <span
+                aria-hidden="true"
+                data-testid="sidebar-media-thumb"
+                style={{
+                  transform:
+                    activeMediaType === 'anime'
+                      ? 'translate3d(100%, 0, 0)'
+                      : 'translate3d(0%, 0, 0)',
+                }}
+                className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-[7.5px] bg-white dark:bg-[#3c3c42] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.44),inset_0_0.5px_0_rgba(255,255,255,0.16)] transition-transform duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+              />
               {(
                 [
                   { id: 'game' as const, label: t.media.games, icon: Gamepad2 },
@@ -437,28 +441,20 @@ export function Sidebar({
                     tabIndex={collapsed ? -1 : 0}
                     onClick={() => onSelectMediaType(tab.id)}
                     className={cn(
-                      'relative inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[7.5px] text-[12px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                      'relative z-10 inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[7.5px] text-[12px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                       active
                         ? 'text-[var(--text-primary)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="replay-sidebar-media-segment"
-                        aria-hidden="true"
-                        transition={APPLE_SPRING_SNAPPY}
-                        className="pointer-events-none absolute inset-0 rounded-[7.5px] bg-white dark:bg-[#3c3c42] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.44),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
-                      />
-                    )}
                     <TabIcon
                       className={cn(
-                        'relative z-10 h-[13px] w-[13px] shrink-0 transition-opacity',
+                        'h-[13px] w-[13px] shrink-0 transition-opacity duration-150',
                         active ? 'opacity-95 text-[var(--accent)]' : 'opacity-65'
                       )}
                       strokeWidth={1.95}
                     />
-                    <span className="relative z-10 truncate">{tab.label}</span>
+                    <span className="truncate">{tab.label}</span>
                   </button>
                 );
               })}
@@ -614,20 +610,12 @@ export function Sidebar({
                           tabIndex={collapsed ? -1 : 0}
                           aria-current={isActive ? 'page' : undefined}
                           className={cn(
-                            'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                            'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                             isActive
-                              ? 'text-[var(--text-primary)] font-medium'
+                              ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
                               : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
                           )}
                         >
-                          {isActive && (
-                            <motion.span
-                              layoutId="replay-sidebar-active-row"
-                              aria-hidden="true"
-                              transition={APPLE_SPRING_SNAPPY}
-                              className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
-                            />
-                          )}
                           <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                             <SmartIcon
                               className={cn(
@@ -772,7 +760,7 @@ export function Sidebar({
                           }}
                           data-testid="sidebar-new-list-input"
                           placeholder={t.customLists.placeholder}
-                          className="h-7 min-w-0 flex-1 rounded-[7px] border border-[var(--accent)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
+                          className="h-7 min-w-0 flex-1 rounded-[7px] border border-[var(--accent)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                         />
                         <button
                           type="submit"
@@ -843,7 +831,7 @@ export function Sidebar({
                                         setRenamingListName('');
                                       }
                                     }}
-                                    className="h-7 min-w-0 flex-1 rounded-[7px] border border-[var(--accent)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] focus:outline-none"
+                                    className="h-7 min-w-0 flex-1 rounded-[7px] border border-[var(--accent)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
                                   />
                                   <button
                                     type="submit"
@@ -897,22 +885,14 @@ export function Sidebar({
                                       tabIndex={collapsed ? -1 : 0}
                                       aria-current={isActive ? 'page' : undefined}
                                       className={cn(
-                                        'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                                        'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                                         isDragOver
                                           ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
                                           : isActive
-                                            ? 'text-[var(--text-primary)] font-medium'
+                                            ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
                                             : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
                                       )}
                                     >
-                                      {isActive && !isDragOver && (
-                                        <motion.span
-                                          layoutId="replay-sidebar-active-row"
-                                          aria-hidden="true"
-                                          transition={APPLE_SPRING_SNAPPY}
-                                          className="pointer-events-none absolute inset-0 rounded-[9px] bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)]"
-                                        />
-                                      )}
                                       <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                                         <ListMusic
                                           className={cn(

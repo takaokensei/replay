@@ -31,6 +31,9 @@ import { cn } from '@/src/lib/utils';
 interface RecommendationAnimeDetailViewProps {
   card: VerifiedRecommendationCard;
   isAdded: boolean;
+  positionLabel?: string;
+  onPrev?: () => void;
+  onNext?: () => void;
   onBack: () => void;
   onClose: () => void;
   onAdd: (card: VerifiedRecommendationCard) => Promise<void> | void;
@@ -82,6 +85,9 @@ function formatSourceLabel(source: 'anilist' | 'kitsu' | 'wallhaven' | 'mal'): s
 export function RecommendationAnimeDetailView({
   card,
   isAdded,
+  positionLabel,
+  onPrev,
+  onNext,
   onBack,
   onClose,
   onAdd,
@@ -166,6 +172,8 @@ export function RecommendationAnimeDetailView({
         closePreview: 'Close preview',
         prevImage: 'Previous artwork',
         nextImage: 'Next artwork',
+        prevPick: 'Previous recommendation',
+        nextPick: 'Next recommendation',
       };
     }
     if (locale === 'ja') {
@@ -192,6 +200,8 @@ export function RecommendationAnimeDetailView({
         closePreview: 'プレビューを閉じる',
         prevImage: '前の画像',
         nextImage: '次の画像',
+        prevPick: '前のおすすめ',
+        nextPick: '次のおすすめ',
       };
     }
     return {
@@ -217,6 +227,8 @@ export function RecommendationAnimeDetailView({
       closePreview: 'Fechar prévia',
       prevImage: 'Imagem anterior',
       nextImage: 'Próxima imagem',
+      prevPick: 'Recomendação anterior',
+      nextPick: 'Próxima recomendação',
     };
   }, [locale]);
 
@@ -308,6 +320,55 @@ export function RecommendationAnimeDetailView({
   const selectedGalleryItem =
     selectedGalleryIndex !== null ? galleryItems[selectedGalleryIndex] ?? null : null;
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (selectedGalleryIndex !== null) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setSelectedGalleryIndex(null);
+          return;
+        }
+        if (galleryItems.length > 1 && event.key === 'ArrowLeft') {
+          event.preventDefault();
+          setSelectedGalleryIndex((idx) =>
+            idx === null ? 0 : (idx - 1 + galleryItems.length) % galleryItems.length
+          );
+          return;
+        }
+        if (galleryItems.length > 1 && event.key === 'ArrowRight') {
+          event.preventDefault();
+          setSelectedGalleryIndex((idx) =>
+            idx === null ? 0 : (idx + 1) % galleryItems.length
+          );
+          return;
+        }
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' && onPrev) {
+        event.preventDefault();
+        onPrev();
+      } else if (event.key === 'ArrowRight' && onNext) {
+        event.preventDefault();
+        onNext();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [galleryItems.length, onNext, onPrev, selectedGalleryIndex]);
+
   return (
     <motion.div
       key={`detail-${card.anilistId}`}
@@ -330,15 +391,47 @@ export function RecommendationAnimeDetailView({
           <span>{copy.back}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={copy.closeAria}
-          data-testid="ai-curator-detail-close"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer"
-        >
-          <X className="h-4 w-4" strokeWidth={2} />
-        </button>
+        <div className="flex items-center gap-2">
+          {(onPrev || onNext) && (
+            <div className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)]/80 p-0.5">
+              <button
+                type="button"
+                onClick={onPrev}
+                disabled={!onPrev}
+                aria-label={copy.prevPick}
+                data-testid="ai-curator-detail-prev"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35 disabled:pointer-events-none active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+              </button>
+              {positionLabel && (
+                <span className="px-1.5 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums select-none">
+                  {positionLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={!onNext}
+                aria-label={copy.nextPick}
+                data-testid="ai-curator-detail-next"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35 disabled:pointer-events-none active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={2} />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={copy.closeAria}
+            data-testid="ai-curator-detail-close"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.95] transition-[background-color,color,transform] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            <X className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
       </header>
 
       {/* Scrollable Detail Canvas */}
@@ -370,7 +463,7 @@ export function RecommendationAnimeDetailView({
           <div className="relative px-5 pt-6 pb-6 sm:px-7 sm:pt-8">
             <div className="flex flex-col sm:flex-row gap-5 sm:gap-6 items-start">
               {/* Crisp 2:3 Official Poster — Zero Blur, Zero Overlays */}
-              <div className="replay-cover-frame h-[186px] w-[124px] sm:h-[216px] sm:w-[144px] shrink-0 overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)] shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
+              <div className="replay-hero-poster-shadow h-[186px] w-[124px] sm:h-[216px] sm:w-[144px] shrink-0 overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)]">
                 <img
                   src={card.coverUrl}
                   alt={card.title}
@@ -546,9 +639,9 @@ export function RecommendationAnimeDetailView({
             </h4>
             {loadingDetails && !synopsisText ? (
               <div aria-hidden="true" className="space-y-2 pt-1">
-                <div className="h-3.5 w-full rounded bg-[var(--bg-subtle)] animate-pulse" />
-                <div className="h-3.5 w-11/12 rounded bg-[var(--bg-subtle)] animate-pulse" />
-                <div className="h-3.5 w-3/4 rounded bg-[var(--bg-subtle)] animate-pulse" />
+                <div className="replay-skeleton-shimmer h-3.5 w-full rounded" />
+                <div className="replay-skeleton-shimmer h-3.5 w-11/12 rounded" />
+                <div className="replay-skeleton-shimmer h-3.5 w-3/4 rounded" />
               </div>
             ) : (
               <p className="text-[13.5px] leading-[1.62] text-[var(--text-secondary)] whitespace-pre-line max-w-[74ch]">
@@ -662,7 +755,7 @@ export function RecommendationAnimeDetailView({
                 {[0, 1, 2].map((slot) => (
                   <div
                     key={slot}
-                    className="aspect-[16/9] rounded-[12px] bg-[var(--bg-subtle)] animate-pulse"
+                    className="replay-skeleton-shimmer aspect-[16/9] rounded-[12px]"
                   />
                 ))}
               </div>
@@ -714,11 +807,11 @@ export function RecommendationAnimeDetailView({
               <h4 className="apple-display text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                 {copy.castTitle}
               </h4>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3.5">
                 {castList.map((char) => (
                   <div
                     key={char.id}
-                    className="flex items-center gap-3 rounded-[12px] bg-[var(--bg-subtle)]/50 p-2"
+                    className="flex items-center gap-3 py-1"
                   >
                     <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[var(--bg-subtle)] ring-1 ring-[var(--cover-ring)]">
                       {char.imageUrl && !failedUrls[char.imageUrl] ? (

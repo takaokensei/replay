@@ -97,10 +97,11 @@ export function loadCachedCloudLibrary(
 }
 
 export function saveCachedCloudLibrary(
-  uid: string,
+  scopeKey: string,
   games: GameItem[],
   storage?: StorageLike | null,
-  now = Date.now()
+  now = Date.now(),
+  authUid?: string | null
 ): CachedCloudLibrary {
   const cleanGames = Array.isArray(games)
     ? games.filter(
@@ -114,7 +115,7 @@ export function saveCachedCloudLibrary(
       )
     : [];
   const entry: CachedCloudLibrary = {
-    uid: uid.trim(),
+    uid: scopeKey.trim(),
     games: cleanGames,
     syncedAt: now,
   };
@@ -125,12 +126,29 @@ export function saveCachedCloudLibrary(
         `${CLOUD_LIBRARY_PREFIX}${entry.uid}`,
         JSON.stringify(entry)
       );
-      store.setItem(LAST_AUTH_UID_KEY, entry.uid);
+      const rootUid = (authUid ?? entry.uid.split(':')[0] ?? '').trim();
+      if (rootUid) {
+        store.setItem(LAST_AUTH_UID_KEY, rootUid);
+      }
     } catch {
       // Ignore quota errors
     }
   }
   return entry;
+}
+
+export function deleteCachedCloudLibrary(
+  scopeKey: string | null | undefined,
+  storage?: StorageLike | null
+): void {
+  if (!scopeKey || !scopeKey.trim()) return;
+  const store = getStorage(storage);
+  if (!store) return;
+  try {
+    store.removeItem?.(`${CLOUD_LIBRARY_PREFIX}${scopeKey.trim()}`);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function isCloudLibraryCacheFresh(

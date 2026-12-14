@@ -91,17 +91,17 @@ export function PlatformPlaytimeChart({
     <section
       aria-labelledby="platform-playtime-heading"
       data-testid="platform-playtime-chart"
-      className="space-y-3.5"
+      className="space-y-4"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <BarChart3
-            className="h-4 w-4 text-[var(--text-secondary)] shrink-0"
+            className="h-4 w-4 text-[var(--text-tertiary)] shrink-0"
             strokeWidth={1.85}
           />
           <h2
             id="platform-playtime-heading"
-            className="apple-display text-[18px] font-semibold text-[var(--text-primary)]"
+            className="apple-display text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
           >
             {isAnime
               ? t.platformChart.animeSectionTitle
@@ -118,14 +118,14 @@ export function PlatformPlaytimeChart({
         )}
       </div>
 
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+      <div className="space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[var(--text-secondary)]">
           <span>
             {isAnime
               ? t.platformChart.animeSubtitle
               : t.platformChart.subtitle}
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
             <span
               aria-hidden="true"
               className="h-2.5 w-2.5 rounded-[3px] bg-[var(--accent)]"
@@ -135,17 +135,17 @@ export function PlatformPlaytimeChart({
         </div>
 
         {data.length === 0 ? (
-          <p className="py-8 text-center text-[13px] text-[var(--text-tertiary)]">
+          <p className="py-6 text-[13.5px] text-[var(--text-tertiary)]">
             {isAnime
               ? t.platformChart.animeEmptyState
               : t.platformChart.emptyState}
           </p>
         ) : (
-          <div className="h-[220px] w-full">
+          <div className="h-[224px] w-full pt-1">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={data}
-                margin={{ top: 10, right: 12, left: 4, bottom: 4 }}
+                margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
                 barCategoryGap="24%"
               >
                 <CartesianGrid
@@ -175,7 +175,7 @@ export function PlatformPlaytimeChart({
                       ? `${Math.round(value / 1000)}kh`
                       : `${value}h`
                   }
-                  width={58}
+                  width={54}
                 />
                 <Tooltip
                   cursor={{ fill: 'var(--bg-hover)', radius: 8 }}
@@ -193,7 +193,7 @@ export function PlatformPlaytimeChart({
                       fill={
                         entry.isCurrentPlatform
                           ? 'var(--accent)'
-                          : 'color-mix(in srgb, var(--text-tertiary) 42%, transparent)'
+                          : 'color-mix(in srgb, var(--text-tertiary) 38%, transparent)'
                       }
                     />
                   ))}

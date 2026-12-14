@@ -652,7 +652,7 @@ export function ProfileVisualStudioDialog({
                   }
                 }}
                 placeholder="https://..."
-                className="h-8.5 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:outline-none"
+                className="h-8.5 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45"
               />
               <button
                 type="button"
@@ -783,7 +783,7 @@ export function ProfileVisualStudioDialog({
                         key={char.id}
                         type="button"
                         onClick={() => handleApplyAvatarUrl(portraitUrl)}
-                        className="group flex flex-col items-center gap-2 text-center focus-visible:outline-none cursor-pointer"
+                        className="group flex flex-col items-center gap-2 rounded-2xl p-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                       >
                         <div
                           className={cn(
@@ -980,7 +980,7 @@ export function ProfileVisualStudioDialog({
                           key={char.id}
                           type="button"
                           onClick={() => handleApplyAvatarUrl(char.imageUrl!)}
-                          className="group flex flex-col items-center gap-1.5 text-center focus-visible:outline-none cursor-pointer"
+                          className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                         >
                           <div
                             className={cn(

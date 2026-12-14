@@ -230,6 +230,8 @@ export const ANIME_PLATFORMS = [
   'HIDIVE',
   'Blu-ray',
   'MyAnimeList',
+  'AniList',
+  'IMDb',
 ] as const;
 
 export const GENRES = [
