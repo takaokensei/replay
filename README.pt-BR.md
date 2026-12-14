@@ -67,7 +67,7 @@ Os instaladores oficiais estão disponíveis na página da [versão mais recente
 
 | Plataforma | Arquivo | Observações |
 | :--- | :--- | :--- |
-| **Windows x64** | `REPLAY_1.2.0_x64-installer.exe` | **Instalador nativo próprio do REPLAY** em Tauri + Rust (sem assistentes MSI genéricos), acompanhado do atualizador NSIS `.exe`. |
+| **Windows x64** | `REPLAY_1.4.0_x64-installer.exe` | **Instalador nativo próprio do REPLAY** em Tauri + Rust (sem assistentes MSI genéricos), acompanhado do atualizador NSIS `.exe`. |
 | **macOS Apple Silicon** | `.dmg` | Imagem de disco ARM64. Sem assinatura ou notarização da Apple. |
 | **Linux x86_64** | `.deb` e `install-linux.sh` | Pacote Debian para `amd64` e script de instalação local sem `sudo` (`~/.local`). |
 | **Android e Android TV (ARM64)** | `.apk` | APKs ARM64 dedicados para celular e Android TV (Leanback), em build debug para sideload. |
@@ -81,7 +81,7 @@ Os instaladores oficiais estão disponíveis na página da [versão mais recente
 **Linux (Debian / Ubuntu):**
 
 ```bash
-sudo apt install ./REPLAY_1.2.0_amd64.deb
+sudo apt install ./REPLAY_1.4.0_amd64.deb
 ```
 
 **Linux (instalação local sem sudo para AppImage / binário):**
@@ -93,7 +93,7 @@ sudo apt install ./REPLAY_1.2.0_amd64.deb
 **Windows (PowerShell):**
 
 ```powershell
-Start-Process .\REPLAY_1.2.0_x64-installer.exe
+Start-Process .\REPLAY_1.4.0_x64-installer.exe
 ```
 
 ## Desenvolvimento

@@ -25,7 +25,7 @@ const sourceFlagIdx = args.indexOf('--source');
 const explicitSource = sourceFlagIdx !== -1 ? args[sourceFlagIdx + 1] : null;
 
 const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
-const version = String(tauriConf.version || '1.2.0');
+const version = String(tauriConf.version || '1.4.0');
 
 fs.mkdirSync(payloadDir, { recursive: true });
 

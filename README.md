@@ -67,7 +67,7 @@ Official builds are published on the [latest release](https://github.com/takaoke
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Windows x64** | `REPLAY_1.2.0_x64-installer.exe` | **Custom REPLAY native installer** built with Tauri &amp; Rust (replaces generic MSI wizards), plus a branded NSIS updater `.exe`. |
+| **Windows x64** | `REPLAY_1.4.0_x64-installer.exe` | **Custom REPLAY native installer** built with Tauri &amp; Rust (replaces generic MSI wizards), plus a branded NSIS updater `.exe`. |
 | **macOS Apple Silicon** | `.dmg` | ARM64 disk image. Unsigned and not notarized by Apple. |
 | **Linux x86_64** | `.deb` &amp; `install-linux.sh` | Debian package for `amd64`, plus a zero-sudo local install script (`~/.local`). |
 | **Android &amp; Android TV (ARM64)** | `.apk` | Dedicated phone and Leanback TV ARM64 debug APKs for sideloading. |
@@ -81,7 +81,7 @@ Official builds are published on the [latest release](https://github.com/takaoke
 **Linux (Debian / Ubuntu):**
 
 ```bash
-sudo apt install ./REPLAY_1.2.0_amd64.deb
+sudo apt install ./REPLAY_1.4.0_amd64.deb
 ```
 
 **Linux (zero-sudo local install for AppImage / binary):**
@@ -93,7 +93,7 @@ sudo apt install ./REPLAY_1.2.0_amd64.deb
 **Windows (PowerShell):**
 
 ```powershell
-Start-Process .\REPLAY_1.2.0_x64-installer.exe
+Start-Process .\REPLAY_1.4.0_x64-installer.exe
 ```
 
 ## Development

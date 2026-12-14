@@ -67,7 +67,7 @@
 
 | プラットフォーム | ファイル | 備考 |
 | :--- | :--- | :--- |
-| **Windows x64** | `REPLAY_1.2.0_x64-installer.exe` | Tauri + Rust 製の **REPLAY 専用ネイティブインストーラー**（汎用MSIウィザードを刷新）。自動更新用の NSIS `.exe` も同梱。 |
+| **Windows x64** | `REPLAY_1.4.0_x64-installer.exe` | Tauri + Rust 製の **REPLAY 専用ネイティブインストーラー**（汎用MSIウィザードを刷新）。自動更新用の NSIS `.exe` も同梱。 |
 | **macOS Apple Silicon** | `.dmg` | ARM64ディスクイメージ。Appleの署名・公証はありません。 |
 | **Linux x86_64** | `.deb` / `install-linux.sh` | `amd64` 向け Debian パッケージ、および `sudo` 不要のローカル導入スクリプト（`~/.local`）。 |
 | **Android / Android TV (ARM64)** | `.apk` | スマホ版・Android TV（Leanback）版のARM64 debug APK（サイドロード用）。 |
@@ -81,7 +81,7 @@
 **Linux（Debian / Ubuntu）：**
 
 ```bash
-sudo apt install ./REPLAY_1.2.0_amd64.deb
+sudo apt install ./REPLAY_1.4.0_amd64.deb
 ```
 
 **Linux（sudo不要のローカル導入：AppImage / バイナリ）：**
@@ -93,7 +93,7 @@ sudo apt install ./REPLAY_1.2.0_amd64.deb
 **Windows（PowerShell）：**
 
 ```powershell
-Start-Process .\REPLAY_1.2.0_x64-installer.exe
+Start-Process .\REPLAY_1.4.0_x64-installer.exe
 ```
 
 ## 開発

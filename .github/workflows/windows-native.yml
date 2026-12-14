@@ -47,7 +47,7 @@ jobs:
           APP_VERSION: ${{ steps.app.outputs.version }}
         run: |
           node scripts/stage-windows-payload.mjs
-          cargo build --release --manifest-path src-installer/Cargo.toml
+          cargo build --release --locked --manifest-path src-installer/Cargo.toml
           $outDir = "src-installer/target/release/bundle"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           $dest = Join-Path $outDir "REPLAY_${env:APP_VERSION}_x64-installer.exe"
