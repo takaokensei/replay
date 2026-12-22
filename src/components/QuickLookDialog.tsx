@@ -193,8 +193,13 @@ export function QuickLookDialog({
             </div>
 
             {currentIndex >= 0 && items.length > 1 && (
-              <span className="pl-0.5 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0">
+              <span
+                aria-live="polite"
+                aria-atomic="true"
+                className="pl-0.5 text-[11.5px] font-medium text-[var(--text-tertiary)] tabular-nums shrink-0"
+              >
                 {currentIndex + 1} / {items.length}
+                <span className="sr-only"> — {item.title}</span>
               </span>
             )}
           </div>
@@ -302,26 +307,36 @@ export function QuickLookDialog({
                 </div>
 
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-medium text-[var(--text-tertiary)]">
+                  <span
+                    id="quick-look-rating-label"
+                    className="block text-[11px] font-medium text-[var(--text-tertiary)]"
+                  >
                     {copy.rating}
                   </span>
-                  <div className="flex h-8 items-center gap-0.5">
+                  <div
+                    role="group"
+                    aria-labelledby="quick-look-rating-label"
+                    className="flex h-8 items-center gap-0.5"
+                  >
                     {[1, 2, 3, 4, 5].map((star) => {
                       const currentRating = item.rating ?? 0;
                       const filled = currentRating >= star;
+                      const isSelected = currentRating === star;
                       return (
                         <button
                           key={star}
                           type="button"
                           onClick={() =>
                             void onUpdate(item.id, {
-                              rating: currentRating === star ? null : star,
+                              rating: isSelected ? null : star,
                             })
                           }
                           aria-label={`${star} / 5`}
+                          aria-pressed={isSelected}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                         >
                           <Star
+                            aria-hidden="true"
                             className={cn(
                               'h-4 w-4 transition-colors',
                               filled

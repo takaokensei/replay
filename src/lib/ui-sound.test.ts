@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  UI_SOUND_GAIN_FLOOR,
+  UI_SOUND_STOP_PADDING_SEC,
   classifyInteractiveAudioTarget,
   computeRapidNavigationGainScale,
   playAppleUiSound,
@@ -15,6 +17,7 @@ function makeTarget(opts: {
   role?: string;
   type?: string;
   ariaChecked?: string;
+  ariaPressed?: string;
   disabled?: boolean;
   dataUiSound?: string;
   insideCard?: boolean;
@@ -24,6 +27,7 @@ function makeTarget(opts: {
     role: opts.role ?? null,
     type: opts.type ?? null,
     'aria-checked': opts.ariaChecked ?? null,
+    'aria-pressed': opts.ariaPressed ?? null,
     'data-ui-sound': opts.dataUiSound ?? null,
   };
   const el: AudioTargetLike = {
@@ -50,6 +54,10 @@ function createFakeAudioContext() {
   let oscillatorStarts = 0;
   let filterCount = 0;
   let resumed = false;
+  let oscDisconnects = 0;
+  let filterDisconnects = 0;
+  let gainDisconnects = 0;
+  const endedCallbacks: Array<() => void> = [];
 
   const ctx: AudioContextLike = {
     currentTime: 2.0,
@@ -60,24 +68,38 @@ function createFakeAudioContext() {
       ctx.state = 'running';
       return Promise.resolve();
     },
-    createOscillator: () => ({
-      type: 'sine',
-      frequency: {
-        setValueAtTime: () => {},
-        exponentialRampToValueAtTime: () => {},
-      },
-      connect: () => ({}),
-      start: () => {
-        oscillatorStarts += 1;
-      },
-      stop: () => {},
-    }),
+    createOscillator: () => {
+      const osc: ReturnType<AudioContextLike['createOscillator']> = {
+        type: 'sine',
+        frequency: {
+          setValueAtTime: () => {},
+          exponentialRampToValueAtTime: () => {},
+        },
+        connect: () => ({}),
+        disconnect: () => {
+          oscDisconnects += 1;
+        },
+        start: () => {
+          oscillatorStarts += 1;
+        },
+        stop: () => {
+          if (typeof osc.onended === 'function') {
+            endedCallbacks.push(osc.onended);
+          }
+        },
+        onended: null,
+      };
+      return osc;
+    },
     createGain: () => ({
       gain: {
         setValueAtTime: () => {},
         exponentialRampToValueAtTime: () => {},
       },
       connect: () => ({}),
+      disconnect: () => {
+        gainDisconnects += 1;
+      },
     }),
     createBiquadFilter: () => {
       filterCount += 1;
@@ -92,16 +114,27 @@ function createFakeAudioContext() {
           exponentialRampToValueAtTime: () => {},
         },
         connect: () => ({}),
+        disconnect: () => {
+          filterDisconnects += 1;
+        },
       };
     },
   };
 
   return {
     ctx,
+    flushEnded: () => {
+      while (endedCallbacks.length > 0) {
+        endedCallbacks.shift()?.();
+      }
+    },
     stats: () => ({
       oscillatorStarts,
       filterCount,
       resumed,
+      oscDisconnects,
+      filterDisconnects,
+      gainDisconnects,
     }),
   };
 }
@@ -241,4 +274,163 @@ test('playAppleUiSound plays clean low-passed oscillator tones and handles null 
   // Confirm schedules a subtle 2-note harmonic pair
   assert.equal(playAppleUiSound(fake.ctx, 'confirm'), true);
   assert.equal(fake.stats().oscillatorStarts, 4);
+
+  // Verify Web Audio nodes disconnect cleanly once playback finishes (prevents audio graph leaks)
+  fake.flushEnded();
+  assert.equal(fake.stats().oscDisconnects, 4);
+  assert.equal(fake.stats().filterDisconnects, 4);
+  assert.equal(fake.stats().gainDisconnects, 4);
+});
+
+test('classifyInteractiveAudioTarget gives directional toggle feedback for aria-pressed and checkbox controls', () => {
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', ariaPressed: 'false' })
+    ),
+    'toggleOn'
+  );
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', ariaPressed: 'true' })
+    ),
+    'toggleOff'
+  );
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', role: 'checkbox', ariaChecked: 'false' })
+    ),
+    'toggleOn'
+  );
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', role: 'checkbox', ariaChecked: 'true' })
+    ),
+    'toggleOff'
+  );
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', role: 'switch', ariaChecked: 'false', dataUiSound: 'none' })
+    ),
+    null
+  );
+});
+
+test('playAppleUiSound obeys audio-rules.md gain floor, max volume, stop padding, and closed-context guard', () => {
+  const gainTargets: number[] = [];
+  const gainRampEnds: number[] = [];
+  const stopTimes: number[] = [];
+
+  const ctx: AudioContextLike = {
+    currentTime: 5.0,
+    state: 'running',
+    destination: {},
+    resume: () => Promise.resolve(),
+    createOscillator: () => ({
+      type: 'sine',
+      frequency: {
+        setValueAtTime: () => {},
+        exponentialRampToValueAtTime: () => {},
+      },
+      connect: () => ({}),
+      disconnect: () => {},
+      start: () => {},
+      stop: (when?: number) => {
+        if (typeof when === 'number') stopTimes.push(when);
+      },
+      onended: null,
+    }),
+    createGain: () => ({
+      gain: {
+        setValueAtTime: (v) => gainTargets.push(v),
+        exponentialRampToValueAtTime: (v, endTime) => {
+          gainTargets.push(v);
+          gainRampEnds.push(endTime);
+        },
+      },
+      connect: () => ({}),
+      disconnect: () => {},
+    }),
+    createBiquadFilter: () => ({
+      type: 'lowpass',
+      frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      Q: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      connect: () => ({}),
+      disconnect: () => {},
+    }),
+  };
+
+  assert.equal(playAppleUiSound(ctx, 'confirm'), true);
+  assert.ok(gainTargets.length > 0);
+  for (const g of gainTargets) {
+    assert.ok(g >= UI_SOUND_GAIN_FLOOR, `gain target ${g} fell below floor ${UI_SOUND_GAIN_FLOOR}`);
+    assert.ok(g <= 0.8, `gain target ${g} exceeded 0.8 safety cap`);
+  }
+  assert.equal(stopTimes.length, 2);
+  // Each oscillator must stop at least 10ms after its envelope end time
+  const lastEnvelopeEnds = [gainRampEnds[1], gainRampEnds[3]];
+  stopTimes.forEach((stopAt, idx) => {
+    const padding = stopAt - lastEnvelopeEnds[idx];
+    assert.ok(
+      padding >= 0.01 - 1e-9,
+      `oscillator stop padding ${padding}s is below 0.01s minimum`
+    );
+    assert.ok(Math.abs(padding - UI_SOUND_STOP_PADDING_SEC) < 1e-6);
+  });
+
+  // Closed AudioContext must fail safely without scheduling nodes
+  const closedCtx: AudioContextLike = { ...ctx, state: 'closed' };
+  const stopsBefore = stopTimes.length;
+  assert.equal(playAppleUiSound(closedCtx, 'click'), false);
+  assert.equal(stopTimes.length, stopsBefore);
+});
+
+test('playAppleUiSound defers scheduling until async AudioContext.resume() resolves', async () => {
+  const pendingResumes: Array<() => void> = [];
+  let startedCount = 0;
+
+  const ctx: AudioContextLike = {
+    currentTime: 0,
+    state: 'suspended',
+    destination: {},
+    resume: () =>
+      new Promise<void>((resolve) => {
+        pendingResumes.push(() => {
+          ctx.state = 'running';
+          ctx.currentTime = 0.04;
+          resolve();
+        });
+      }),
+    createOscillator: () => ({
+      type: 'sine',
+      frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      connect: () => ({}),
+      disconnect: () => {},
+      start: () => {
+        startedCount += 1;
+      },
+      stop: () => {},
+      onended: null,
+    }),
+    createGain: () => ({
+      gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      connect: () => ({}),
+      disconnect: () => {},
+    }),
+    createBiquadFilter: () => ({
+      type: 'lowpass',
+      frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      Q: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      connect: () => ({}),
+      disconnect: () => {},
+    }),
+  };
+
+  assert.equal(playAppleUiSound(ctx, 'toggleOn'), true);
+  // While suspended, oscillators must NOT start prematurely at t=0
+  assert.equal(startedCount, 0);
+  assert.equal(pendingResumes.length, 1);
+
+  pendingResumes[0]();
+  await Promise.resolve();
+  assert.equal(startedCount, 1);
 });

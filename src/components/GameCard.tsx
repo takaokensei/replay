@@ -21,6 +21,10 @@ import {
   Unlink,
 } from 'lucide-react';
 import type { CustomCollection } from '@/src/lib/custom-collections';
+import {
+  formatAnimeCardWatchDate,
+  type AnimeCardWatchDate,
+} from '@/src/lib/mal-two-way-sync';
 import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
 import { GameCover } from '@/src/components/GameCover';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
@@ -55,6 +59,7 @@ import {
   type GameItem,
   type GameStatus,
 } from '@/src/lib/games-logic';
+import { resolveLibraryImageHints } from '@/src/lib/image-cache';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
@@ -66,8 +71,10 @@ interface GameCardDriveInfo {
 interface GameCardProps {
   game: GameItem;
   index?: number;
+  hasContinueShelf?: boolean;
   malScore?: number | null;
   highlightMalScore?: boolean;
+  watchDate?: AnimeCardWatchDate | null;
   driveMatch?: GameCardDriveInfo | null;
   showDriveFolderCaption?: boolean;
   onSelect: (game: GameItem) => void;
@@ -94,8 +101,11 @@ interface GameCardProps {
 
 export const GameCard = memo(function GameCard({
   game,
+  index,
+  hasContinueShelf = false,
   malScore,
   highlightMalScore = false,
+  watchDate = null,
   driveMatch = null,
   showDriveFolderCaption = false,
   onSelect,
@@ -244,6 +254,13 @@ export const GameCard = memo(function GameCard({
                 releaseYear={game.releaseYear}
                 coverUrl={game.coverUrl}
                 accentTone={game.accentTone}
+                loadingMode={
+                  resolveLibraryImageHints({
+                    surface: 'library-grid',
+                    index,
+                    hasContinueShelf,
+                  }).loadingMode
+                }
                 className="rounded-[16px]"
               />
             </button>
@@ -345,7 +362,7 @@ export const GameCard = memo(function GameCard({
                 tabIndex={-1}
                 onClick={() => onSelect(game)}
                 aria-label={format(t.gameActions.viewGame, { title: game.title })}
-                className="block min-w-0 flex-1 text-left cursor-pointer"
+                className="flex min-h-[24px] -my-[3px] min-w-0 flex-1 items-center text-left cursor-pointer"
               >
                 <h2 className="truncate text-[14px] font-semibold leading-[1.32] tracking-[-0.014em] text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-150">
                   {game.title}
@@ -544,6 +561,15 @@ export const GameCard = memo(function GameCard({
                 )}
               </span>
             </div>
+
+            {isAnime && watchDate && (
+              <p
+                data-testid={`card-watch-date-${game.id}`}
+                className="truncate text-[11px] leading-tight text-[var(--text-tertiary)] tabular-nums"
+              >
+                {formatAnimeCardWatchDate(watchDate, locale)}
+              </p>
+            )}
 
             {showDriveFolderCaption && driveMatch && (
               <button

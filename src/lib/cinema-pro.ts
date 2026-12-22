@@ -172,10 +172,17 @@ export function detectActiveCaptionPreset(
 
 export type CinemaChapterKind =
   | 'cold-open'
+  | 'recap'
   | 'intro'
   | 'episode'
   | 'outro'
   | 'preview'
+  | 'custom';
+
+export type CinemaChapterSource =
+  | 'container'
+  | 'aniskip'
+  | 'estimated'
   | 'custom';
 
 export interface CustomChapterMark {
@@ -191,6 +198,13 @@ export interface RawContainerChapter {
   endSeconds?: number;
 }
 
+export interface AniSkipSegment {
+  skipType: 'op' | 'ed' | 'recap' | 'mixed-op' | 'mixed-ed';
+  startSeconds: number;
+  endSeconds: number;
+  skipId?: string;
+}
+
 export interface CinemaChapter {
   id: string;
   kind: CinemaChapterKind;
@@ -199,6 +213,13 @@ export interface CinemaChapter {
   endSeconds: number;
   skippable: boolean;
   isCustom: boolean;
+  source?: CinemaChapterSource;
+}
+
+export function isVerifiedChapter(
+  chapter: CinemaChapter | null | undefined
+): boolean {
+  return Boolean(chapter && chapter.source !== 'estimated');
 }
 
 const CHAPTER_LABELS: Record<
@@ -209,6 +230,11 @@ const CHAPTER_LABELS: Record<
     'pt-BR': 'Prólogo',
     en: 'Cold Open',
     ja: 'アバン',
+  },
+  recap: {
+    'pt-BR': 'Resumo',
+    en: 'Recap',
+    ja: 'あらすじ',
   },
   intro: {
     'pt-BR': 'Abertura (OP)',
@@ -249,21 +275,112 @@ function classifyContainerChapter(title: string): {
   ) {
     return { kind: 'outro', skippable: true };
   }
-  if (/\b(preview|teaser|pr[ée]via|next episode)\b/.test(clean) || clean.includes('予告')) {
+  if (
+    /\b(recap|resumo|previously|summary)\b/.test(clean) ||
+    clean.includes('あらすじ')
+  ) {
+    return { kind: 'recap', skippable: true };
+  }
+  if (
+    /\b(preview|teaser|pr[ée]via|next episode)\b/.test(clean) ||
+    clean.includes('予告')
+  ) {
     return { kind: 'preview', skippable: false };
   }
-  if (/\b(prologue|cold open|recap|pr[óo]logo|avant)\b/.test(clean) || clean.includes('アバン')) {
+  if (
+    /\b(prologue|cold open|pr[óo]logo|avant)\b/.test(clean) ||
+    clean.includes('アバン')
+  ) {
     return { kind: 'cold-open', skippable: false };
   }
   return { kind: 'episode', skippable: false };
 }
 
+const MAX_SKIPPABLE_SPAN_SECONDS: Record<'intro' | 'outro' | 'recap', number> = {
+  intro: 210,
+  outro: 210,
+  recap: 300,
+};
+
+function isPlausibleSkippableDuration(
+  kind: CinemaChapterKind,
+  spanSeconds: number,
+  episodeDurationSeconds: number
+): boolean {
+  if (kind !== 'intro' && kind !== 'outro' && kind !== 'recap') return false;
+  if (!Number.isFinite(spanSeconds) || spanSeconds < 5) return false;
+  const absoluteMax = MAX_SKIPPABLE_SPAN_SECONDS[kind];
+  if (spanSeconds > absoluteMax) return false;
+  // Never mark more than ~35% of a full episode (or 45% of a short OVA) as a skippable OP/ED
+  if (Number.isFinite(episodeDurationSeconds) && episodeDurationSeconds >= 600) {
+    if (spanSeconds > Math.max(120, episodeDurationSeconds * 0.35)) {
+      return false;
+    }
+  } else if (Number.isFinite(episodeDurationSeconds) && episodeDurationSeconds > 0) {
+    if (spanSeconds > episodeDurationSeconds * 0.45) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isExplicitEpisodeChapterTitle(title: string): boolean {
+  const clean = title.trim().toLowerCase();
+  return (
+    /\b(episode|main episode|epis[óo]dio|part\s*[ab12]|act\s*[123]|main|story|epilogue)\b/.test(
+      clean
+    ) || clean.includes('本編')
+  );
+}
+
+function isGenericContainerChapterTitle(title: string): boolean {
+  return /^(chapter|cap[ií]tulo|part|parte|scene|track|title)?\s*#?\d+$/i.test(
+    title.trim()
+  );
+}
+
+function mapAniSkipKind(
+  skipType: AniSkipSegment['skipType']
+): Exclude<CinemaChapterKind, 'custom'> {
+  if (skipType === 'op' || skipType === 'mixed-op') return 'intro';
+  if (skipType === 'ed' || skipType === 'mixed-ed') return 'outro';
+  return 'recap';
+}
+
+function findOverlappingSkipSegment(
+  startSeconds: number,
+  endSeconds: number,
+  skipSegments: readonly AniSkipSegment[]
+): AniSkipSegment | null {
+  const span = Math.max(1, endSeconds - startSeconds);
+  let best: AniSkipSegment | null = null;
+  let bestIou = 0;
+
+  for (const seg of skipSegments) {
+    const overlap =
+      Math.min(endSeconds, seg.endSeconds) -
+      Math.max(startSeconds, seg.startSeconds);
+    if (overlap <= 0) continue;
+    const segSpan = Math.max(1, seg.endSeconds - seg.startSeconds);
+    const union = span + segSpan - overlap;
+    const iou = union > 0 ? overlap / union : 0;
+    // Require mutual interval correspondence (IoU >= 0.60) so a 90s AniSkip OP
+    // can never hijack a 20-minute main Episode container chapter.
+    if (iou >= 0.6 && iou > bestIou) {
+      bestIou = iou;
+      best = seg;
+    }
+  }
+  return best;
+}
+
 /**
  * Builds deterministic interactive chapters for an episode timeline.
- * Supports real parsed MKV/MP4 container chapters when available, falls back
- * to standard anime episode structure (Cold Open / OP / Main / ED / Preview)
- * for full episodes (>= 15 min) or compact 3-part layout (>= 3 min), and
- * merges user-saved custom scene bookmarks chronologically.
+ * Resolution hierarchy:
+ * 1. Real parsed MKV/MP4 container chapters (enriched with AniSkip when titles are generic),
+ * 2. Real crowdsourced AniSkip v2 segments (OP / ED / Recap — accurately handles 0:00 OPs without fake Prologues),
+ * 3. Estimated anime episode structure fallback (clearly marked `source: 'estimated'`).
+ * Always merges user-saved custom scene bookmarks chronologically.
  */
 export function buildEpisodeChapters(
   durationSeconds: number,
@@ -271,6 +388,7 @@ export function buildEpisodeChapters(
   options?: {
     customMarks?: CustomChapterMark[];
     rawChapters?: RawContainerChapter[];
+    skipSegments?: AniSkipSegment[];
   }
 ): CinemaChapter[] {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
@@ -279,6 +397,30 @@ export function buildEpisodeChapters(
 
   const dur = Math.floor(durationSeconds);
   const baseChapters: CinemaChapter[] = [];
+
+  const validSkips = (options?.skipSegments ?? [])
+    .filter((s) => {
+      if (
+        !s ||
+        !Number.isFinite(s.startSeconds) ||
+        !Number.isFinite(s.endSeconds) ||
+        s.startSeconds < 0 ||
+        s.startSeconds >= dur ||
+        s.endSeconds <= s.startSeconds + 2
+      ) {
+        return false;
+      }
+      const skipKind = mapAniSkipKind(s.skipType);
+      const clampedEnd = Math.min(dur, Math.ceil(s.endSeconds));
+      const clampedStart = Math.max(0, Math.floor(s.startSeconds));
+      return isPlausibleSkippableDuration(skipKind, clampedEnd - clampedStart, dur);
+    })
+    .map((s) => ({
+      ...s,
+      startSeconds: Math.max(0, Math.floor(s.startSeconds)),
+      endSeconds: Math.min(dur, Math.ceil(s.endSeconds)),
+    }))
+    .sort((a, b) => a.startSeconds - b.startSeconds);
 
   const validRaw = (options?.rawChapters ?? [])
     .filter(
@@ -303,19 +445,110 @@ export function buildEpisodeChapters(
           ? Math.min(dur, Math.floor(curr.endSeconds))
           : Math.floor(nextStart);
       if (end <= curr.startSeconds) continue;
-      const meta = classifyContainerChapter(curr.title);
+      const chapterStart = Math.floor(curr.startSeconds);
+      const chapterSpan = end - chapterStart;
+      let meta = classifyContainerChapter(curr.title);
+      let resolvedTitle = curr.title.trim().slice(0, 64);
+
+      if (
+        meta.kind === 'episode' &&
+        !isExplicitEpisodeChapterTitle(curr.title) &&
+        validSkips.length > 0
+      ) {
+        const matchedSkip = findOverlappingSkipSegment(
+          chapterStart,
+          end,
+          validSkips
+        );
+        if (matchedSkip) {
+          const skipKind = mapAniSkipKind(matchedSkip.skipType);
+          if (isPlausibleSkippableDuration(skipKind, chapterSpan, dur)) {
+            meta = { kind: skipKind, skippable: true };
+            if (isGenericContainerChapterTitle(resolvedTitle)) {
+              resolvedTitle = CHAPTER_LABELS[skipKind][locale];
+            }
+          }
+        }
+      }
+
+      if (meta.skippable && !isPlausibleSkippableDuration(meta.kind, chapterSpan, dur)) {
+        meta = { kind: 'episode', skippable: false };
+      }
+
       baseChapters.push({
         id: `container-${i}`,
         kind: meta.kind,
-        title: curr.title.trim().slice(0, 64),
-        startSeconds: Math.floor(curr.startSeconds),
+        title: resolvedTitle,
+        startSeconds: chapterStart,
         endSeconds: end,
         skippable: meta.skippable,
         isCustom: false,
+        source: 'container',
+      });
+    }
+  } else if (validSkips.length >= 1) {
+    // Build exact contiguous timeline from verified AniSkip v2 segments
+    let cursor = 0;
+    let lastKind: Exclude<CinemaChapterKind, 'custom'> | null = null;
+    let segIdx = 0;
+
+    for (const seg of validSkips) {
+      const kind = mapAniSkipKind(seg.skipType);
+      // If first OP/Recap begins within 5 seconds of 0:00 (e.g. Teogonia), snap start to 0:00 (NO fake Prologue)
+      const segStart =
+        cursor === 0 && seg.startSeconds <= 5 ? 0 : Math.max(cursor, seg.startSeconds);
+      const segEnd = Math.min(dur, seg.endSeconds);
+      if (segEnd <= segStart + 2) continue;
+
+      if (segStart > cursor + 2) {
+        const gapKind: Exclude<CinemaChapterKind, 'custom'> =
+          cursor === 0 && (kind === 'intro' || kind === 'recap')
+            ? 'cold-open'
+            : 'episode';
+        baseChapters.push({
+          id: `aniskip-gap-${segIdx}`,
+          kind: gapKind,
+          title: CHAPTER_LABELS[gapKind][locale],
+          startSeconds: cursor,
+          endSeconds: segStart,
+          skippable: false,
+          isCustom: false,
+          source: 'aniskip',
+        });
+      }
+
+      baseChapters.push({
+        id: `aniskip-${seg.skipType}-${segIdx}`,
+        kind,
+        title: CHAPTER_LABELS[kind][locale],
+        startSeconds: segStart,
+        endSeconds: segEnd,
+        skippable: true,
+        isCustom: false,
+        source: 'aniskip',
+      });
+
+      cursor = segEnd;
+      lastKind = kind;
+      segIdx += 1;
+    }
+
+    if (dur - cursor >= 8) {
+      const tailKind: Exclude<CinemaChapterKind, 'custom'> =
+        lastKind === 'outro' ? 'preview' : 'episode';
+      baseChapters.push({
+        id: `aniskip-tail-${tailKind}`,
+        kind: tailKind,
+        title: CHAPTER_LABELS[tailKind][locale],
+        startSeconds: cursor,
+        endSeconds: dur,
+        skippable: false,
+        isCustom: false,
+        source: 'aniskip',
       });
     }
   } else if (dur >= 900) {
-    // Standard 20–25 minute anime episode structure
+    // Fallback estimated 20–25 minute anime episode structure (marked `source: 'estimated'`)
     const opStart = 75;
     const opEnd = 165;
     const edDuration = 90;
@@ -332,6 +565,7 @@ export function buildEpisodeChapters(
         endSeconds: opStart,
         skippable: false,
         isCustom: false,
+        source: 'estimated',
       },
       {
         id: 'auto-intro',
@@ -341,6 +575,7 @@ export function buildEpisodeChapters(
         endSeconds: opEnd,
         skippable: true,
         isCustom: false,
+        source: 'estimated',
       },
       {
         id: 'auto-episode',
@@ -350,6 +585,7 @@ export function buildEpisodeChapters(
         endSeconds: edStart,
         skippable: false,
         isCustom: false,
+        source: 'estimated',
       },
       {
         id: 'auto-outro',
@@ -359,6 +595,7 @@ export function buildEpisodeChapters(
         endSeconds: edEnd,
         skippable: true,
         isCustom: false,
+        source: 'estimated',
       }
     );
 
@@ -371,6 +608,7 @@ export function buildEpisodeChapters(
         endSeconds: dur,
         skippable: false,
         isCustom: false,
+        source: 'estimated',
       });
     }
   } else if (dur >= 180) {
@@ -386,6 +624,7 @@ export function buildEpisodeChapters(
         endSeconds: opEnd,
         skippable: true,
         isCustom: false,
+        source: 'estimated',
       },
       {
         id: 'auto-episode',
@@ -395,6 +634,7 @@ export function buildEpisodeChapters(
         endSeconds: edStart,
         skippable: false,
         isCustom: false,
+        source: 'estimated',
       },
       {
         id: 'auto-outro',
@@ -404,6 +644,7 @@ export function buildEpisodeChapters(
         endSeconds: dur,
         skippable: true,
         isCustom: false,
+        source: 'estimated',
       }
     );
   }
@@ -426,6 +667,7 @@ export function buildEpisodeChapters(
       endSeconds: dur,
       skippable: false,
       isCustom: true,
+      source: 'custom' as const,
     }));
 
   if (validMarks.length === 0) {

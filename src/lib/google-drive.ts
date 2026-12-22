@@ -1,4 +1,5 @@
 import { buildApiUrl } from './api.ts';
+import { extractSmartEpisodeNumber } from './drive-episodes.ts';
 
 export interface GoogleDriveItem {
   id: string;
@@ -40,42 +41,7 @@ export class GoogleDriveAuthExpiredError extends Error {
  * - "03.mp4"
  */
 export function parseEpisodeNumberFromFilename(filename: string): number | null {
-  const base = filename
-    .replace(/\.[^.]+$/, '')
-    .replace(/\[[^\]]*]/g, ' ')
-    .replace(/\([^)]*(?:1080p|720p|480p|2160p|4k|x264|x265|hevc|flac|aac|web|bd|bluray)[^)]*\)/gi, ' ')
-    .replace(/\b(?:1080p|720p|480p|2160p|4k|x264|x265|h264|h265|10bit|8bit)\b/gi, ' ')
-    .trim();
-
-  // S01E12 or 1x12
-  const seasonEp = base.match(/\bS\d{1,2}\s*E(\d{1,4})\b/i) ?? base.match(/\b\d{1,2}x(\d{1,4})\b/i);
-  if (seasonEp) {
-    const n = Number(seasonEp[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-
-  // EP 12, Ep.04, Episode 7, Episódio 3
-  const epWord = base.match(/\b(?:episode|epis[oó]dio|ep\.?)\s*#?\s*(\d{1,4})\b/i);
-  if (epWord) {
-    const n = Number(epWord[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-
-  // "Title - 19" or "Title - 04v2"
-  const dashEp = base.match(/(?:^|\s)[-–—]\s*(\d{1,4})(?:v\d+)?(?:\s|$)/i);
-  if (dashEp) {
-    const n = Number(dashEp[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-
-  // Leading episode number like "03 - Title" or "12"
-  const leading = base.match(/^0*(\d{1,4})(?:\s*[-–—._]|\s|$)/);
-  if (leading) {
-    const n = Number(leading[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-
-  return null;
+  return extractSmartEpisodeNumber(filename);
 }
 
 export function sortDriveEpisodes(items: GoogleDriveItem[]): GoogleDriveItem[] {
@@ -108,11 +74,15 @@ export function buildDriveWebViewUrl(fileId: string, isFolder = false): string {
 }
 
 export interface DriveStreamSession {
+  ticket?: string;
   streamUrl: string;
   transcodeUrl: string;
+  hlsPlaylistUrl?: string;
+  transcodeTimingUrl?: string;
   probeUrl: string;
   subtitleBaseUrl: string;
   thumbBaseUrl: string;
+  subtitleAutoSyncUrl?: string;
 }
 
 export interface DriveAudioTrack {
@@ -131,6 +101,12 @@ export interface DriveSubtitleTrack {
   isTextBased: boolean;
 }
 
+export interface DriveMediaChapter {
+  title: string;
+  startSeconds: number;
+  endSeconds?: number;
+}
+
 export interface DriveMediaProbeResult {
   duration: number | null;
   videoCodec?: string | null;
@@ -138,6 +114,7 @@ export interface DriveMediaProbeResult {
   needsTranscode?: boolean;
   audioTracks: DriveAudioTrack[];
   subtitleTracks: DriveSubtitleTrack[];
+  chapters: DriveMediaChapter[];
 }
 
 /**
@@ -179,22 +156,36 @@ export async function requestDriveStreamSession(
   }
 
   const data = (await response.json()) as {
+    ticket?: string;
     streamUrl?: string;
     transcodeUrl?: string;
+    hlsPlaylistUrl?: string;
+    transcodeTimingUrl?: string;
     probeUrl?: string;
     subtitleBaseUrl?: string;
     thumbBaseUrl?: string;
+    subtitleAutoSyncUrl?: string;
   };
   if (!data.streamUrl) {
     throw new Error('Invalid stream ticket response');
   }
 
   return {
+    ticket: data.ticket,
     streamUrl: buildApiUrl(data.streamUrl),
     transcodeUrl: buildApiUrl(data.transcodeUrl ?? data.streamUrl),
+    hlsPlaylistUrl: data.hlsPlaylistUrl
+      ? buildApiUrl(data.hlsPlaylistUrl)
+      : undefined,
+    transcodeTimingUrl: data.transcodeTimingUrl
+      ? buildApiUrl(data.transcodeTimingUrl)
+      : undefined,
     probeUrl: data.probeUrl ? buildApiUrl(data.probeUrl) : '',
     subtitleBaseUrl: data.subtitleBaseUrl ? buildApiUrl(data.subtitleBaseUrl) : '',
     thumbBaseUrl: data.thumbBaseUrl ? buildApiUrl(data.thumbBaseUrl) : '',
+    subtitleAutoSyncUrl: data.subtitleAutoSyncUrl
+      ? buildApiUrl(data.subtitleAutoSyncUrl)
+      : buildApiUrl('/api/drive/subtitle-autosync'),
   };
 }
 
@@ -211,15 +202,17 @@ export async function probeDriveMediaInfo(
   probeUrl: string,
   signal?: AbortSignal
 ): Promise<DriveMediaProbeResult> {
+  const emptyResult: DriveMediaProbeResult = {
+    duration: null,
+    videoCodec: null,
+    videoPixFmt: null,
+    needsTranscode: false,
+    audioTracks: [],
+    subtitleTracks: [],
+    chapters: [],
+  };
   if (!probeUrl) {
-    return {
-      duration: null,
-      videoCodec: null,
-      videoPixFmt: null,
-      needsTranscode: false,
-      audioTracks: [],
-      subtitleTracks: [],
-    };
+    return emptyResult;
   }
   try {
     const res = await fetch(probeUrl, {
@@ -227,14 +220,7 @@ export async function probeDriveMediaInfo(
       signal,
     });
     if (!res.ok) {
-      return {
-        duration: null,
-        videoCodec: null,
-        videoPixFmt: null,
-        needsTranscode: false,
-        audioTracks: [],
-        subtitleTracks: [],
-      };
+      return emptyResult;
     }
     const data = (await res.json()) as Partial<DriveMediaProbeResult>;
     return {
@@ -249,16 +235,10 @@ export async function probeDriveMediaInfo(
       needsTranscode: Boolean(data.needsTranscode),
       audioTracks: Array.isArray(data.audioTracks) ? data.audioTracks : [],
       subtitleTracks: Array.isArray(data.subtitleTracks) ? data.subtitleTracks : [],
+      chapters: Array.isArray(data.chapters) ? data.chapters : [],
     };
   } catch {
-    return {
-      duration: null,
-      videoCodec: null,
-      videoPixFmt: null,
-      needsTranscode: false,
-      audioTracks: [],
-      subtitleTracks: [],
-    };
+    return emptyResult;
   }
 }
 

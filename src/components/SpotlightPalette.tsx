@@ -50,6 +50,7 @@ import {
 } from '@/src/lib/unified-search';
 import { useI18n } from '@/src/hooks/useI18n';
 import type { ThemeMode } from '@/src/hooks/useTheme';
+import { trapFocusKeydown } from '@/src/lib/focus-trap';
 import { cn } from '@/src/lib/utils';
 
 export interface SpotlightAction extends SpotlightCommandItem {
@@ -148,6 +149,7 @@ export function SpotlightPalette({
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [addingMalId, setAddingMalId] = useState<number | null>(null);
   const [addingSteamAppId, setAddingSteamAppId] = useState<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pointerMovedRef = useRef(false);
@@ -155,8 +157,10 @@ export function SpotlightPalette({
   const closePalette = useCallback(() => {
     onOpenChange(false);
   }, [onOpenChange]);
+  const closePaletteRef = useRef(closePalette);
+  closePaletteRef.current = closePalette;
 
-  // Reset & focus instantly on open
+  // Reset, focus instantly on open, trap Tab focus, handle Escape anywhere in dialog, and restore previous focus on close
   useEffect(() => {
     if (!open) {
       setQuery('');
@@ -167,11 +171,41 @@ export function SpotlightPalette({
       pointerMovedRef.current = false;
       return;
     }
+    const previouslyFocused =
+      typeof document !== 'undefined'
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+
     setActiveIndex(0);
     pointerMovedRef.current = false;
-    window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
     });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closePaletteRef.current();
+        return;
+      }
+      if (e.key === 'Tab') {
+        trapFocusKeydown(dialogRef.current, e);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        try {
+          previouslyFocused.focus({ preventScroll: true });
+        } catch {
+          // Ignore unfocusable elements
+        }
+      }
+    };
   }, [open]);
 
   // Live debounced online catalog search when query >= 3 characters
@@ -717,8 +751,14 @@ export function SpotlightPalette({
   const findFlatIndex = (id: string) =>
     flatEntries.findIndex((entry) => entry.id === id);
 
+  const activeDescendantId =
+    flatEntries.length > 0 && activeIndex >= 0 && activeIndex < flatEntries.length
+      ? `spotlight-opt-${activeIndex}`
+      : undefined;
+
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={isPt ? 'Busca rápida Spotlight' : 'Spotlight Quick Search'}
@@ -741,7 +781,7 @@ export function SpotlightPalette({
       {/* Instant Liquid Glass Spotlight surface (zero entrance animation by design) */}
       <div className="replay-tahoe-sheet replay-glass-popover relative z-10 flex w-full max-w-[630px] flex-col overflow-hidden rounded-[22px]">
         {/* Search Input Row */}
-        <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] px-4 py-4">
+        <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] focus-within:border-b-[var(--accent)] px-4 py-4 transition-colors">
           <Search
             className="h-[19px] w-[19px] shrink-0 text-[var(--text-tertiary)]"
             strokeWidth={2}
@@ -752,6 +792,7 @@ export function SpotlightPalette({
             role="combobox"
             aria-expanded="true"
             aria-controls="replay-spotlight-listbox"
+            aria-activedescendant={activeDescendantId}
             aria-autocomplete="list"
             data-testid="spotlight-input"
             value={query}
@@ -819,11 +860,21 @@ export function SpotlightPalette({
           </button>
         </div>
 
+        {/* Screen-reader live count announcement */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {trimmedQuery.length > 0
+            ? isPt
+              ? `${flatEntries.length} ${flatEntries.length === 1 ? 'resultado' : 'resultados'}`
+              : `${flatEntries.length} ${flatEntries.length === 1 ? 'result' : 'results'}`
+            : ''}
+        </div>
+
         {/* Results List */}
         <div
           ref={listRef}
           id="replay-spotlight-listbox"
           role="listbox"
+          aria-label={isPt ? 'Resultados da busca rápida' : 'Quick search results'}
           onPointerMove={() => {
             pointerMovedRef.current = true;
           }}
@@ -848,6 +899,7 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
+                    id={`spotlight-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={active}
@@ -858,7 +910,7 @@ export function SpotlightPalette({
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                       active
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -945,6 +997,7 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={action.id}
+                    id={`spotlight-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={active}
@@ -959,7 +1012,7 @@ export function SpotlightPalette({
                       })
                     }
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                       active
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -967,7 +1020,7 @@ export function SpotlightPalette({
                   >
                     <span
                       className={cn(
-                        'flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] transition-colors',
+                        'flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]',
                         active
                           ? 'bg-white/20 text-white [&>svg]:text-white'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
@@ -1020,6 +1073,7 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
+                    id={`spotlight-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={active}
@@ -1029,7 +1083,7 @@ export function SpotlightPalette({
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                       active
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -1082,6 +1136,7 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
+                    id={`spotlight-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={active}
@@ -1091,7 +1146,7 @@ export function SpotlightPalette({
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                       active
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -1183,6 +1238,7 @@ export function SpotlightPalette({
                   return (
                     <button
                       key={id}
+                      id={`spotlight-opt-${idx}`}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -1198,7 +1254,7 @@ export function SpotlightPalette({
                         })
                       }
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                         active
                           ? 'bg-[var(--accent)] text-white'
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -1288,6 +1344,7 @@ export function SpotlightPalette({
                   return (
                     <button
                       key={id}
+                      id={`spotlight-opt-${idx}`}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -1303,7 +1360,7 @@ export function SpotlightPalette({
                         })
                       }
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
                         active
                           ? 'bg-[var(--accent)] text-white'
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'

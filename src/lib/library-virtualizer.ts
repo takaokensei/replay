@@ -1,7 +1,7 @@
 import type { GridDensity } from './ui-prefs.ts';
 
-export const VIRTUALIZATION_THRESHOLD = 60;
-export const DEFAULT_OVERSCAN_ROWS = 3;
+export const VIRTUALIZATION_THRESHOLD = 28;
+export const DEFAULT_OVERSCAN_ROWS = 2;
 export const VIRTUAL_LIST_ROW_HEIGHT_PX = 76;
 
 /**
@@ -176,3 +176,25 @@ export function computeVirtualWindow(
     totalHeightPx: totalRows * rowPitchPx,
   };
 }
+
+/**
+ * Shallow-compares two virtual window slices so scroll handlers only trigger
+ * a React re-render when the mounted item range or spacer geometry actually changes.
+ */
+export function isSameVirtualWindowSlice(
+  a: VirtualWindowSlice,
+  b: VirtualWindowSlice
+): boolean {
+  return (
+    a.isVirtualized === b.isVirtualized &&
+    a.columns === b.columns &&
+    a.totalRows === b.totalRows &&
+    a.startRow === b.startRow &&
+    a.endRow === b.endRow &&
+    a.startIndex === b.startIndex &&
+    a.endIndex === b.endIndex &&
+    a.topSpacerPx === b.topSpacerPx &&
+    a.bottomSpacerPx === b.bottomSpacerPx
+  );
+}
+

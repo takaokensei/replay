@@ -88,3 +88,29 @@ test('apiSecurity sanitizes numeric ID batches and positive integer params', () 
   assert.equal(parsePositiveIntId('-1'), null);
   assert.equal(parsePositiveIntId('42abc'), null);
 });
+
+test('createRateLimiterStore rejects zero/negative maxRequests and normalizes invalid windowMs safely', () => {
+  let clock = 50_000;
+  const zeroQuotaStore = createRateLimiterStore({
+    now: () => clock,
+    policies: {
+      import_ai: { tier: 'import_ai', windowMs: 10_000, maxRequests: 0 },
+    },
+  });
+  const deniedFirst = zeroQuotaStore.evaluate('198.51.100.7', '/import/mal', 'POST');
+  assert.equal(deniedFirst.allowed, false);
+  assert.equal(deniedFirst.remaining, 0);
+
+  // Invalid windowMs <= 0 must fall back to default 60s window rather than disabling limits
+  const badWindowStore = createRateLimiterStore({
+    now: () => clock,
+    policies: {
+      import_ai: { tier: 'import_ai', windowMs: 0, maxRequests: 1 },
+    },
+  });
+  assert.equal(badWindowStore.evaluate('198.51.100.8', '/import/mal', 'POST').allowed, true);
+  assert.equal(badWindowStore.evaluate('198.51.100.8', '/import/mal', 'POST').allowed, false);
+  clock += 60_001;
+  assert.equal(badWindowStore.evaluate('198.51.100.8', '/import/mal', 'POST').allowed, true);
+});
+

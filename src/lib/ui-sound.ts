@@ -133,9 +133,17 @@ export function classifyInteractiveAudioTarget(
   }
 
   const role = interactive.getAttribute?.('role');
-  if (role === 'switch') {
+  if (role === 'switch' || role === 'checkbox') {
     const currentlyChecked = interactive.getAttribute?.('aria-checked') === 'true';
     return currentlyChecked ? 'toggleOff' : 'toggleOn';
+  }
+
+  const ariaPressed = interactive.getAttribute?.('aria-pressed');
+  if (ariaPressed === 'true') {
+    return 'toggleOff';
+  }
+  if (ariaPressed === 'false') {
+    return 'toggleOn';
   }
 
   if (interactive.getAttribute?.('type') === 'submit') {
@@ -241,54 +249,92 @@ const SOUND_RECIPES: Record<UiSoundKind, ToneStage[]> = {
   ],
 };
 
+/** Safe exponential-ramp floor (-60 dB; never ramp exponentially to 0). */
+export const UI_SOUND_GAIN_FLOOR = 0.001;
+/** Post-envelope oscillator stop padding (>= 10ms prevents stop-transient clicks). */
+export const UI_SOUND_STOP_PADDING_SEC = 0.012;
+
+function scheduleUiSoundStages(
+  ctx: AudioContextLike,
+  stages: ToneStage[],
+  gainScale: number
+): void {
+  if (ctx.state === 'closed') return;
+  const now = ctx.currentTime;
+
+  for (const stage of stages) {
+    const t0 = now + stage.delaySec;
+    const tEnd = t0 + stage.durationSec;
+    const attackEnd = Math.min(t0 + 0.0015, t0 + stage.durationSec * 0.4);
+
+    const osc = ctx.createOscillator();
+    osc.type = stage.type;
+    osc.frequency.setValueAtTime(stage.startHz, t0);
+    if (stage.endHz !== stage.startHz) {
+      osc.frequency.exponentialRampToValueAtTime(stage.endHz, tEnd);
+    }
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(stage.lowpassHz, t0);
+    filter.Q.setValueAtTime(0.7, t0);
+
+    const gain = ctx.createGain();
+    const peak = Math.max(UI_SOUND_GAIN_FLOOR + 0.001, Math.min(0.8, stage.gain * gainScale));
+    gain.gain.setValueAtTime(UI_SOUND_GAIN_FLOOR, t0);
+    gain.gain.exponentialRampToValueAtTime(peak, attackEnd);
+    gain.gain.exponentialRampToValueAtTime(UI_SOUND_GAIN_FLOOR, tEnd);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.onended = () => {
+      try {
+        osc.disconnect?.();
+        filter.disconnect?.();
+        gain.disconnect?.();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+    };
+
+    osc.start(t0);
+    osc.stop(tEnd + UI_SOUND_STOP_PADDING_SEC);
+  }
+}
+
 /**
  * Synthesizes a subtle, clean Apple-style UI sound on the provided AudioContext.
+ * If the context is suspended and resumes asynchronously, defers node scheduling
+ * until `resume()` resolves so the first user gesture is never clipped or dropped.
  */
 export function playAppleUiSound(
   ctx: AudioContextLike | null | undefined,
   kind: UiSoundKind,
   options: UiSoundPlayOptions = {}
 ): boolean {
-  if (!ctx) return false;
+  if (!ctx || ctx.state === 'closed') return false;
   try {
-    if (ctx.state === 'suspended') {
-      void Promise.resolve(ctx.resume()).catch(() => {});
-    }
-
     const stages = SOUND_RECIPES[kind];
-    const now = ctx.currentTime;
     const gainScale = Math.max(0.1, Math.min(1.2, options.gainScale ?? 1));
 
-    for (const stage of stages) {
-      const t0 = now + stage.delaySec;
-      const tEnd = t0 + stage.durationSec;
-
-      const osc = ctx.createOscillator();
-      osc.type = stage.type;
-      osc.frequency.setValueAtTime(stage.startHz, t0);
-      if (stage.endHz !== stage.startHz) {
-        osc.frequency.exponentialRampToValueAtTime(stage.endHz, tEnd);
+    if (ctx.state === 'suspended') {
+      const resumeResult = ctx.resume();
+      if (ctx.state === 'suspended' && resumeResult && typeof resumeResult.then === 'function') {
+        void resumeResult
+          .then(() => {
+            if (ctx.state !== 'closed') {
+              scheduleUiSoundStages(ctx, stages, gainScale);
+            }
+          })
+          .catch(() => {});
+        return true;
       }
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(stage.lowpassHz, t0);
-      filter.Q.setValueAtTime(0.7, t0);
-
-      const gain = ctx.createGain();
-      const peak = Math.max(0.0005, stage.gain * gainScale);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.0015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, tEnd);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(t0);
-      osc.stop(tEnd + 0.005);
+      void Promise.resolve(resumeResult).catch(() => {});
     }
 
+    scheduleUiSoundStages(ctx, stages, gainScale);
     return true;
   } catch {
     return false;
@@ -301,7 +347,10 @@ let lastPlayedTimestampMs = 0;
 
 function getBrowserAudioContext(): AudioContextLike | null {
   if (typeof window === 'undefined') return null;
-  if (sharedAudioContext) return sharedAudioContext;
+  if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
+    return sharedAudioContext;
+  }
+  sharedAudioContext = null;
   try {
     const win = window as unknown as {
       AudioContext?: new () => AudioContextLike;

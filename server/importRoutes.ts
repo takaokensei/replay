@@ -520,6 +520,7 @@ export function registerImportRoutes(app: express.Express): void {
       const seen = new Set<string>();
       const mapped: GameFormInput[] = [];
       const completionDates: Record<string, string> = {};
+      const activityDates: Record<string, string> = {};
 
       for (const r of allRows) {
         if (typeof r.anime_title !== 'string' || !r.anime_title.trim())
@@ -565,13 +566,22 @@ export function registerImportRoutes(app: express.Express): void {
             ? `mal:${r.anime_id}`
             : null;
 
-        if (mappedStatus === 'completed' && externalId) {
-          const finished = parseMalPublicFinishDate(
-            r.finish_date_string,
-            r.updated_at
-          );
-          if (finished) {
-            completionDates[externalId.toLowerCase()] = finished;
+        if (externalId) {
+          const normKey = externalId.toLowerCase();
+          if (mappedStatus === 'completed') {
+            const finished = parseMalPublicFinishDate(
+              r.finish_date_string,
+              r.updated_at
+            );
+            if (finished) {
+              completionDates[normKey] = finished;
+              activityDates[normKey] = finished;
+            }
+          } else if (watched > 0 || r.updated_at) {
+            const activity = parseMalPublicFinishDate(null, r.updated_at);
+            if (activity) {
+              activityDates[normKey] = activity;
+            }
           }
         }
 
@@ -606,6 +616,7 @@ export function registerImportRoutes(app: express.Express): void {
         games: mapped,
         totalFound: mapped.length,
         completionDates,
+        activityDates,
         datedCount: Object.keys(completionDates).length,
         favorites,
       });

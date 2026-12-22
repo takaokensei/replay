@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  isSafeCoverUrl,
   migrateLegacyGameCovers,
   type GameFormInput,
   type GameItem,
@@ -21,9 +22,11 @@ import {
   setLastAuthenticatedUid,
 } from '@/src/lib/persistent-cache';
 import {
+  allocateOfflineTempId,
   createMutationId,
   derivePgSyncSnapshot,
   enqueuePgMutation,
+  isLibraryScopeCurrent,
   isNetworkOrOfflineError,
   loadPgLastSyncedAt,
   loadPgOfflineQueue,
@@ -144,9 +147,11 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
   const flushingRef = useRef(false);
   const activeProfileRef = useRef<string>(safeProfileId);
   const activeUserUidRef = useRef<string | null>(user?.uid ?? null);
+  const gamesRef = useRef<GameItem[]>(games);
 
   activeProfileRef.current = safeProfileId;
   activeUserUidRef.current = user?.uid ?? null;
+  gamesRef.current = games;
 
   useEffect(() => {
     queueRef.current = offlineQueue;
@@ -161,6 +166,18 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     setQueueError(null);
   }, [cloudScopeKey]);
 
+  const isScopeCurrent = useCallback(
+    (requestUid: string | null, requestProfileId: string): boolean =>
+      isLibraryScopeCurrent(
+        { userId: requestUid, profileId: requestProfileId },
+        {
+          userId: activeUserUidRef.current,
+          profileId: activeProfileRef.current,
+        }
+      ),
+    []
+  );
+
   const commitQueue = useCallback(
     (updater: (prev: PgQueuedMutation[]) => PgQueuedMutation[]) => {
       const next = updater(queueRef.current);
@@ -170,6 +187,62 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       return next;
     },
     [cloudScopeKey]
+  );
+
+  const commitCloudLibraryMutation = useCallback(
+    (
+      requestUid: string,
+      requestProfileId: string,
+      requestScopeKey: string,
+      updater: (prev: GameItem[]) => GameItem[]
+    ) => {
+      if (isScopeCurrent(requestUid, requestProfileId)) {
+        setGames((prev) => {
+          const next = updater(prev);
+          saveCachedCloudLibrary(
+            requestScopeKey,
+            next,
+            undefined,
+            Date.now(),
+            requestUid
+          );
+          return next;
+        });
+        return;
+      }
+      // Profile or user changed while the request was in flight: update ONLY
+      // the originating scope's cache and never contaminate the active state.
+      const cached = loadCachedCloudLibrary(requestScopeKey);
+      if (cached) {
+        const next = updater(migrateLegacyGameCovers(cached.games));
+        saveCachedCloudLibrary(
+          requestScopeKey,
+          next,
+          undefined,
+          Date.now(),
+          requestUid
+        );
+      }
+    },
+    [isScopeCurrent]
+  );
+
+  const enqueueScopedMutation = useCallback(
+    (
+      requestUid: string,
+      requestProfileId: string,
+      requestScopeKey: string,
+      mutation: PgQueuedMutation
+    ) => {
+      if (isScopeCurrent(requestUid, requestProfileId)) {
+        commitQueue((prev) => enqueuePgMutation(prev, mutation));
+        return;
+      }
+      const existing = loadPgOfflineQueue(requestScopeKey);
+      const next = enqueuePgMutation(existing, mutation);
+      savePgOfflineQueue(next, requestScopeKey);
+    },
+    [commitQueue, isScopeCurrent]
   );
 
   const recordSyncedNow = useCallback(() => {
@@ -503,30 +576,39 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       const now = new Date().toISOString();
 
       if (user && cloudScopeKey) {
+        const requestUid = user.uid;
+        const requestProfileId = safeProfileId;
+        const requestScopeKey = cloudScopeKey;
+
         const enqueueOfflineCreate = (): GameItem => {
-          const tempId = -Date.now();
+          const sameScope = isScopeCurrent(requestUid, requestProfileId);
+          const sourceGames = sameScope
+            ? gamesRef.current
+            : (loadCachedCloudLibrary(requestScopeKey)?.games ?? []);
+          const sourceQueue = sameScope
+            ? queueRef.current
+            : loadPgOfflineQueue(requestScopeKey);
+          const tempId = allocateOfflineTempId([
+            ...sourceGames.map((item) => item.id),
+            ...sourceQueue
+              .map((item) => item.tempId)
+              .filter((id): id is number => typeof id === 'number'),
+          ]);
           const optimistic = buildOptimisticGameItem(tempId, input, now);
-          setGames((prev) => {
-            const next = [optimistic, ...prev];
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          commitQueue((prev) =>
-            enqueuePgMutation(prev, {
-              id: createMutationId(),
-              kind: 'create',
-              tempId,
-              createInput: input,
-              queuedAt: now,
-              retries: 0,
-            })
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => [optimistic, ...prev]
           );
+          enqueueScopedMutation(requestUid, requestProfileId, requestScopeKey, {
+            id: createMutationId(),
+            kind: 'create',
+            tempId,
+            createInput: input,
+            queuedAt: now,
+            retries: 0,
+          });
           return optimistic;
         };
 
@@ -546,28 +628,29 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
-              setQueueError(data.error || `HTTP ${response.status}`);
+              if (isScopeCurrent(requestUid, requestProfileId)) {
+                setQueueError(data.error || `HTTP ${response.status}`);
+              }
               return enqueueOfflineCreate();
             }
             throw new Error(data.error || 'Não foi possível adicionar o jogo.');
           }
           const created = data.game as GameItem;
-          setGames((prev) => {
-            const next = [created, ...prev];
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          recordSyncedNow();
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => [created, ...prev]
+          );
+          if (isScopeCurrent(requestUid, requestProfileId)) {
+            recordSyncedNow();
+          }
           return created;
         } catch (err: unknown) {
           if (isNetworkOrOfflineError(err, undefined, isOnline)) {
-            setQueueError(err instanceof Error ? err.message : null);
+            if (isScopeCurrent(requestUid, requestProfileId)) {
+              setQueueError(err instanceof Error ? err.message : null);
+            }
             return enqueueOfflineCreate();
           }
           throw err;
@@ -592,7 +675,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       isOnline,
       getIdToken,
       buildProfileHeaders,
-      commitQueue,
+      isScopeCurrent,
+      commitCloudLibraryMutation,
+      enqueueScopedMutation,
       recordSyncedNow,
     ]
   );
@@ -606,33 +691,31 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       const now = new Date().toISOString();
 
       if (user && cloudScopeKey) {
+        const requestUid = user.uid;
+        const requestProfileId = safeProfileId;
+        const requestScopeKey = cloudScopeKey;
+
         const enqueueOfflineUpdate = (): GameItem | null => {
           let optimistic: GameItem | null = null;
-          setGames((prev) => {
-            const next = prev.map((item) => {
-              if (item.id !== gameId) return item;
-              optimistic = { ...item, ...patch, updatedAt: now };
-              return optimistic;
-            });
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          commitQueue((prev) =>
-            enqueuePgMutation(prev, {
-              id: createMutationId(),
-              kind: 'update',
-              gameId,
-              updatePatch: patch,
-              queuedAt: now,
-              retries: 0,
-            })
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) =>
+              prev.map((item) => {
+                if (item.id !== gameId) return item;
+                optimistic = { ...item, ...patch, updatedAt: now };
+                return optimistic;
+              })
           );
+          enqueueScopedMutation(requestUid, requestProfileId, requestScopeKey, {
+            id: createMutationId(),
+            kind: 'update',
+            gameId,
+            updatePatch: patch,
+            queuedAt: now,
+            retries: 0,
+          });
           return optimistic;
         };
 
@@ -652,30 +735,29 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
-              setQueueError(data.error || `HTTP ${response.status}`);
+              if (isScopeCurrent(requestUid, requestProfileId)) {
+                setQueueError(data.error || `HTTP ${response.status}`);
+              }
               return enqueueOfflineUpdate();
             }
             throw new Error(data.error || 'Não foi possível atualizar o jogo.');
           }
           const updated = data.game as GameItem;
-          setGames((prev) => {
-            const next = prev.map((item) =>
-              item.id === gameId ? updated : item
-            );
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          recordSyncedNow();
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => prev.map((item) => (item.id === gameId ? updated : item))
+          );
+          if (isScopeCurrent(requestUid, requestProfileId)) {
+            recordSyncedNow();
+          }
           return updated;
         } catch (err: unknown) {
           if (isNetworkOrOfflineError(err, undefined, isOnline)) {
-            setQueueError(err instanceof Error ? err.message : null);
+            if (isScopeCurrent(requestUid, requestProfileId)) {
+              setQueueError(err instanceof Error ? err.message : null);
+            }
             return enqueueOfflineUpdate();
           }
           throw err;
@@ -705,7 +787,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       isOnline,
       getIdToken,
       buildProfileHeaders,
-      commitQueue,
+      isScopeCurrent,
+      commitCloudLibraryMutation,
+      enqueueScopedMutation,
       recordSyncedNow,
     ]
   );
@@ -718,31 +802,31 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       const now = new Date().toISOString();
 
       if (user && cloudScopeKey) {
-        const enqueueOfflineFavorites = () => {
-          setGames((prev) => {
-            const next = prev.map((item) => {
-              const nextFav = patchMap.get(item.id);
-              if (nextFav === undefined) return item;
-              return { ...item, isFavorite: nextFav, updatedAt: now };
-            });
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
+        const requestUid = user.uid;
+        const requestProfileId = safeProfileId;
+        const requestScopeKey = cloudScopeKey;
+
+        const applyFavoritePatches = (prev: GameItem[]) =>
+          prev.map((item) => {
+            const nextFav = patchMap.get(item.id);
+            if (nextFav === undefined) return item;
+            return { ...item, isFavorite: nextFav, updatedAt: now };
           });
-          commitQueue((prev) =>
-            enqueuePgMutation(prev, {
-              id: createMutationId(),
-              kind: 'favorites-sync',
-              favoritePatches: patches,
-              queuedAt: now,
-              retries: 0,
-            })
+
+        const enqueueOfflineFavorites = () => {
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            applyFavoritePatches
           );
+          enqueueScopedMutation(requestUid, requestProfileId, requestScopeKey, {
+            id: createMutationId(),
+            kind: 'favorites-sync',
+            favoritePatches: patches,
+            queuedAt: now,
+            retries: 0,
+          });
         };
 
         if (!isOnline) {
@@ -765,7 +849,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
-              setQueueError(data.error || `HTTP ${response.status}`);
+              if (isScopeCurrent(requestUid, requestProfileId)) {
+                setQueueError(data.error || `HTTP ${response.status}`);
+              }
               enqueueOfflineFavorites();
               return;
             }
@@ -773,26 +859,21 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               data.error || 'Não foi possível sincronizar os favoritos.'
             );
           }
-          setGames((prev) => {
-            const next = prev.map((item) => {
-              const nextFav = patchMap.get(item.id);
-              if (nextFav === undefined) return item;
-              return { ...item, isFavorite: nextFav, updatedAt: now };
-            });
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          recordSyncedNow();
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            applyFavoritePatches
+          );
+          if (isScopeCurrent(requestUid, requestProfileId)) {
+            recordSyncedNow();
+          }
           return;
         } catch (err: unknown) {
           if (isNetworkOrOfflineError(err, undefined, isOnline)) {
-            setQueueError(err instanceof Error ? err.message : null);
+            if (isScopeCurrent(requestUid, requestProfileId)) {
+              setQueueError(err instanceof Error ? err.message : null);
+            }
             enqueueOfflineFavorites();
             return;
           }
@@ -817,7 +898,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       isOnline,
       getIdToken,
       buildProfileHeaders,
-      commitQueue,
+      isScopeCurrent,
+      commitCloudLibraryMutation,
+      enqueueScopedMutation,
       recordSyncedNow,
     ]
   );
@@ -828,27 +911,24 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       const now = new Date().toISOString();
 
       if (user && cloudScopeKey) {
+        const requestUid = user.uid;
+        const requestProfileId = safeProfileId;
+        const requestScopeKey = cloudScopeKey;
+
         const enqueueOfflineDelete = () => {
-          setGames((prev) => {
-            const next = prev.filter((item) => item.id !== gameId);
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          commitQueue((prev) =>
-            enqueuePgMutation(prev, {
-              id: createMutationId(),
-              kind: 'delete',
-              gameId,
-              queuedAt: now,
-              retries: 0,
-            })
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => prev.filter((item) => item.id !== gameId)
           );
+          enqueueScopedMutation(requestUid, requestProfileId, requestScopeKey, {
+            id: createMutationId(),
+            kind: 'delete',
+            gameId,
+            queuedAt: now,
+            retries: 0,
+          });
         };
 
         if (!isOnline || gameId < 0) {
@@ -867,28 +947,29 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           if (!response.ok) {
             const data = await response.json().catch(() => ({}));
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
-              setQueueError(data.error || `HTTP ${response.status}`);
+              if (isScopeCurrent(requestUid, requestProfileId)) {
+                setQueueError(data.error || `HTTP ${response.status}`);
+              }
               enqueueOfflineDelete();
               return;
             }
             throw new Error(data.error || 'Não foi possível remover o jogo.');
           }
-          setGames((prev) => {
-            const next = prev.filter((item) => item.id !== gameId);
-            saveCachedCloudLibrary(
-              cloudScopeKey,
-              next,
-              undefined,
-              Date.now(),
-              user.uid
-            );
-            return next;
-          });
-          recordSyncedNow();
+          commitCloudLibraryMutation(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => prev.filter((item) => item.id !== gameId)
+          );
+          if (isScopeCurrent(requestUid, requestProfileId)) {
+            recordSyncedNow();
+          }
           return;
         } catch (err: unknown) {
           if (isNetworkOrOfflineError(err, undefined, isOnline)) {
-            setQueueError(err instanceof Error ? err.message : null);
+            if (isScopeCurrent(requestUid, requestProfileId)) {
+              setQueueError(err instanceof Error ? err.message : null);
+            }
             enqueueOfflineDelete();
             return;
           }
@@ -909,7 +990,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       isOnline,
       getIdToken,
       buildProfileHeaders,
-      commitQueue,
+      isScopeCurrent,
+      commitCloudLibraryMutation,
+      enqueueScopedMutation,
       recordSyncedNow,
     ]
   );
@@ -950,23 +1033,30 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       duplicateStrategy: 'skip' | 'update-hours'
     ): Promise<{ added: number; updated: number }> => {
       setError(null);
-      const { fresh, duplicates } = partitionImportCandidates(candidates, games);
+      const { fresh, duplicates } = partitionImportCandidates(
+        candidates,
+        gamesRef.current
+      );
 
       let addedCount = 0;
       let updatedCount = 0;
 
       if (user && cloudScopeKey) {
+        const requestUid = user.uid;
+        const requestProfileId = safeProfileId;
+        const requestScopeKey = cloudScopeKey;
         const token = await getIdToken();
         if (!token) throw new Error('Sessão expirada.');
 
         if (fresh.length > 0) {
           const CHUNK_SIZE = 150;
           const allCreated: GameItem[] = [];
+          const requestHeaders = buildProfileHeaders(token, true);
           for (let i = 0; i < fresh.length; i += CHUNK_SIZE) {
             const chunk = fresh.slice(i, i + CHUNK_SIZE);
             const res = await fetch(buildApiUrl('/api/games/import'), {
               method: 'POST',
-              headers: buildProfileHeaders(token, true),
+              headers: requestHeaders,
               body: JSON.stringify({ games: chunk }),
             });
             const data = await res.json().catch(() => ({}));
@@ -979,22 +1069,20 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           }
           addedCount = allCreated.length;
           if (allCreated.length > 0) {
-            setGames((prev) => {
-              const next = [...allCreated, ...prev];
-              saveCachedCloudLibrary(
-                cloudScopeKey,
-                next,
-                undefined,
-                Date.now(),
-                user.uid
-              );
-              return next;
-            });
+            commitCloudLibraryMutation(
+              requestUid,
+              requestProfileId,
+              requestScopeKey,
+              (prev) => [...allCreated, ...prev]
+            );
           }
         }
 
         if (duplicateStrategy === 'update-hours') {
           for (const pair of duplicates) {
+            if (!isScopeCurrent(requestUid, requestProfileId)) {
+              break;
+            }
             const hasMoreHours =
               pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
             const hasMoreEpisodes =
@@ -1031,7 +1119,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           }
         }
 
-        recordSyncedNow();
+        if (isScopeCurrent(requestUid, requestProfileId)) {
+          recordSyncedNow();
+        }
         return { added: addedCount, updated: updatedCount };
       }
 
@@ -1119,16 +1209,125 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       return { added: fresh.length, updated: updatedCount };
     },
     [
-      games,
       user,
       cloudScopeKey,
       safeProfileId,
       getIdToken,
       buildProfileHeaders,
+      isScopeCurrent,
+      commitCloudLibraryMutation,
       updateGame,
       recordSyncedNow,
     ]
   );
+
+  // Silent background cover resolution for coverless PC/console games (e.g. Playnite/CSV imports)
+  const attemptedCoverKeysRef = useRef<Set<string>>(new Set());
+  const coverBackfillRunningRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const [coverBackfillTick, setCoverBackfillTick] = useState(0);
+  const updateGameRef = useRef(updateGame);
+  updateGameRef.current = updateGame;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (loading || !isOnline || coverBackfillRunningRef.current) return;
+
+    const scopeOwner = user?.uid ?? 'local';
+    const requestProfileId = safeProfileId;
+    const requestUid = user?.uid ?? null;
+
+    const missing = gamesRef.current
+      .filter((item) => {
+        if ((item.mediaType ?? 'game') !== 'game') return false;
+        if (item.id <= 0) return false;
+        if (item.coverUrl && item.coverUrl.trim().length > 0) return false;
+        if (!item.title || item.title.trim().length < 2) return false;
+        const attemptKey = `${scopeOwner}:${requestProfileId}:${item.id}`;
+        return !attemptedCoverKeysRef.current.has(attemptKey);
+      })
+      .slice(0, 12);
+
+    if (missing.length === 0) return;
+
+    for (const item of missing) {
+      attemptedCoverKeysRef.current.add(
+        `${scopeOwner}:${requestProfileId}:${item.id}`
+      );
+    }
+
+    coverBackfillRunningRef.current = true;
+
+    void (async () => {
+      try {
+        const response = await fetch(buildApiUrl('/api/catalog/resolve-covers'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: missing.map((item) => ({ id: item.id, title: item.title })),
+          }),
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          resolved?: Array<{ id?: number; coverUrl?: string }>;
+        };
+        const resolvedList = Array.isArray(data.resolved) ? data.resolved : [];
+        for (const entry of resolvedList) {
+          if (
+            !isMountedRef.current ||
+            activeProfileRef.current !== requestProfileId ||
+            activeUserUidRef.current !== requestUid
+          ) {
+            break;
+          }
+          if (
+            typeof entry.id !== 'number' ||
+            typeof entry.coverUrl !== 'string' ||
+            !entry.coverUrl.trim() ||
+            !isSafeCoverUrl(entry.coverUrl)
+          ) {
+            continue;
+          }
+          const latest = gamesRef.current.find((g) => g.id === entry.id);
+          if (!latest || (latest.coverUrl && latest.coverUrl.trim().length > 0)) {
+            continue;
+          }
+          try {
+            await updateGameRef.current(entry.id, { coverUrl: entry.coverUrl });
+          } catch {
+            // Keep processing remaining resolved covers silently
+          }
+        }
+      } catch {
+        // Silent background backfill: never interrupt the user on transient errors
+      } finally {
+        coverBackfillRunningRef.current = false;
+        if (
+          isMountedRef.current &&
+          activeProfileRef.current === requestProfileId &&
+          activeUserUidRef.current === requestUid
+        ) {
+          const hasMore = gamesRef.current.some((item) => {
+            if ((item.mediaType ?? 'game') !== 'game') return false;
+            if (item.id <= 0) return false;
+            if (item.coverUrl && item.coverUrl.trim().length > 0) return false;
+            if (!item.title || item.title.trim().length < 2) return false;
+            const attemptKey = `${scopeOwner}:${requestProfileId}:${item.id}`;
+            return !attemptedCoverKeysRef.current.has(attemptKey);
+          });
+          if (hasMore) {
+            setCoverBackfillTick((tick) => tick + 1);
+          }
+        }
+      }
+    })();
+  }, [games, isOnline, loading, safeProfileId, user?.uid, coverBackfillTick]);
 
   const exportLibraryJson = useCallback(async () => {
     if (user) {

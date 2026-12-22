@@ -10,17 +10,25 @@ import {
   GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
   type User,
-} from 'firebase/auth';
+} from '@firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   createGoogleDriveAuthProvider,
   googleAuthProvider,
 } from '@/src/lib/firebase';
 import { isTauriRuntime } from '@/src/lib/api';
+import {
+  buildDesktopGoogleAuthRequest,
+  invokeDesktopGoogleAuthHandoff,
+  isDesktopAuthCancelledError,
+  shouldUseDesktopGoogleHandoff,
+} from '@/src/lib/desktop-auth';
 
 interface AuthContextValue {
   user: User | null;
@@ -68,10 +76,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
+  const runDesktopSignIn = useCallback(
+    async (includeDrive: boolean): Promise<string | null> => {
+      const locale =
+        typeof document !== 'undefined' && document.documentElement.lang
+          ? document.documentElement.lang
+          : typeof navigator !== 'undefined' && navigator.language
+            ? navigator.language
+            : 'pt-BR';
+      const request = buildDesktopGoogleAuthRequest(
+        {
+          apiKey: firebaseConfig.apiKey,
+          authDomain: firebaseConfig.authDomain,
+          projectId: firebaseConfig.projectId,
+          appId: firebaseConfig.appId,
+        },
+        { includeDrive, locale }
+      );
+      const tokens = await invokeDesktopGoogleAuthHandoff(request);
+      const idToken = tokens.idToken?.trim() || null;
+      const accessToken = tokens.accessToken?.trim() || null;
+      if (!idToken && !accessToken) {
+        throw new Error('Não foi possível obter as credenciais do Google.');
+      }
+      const credential = GoogleAuthProvider.credential(idToken, accessToken);
+      await signInWithCredential(auth, credential);
+      if (accessToken) {
+        setDriveAccessToken(accessToken);
+      }
+      return accessToken;
+    },
+    []
+  );
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     isSigningInRef.current = true;
     try {
+      if (shouldUseDesktopGoogleHandoff()) {
+        await runDesktopSignIn(true);
+        return;
+      }
       if (isTauriRuntime()) {
         await signInWithRedirect(auth, googleAuthProvider);
         return;
@@ -82,6 +127,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setDriveAccessToken(credential.accessToken);
       }
     } catch (error: unknown) {
+      if (isDesktopAuthCancelledError(error)) {
+        return;
+      }
       const code =
         typeof error === 'object' && error !== null && 'code' in error
           ? String((error as { code?: string }).code)
@@ -100,20 +148,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // Fall through to localized error message
         }
       }
+      const rawMsg =
+        typeof error === 'string'
+          ? error
+          : error instanceof Error
+            ? error.message
+            : '';
+      if (rawMsg.toLowerCase().includes('timeout')) {
+        setAuthError(
+          'O tempo limite de login no navegador expirou. Tente novamente.'
+        );
+        return;
+      }
       setAuthError(
-        isTauriRuntime()
-          ? 'No app nativo, configure o login Google nativo (consulte TAURI_MOBILE_GUIDE.md) ou use a biblioteca local offline.'
-          : 'Não foi possível entrar com sua conta Google agora.'
+        shouldUseDesktopGoogleHandoff()
+          ? 'Não foi possível concluir o login Google pelo navegador do sistema. Tente novamente.'
+          : isTauriRuntime()
+            ? 'No app mobile nativo, configure o login Google nativo (consulte TAURI_MOBILE_GUIDE.md) ou use a biblioteca local offline.'
+            : 'Não foi possível entrar com sua conta Google agora.'
       );
     } finally {
       isSigningInRef.current = false;
     }
-  }, []);
+  }, [runDesktopSignIn]);
 
   const connectGoogleDrive = useCallback(async (): Promise<string | null> => {
     setAuthError(null);
     isSigningInRef.current = true;
     try {
+      if (shouldUseDesktopGoogleHandoff()) {
+        return await runDesktopSignIn(true);
+      }
       const provider = createGoogleDriveAuthProvider();
       if (isTauriRuntime()) {
         await signInWithRedirect(auth, provider);
@@ -127,6 +192,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       return token;
     } catch (error: unknown) {
+      if (isDesktopAuthCancelledError(error)) {
+        return null;
+      }
       const code =
         typeof error === 'object' && error !== null && 'code' in error
           ? String((error as { code?: string }).code)
@@ -149,7 +217,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       isSigningInRef.current = false;
     }
-  }, []);
+  }, [runDesktopSignIn]);
 
   const clearDriveAccessToken = useCallback(() => {
     setDriveAccessToken(null);

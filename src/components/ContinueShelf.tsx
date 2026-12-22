@@ -14,7 +14,11 @@ import {
   buildMediaWallpaperKey,
   getSelectedMediaWallpaperUrl,
 } from '@/src/lib/wallpapers';
-import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  resolveLibraryImageHints,
+} from '@/src/lib/image-cache';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
 
@@ -31,6 +35,7 @@ interface ContinueShelfProps {
 
 interface ContinueWidescreenCardProps {
   item: GameItem;
+  index: number;
   isSessionActive: boolean;
   onOpenDetail: (item: GameItem) => void;
   onQuickLook?: (item: GameItem) => void;
@@ -40,12 +45,17 @@ interface ContinueWidescreenCardProps {
 
 function ContinueWidescreenCard({
   item,
+  index,
   isSessionActive,
   onOpenDetail,
   onQuickLook,
   onStartSession,
   onQuickProgress,
 }: ContinueWidescreenCardProps) {
+  const imgHints = resolveLibraryImageHints({
+    surface: 'continue-shelf',
+    index,
+  });
   const { locale, t } = useI18n();
   const isPt = locale === 'pt-BR';
   const isJa = locale === 'ja';
@@ -177,7 +187,10 @@ function ContinueWidescreenCard({
               ref={heroImgRef}
               src={activeHeroUrl}
               alt={item.title}
-              loading="eager"
+              width={640}
+              height={360}
+              loading={imgHints.loading}
+              fetchPriority={imgHints.fetchPriority}
               decoding="async"
               referrerPolicy="no-referrer"
               data-art-kind="widescreen"
@@ -199,7 +212,10 @@ function ContinueWidescreenCard({
             <img
               src={artSources.fallbackCoverUrl}
               alt={item.title}
-              loading="lazy"
+              width={640}
+              height={360}
+              loading={imgHints.loading}
+              fetchPriority={imgHints.fetchPriority}
               decoding="async"
               referrerPolicy="no-referrer"
               data-art-kind="fallback-crop"
@@ -414,7 +430,7 @@ export function ContinueShelf({
       </div>
 
       <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pb-1.5 -mx-1 px-1 snap-x snap-mandatory">
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const itemIsAnime = getItemMediaType(item) === 'anime';
           const isSessionActive =
             !itemIsAnime && activeSessionGameId === item.id;
@@ -423,6 +439,7 @@ export function ContinueShelf({
             <ContinueWidescreenCard
               key={item.id}
               item={item}
+              index={idx}
               isSessionActive={isSessionActive}
               onOpenDetail={onOpenDetail}
               onQuickLook={onQuickLook}

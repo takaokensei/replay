@@ -1,13 +1,16 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AudioWaveform,
   Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Crosshair,
   Gauge,
   Keyboard,
   Languages,
   ListVideo,
+  Loader2,
   Minus,
   Plus,
   RotateCw,
@@ -73,6 +76,8 @@ interface CinemaSettingsMenuProps {
   subtitleOptions: CinemaSubtitleOption[];
   activeSubtitleId: string | null;
   loadingSubtitles?: boolean;
+  subtitleLoadError?: string | null;
+  onRetrySubtitles?: () => void;
   hasBitmapOnlySubtitles: boolean;
   onSelectSubtitle: (id: string | null, label: string) => void;
   subtitleSize: SubtitleFontSize;
@@ -99,7 +104,13 @@ interface CinemaSettingsMenuProps {
   liveTranslateStatusText?: string | null;
   liveTranslateError?: string | null;
   onToggleLiveTranslate?: () => void;
+  onRetryLiveTranslate?: () => void;
   onApplyCaptionPreset?: (preset: AppleCaptionPreset) => void;
+  autoSyncBusy?: boolean;
+  autoSyncStatus?: { tone: 'success' | 'warning' | 'error'; text: string } | null;
+  canRunAutoSync?: boolean;
+  onRunAutoSync?: () => void;
+  onSnapSyncNow?: () => void;
 }
 
 export function CinemaSettingsMenu({
@@ -119,6 +130,8 @@ export function CinemaSettingsMenu({
   subtitleOptions,
   activeSubtitleId,
   loadingSubtitles = false,
+  subtitleLoadError = null,
+  onRetrySubtitles,
   hasBitmapOnlySubtitles,
   onSelectSubtitle,
   subtitleSize,
@@ -145,7 +158,13 @@ export function CinemaSettingsMenu({
   liveTranslateStatusText = null,
   liveTranslateError = null,
   onToggleLiveTranslate,
+  onRetryLiveTranslate,
   onApplyCaptionPreset,
+  autoSyncBusy = false,
+  autoSyncStatus = null,
+  canRunAutoSync = false,
+  onRunAutoSync,
+  onSnapSyncNow,
 }: CinemaSettingsMenuProps) {
   const { locale, t } = useI18n();
 
@@ -234,7 +253,7 @@ export function CinemaSettingsMenu({
               ? { duration: 0.01 }
               : { duration: 0.16, ease: APPLE_EASE }
           }
-          className="replay-cinema-popover origin-bottom-right fixed inset-x-3 bottom-3 z-40 max-h-[72dvh] overflow-y-auto rounded-2xl p-1.5 text-white sm:absolute sm:inset-auto sm:right-0 sm:bottom-[54px] sm:z-30 sm:w-[316px] sm:max-h-[480px]"
+          className="replay-cinema-popover replay-popover-scroll overscroll-contain origin-bottom-right fixed inset-x-3 bottom-3 z-40 max-h-[72dvh] overflow-y-auto rounded-2xl p-1.5 text-white sm:absolute sm:inset-auto sm:right-0 sm:bottom-[54px] sm:z-30 sm:w-[316px] sm:max-h-[min(480px,calc(100dvh-250px))]"
         >
           {/* Mobile sheet grab handle */}
           <div className="mx-auto mb-1.5 mt-1 h-1 w-9 rounded-full bg-white/25 sm:hidden" />
@@ -527,9 +546,41 @@ export function CinemaSettingsMenu({
                     })}
 
                     {loadingSubtitles && activeSubtitleId && (
-                      <p className="px-2.5 py-1 text-[11px] text-[#409CFF]">
-                        {t.cinemaPlayer.buffering}
+                      <p
+                        data-testid="cinema-subtitle-loading"
+                        className="px-2.5 py-1 text-[11px] text-[#409CFF]"
+                      >
+                        {locale === 'en'
+                          ? 'Extracting subtitles…'
+                          : locale === 'ja'
+                            ? '字幕を抽出中…'
+                            : 'Extraindo legendas…'}
                       </p>
+                    )}
+
+                    {subtitleLoadError && activeSubtitleId && !loadingSubtitles && (
+                      <div
+                        data-testid="cinema-subtitle-error"
+                        className="mt-1 flex items-start justify-between gap-2 px-2.5 py-1"
+                      >
+                        <p className="text-[11px] leading-snug text-[#FF6961]">
+                          {subtitleLoadError}
+                        </p>
+                        {onRetrySubtitles && (
+                          <button
+                            type="button"
+                            onClick={onRetrySubtitles}
+                            data-testid="cinema-subtitle-retry"
+                            className="shrink-0 rounded-full bg-white/14 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/24 cursor-pointer"
+                          >
+                            {locale === 'en'
+                              ? 'Retry'
+                              : locale === 'ja'
+                                ? '再読込'
+                                : 'Recarregar'}
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {subtitleOptions.length === 0 && (
@@ -591,9 +642,25 @@ export function CinemaSettingsMenu({
                         </span>
                       </button>
                       {liveTranslateError && (
-                        <p className="mt-1 px-2.5 text-[11px] leading-snug text-[#FF6961]">
-                          {liveTranslateError}
-                        </p>
+                        <div className="mt-1.5 flex items-start justify-between gap-2 px-2.5">
+                          <p className="text-[11px] leading-snug text-[#FF6961]">
+                            {liveTranslateError}
+                          </p>
+                          {onRetryLiveTranslate && (
+                            <button
+                              type="button"
+                              onClick={onRetryLiveTranslate}
+                              data-testid="cinema-subtitle-live-translate-retry"
+                              className="shrink-0 rounded-full bg-white/14 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/24 cursor-pointer"
+                            >
+                              {locale === 'en'
+                                ? 'Retry'
+                                : locale === 'ja'
+                                  ? '再試行'
+                                  : 'Tentar'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
@@ -859,10 +926,10 @@ export function CinemaSettingsMenu({
                     </div>
                   </div>
 
-                  {/* Subtitle Sync Offset (-5s .. +5s in 0.25s steps) */}
+                  {/* Subtitle Auto-Sync + 1-Tap Snap + Manual Offset (-15s .. +15s) */}
                   {activeSubtitleId && (
-                    <div className="px-1 pt-0.5">
-                      <div className="flex items-center justify-between px-1.5 pb-1">
+                    <div className="px-1 pt-0.5 space-y-2">
+                      <div className="flex items-center justify-between px-1.5">
                         <p className="text-[11px] font-semibold text-white/55">
                           {t.cinemaPlayer.subtitleOffset}
                         </p>
@@ -876,6 +943,86 @@ export function CinemaSettingsMenu({
                           </button>
                         )}
                       </div>
+
+                      {(onRunAutoSync || onSnapSyncNow) && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {onRunAutoSync && (
+                            <button
+                              type="button"
+                              disabled={autoSyncBusy || !canRunAutoSync}
+                              onClick={onRunAutoSync}
+                              data-testid="cinema-subtitle-autosync-button"
+                              title={
+                                locale === 'pt-BR'
+                                  ? 'Analisa as vozes do áudio (FFT + VAD) para sincronizar a legenda automaticamente'
+                                  : 'Analyzes speech waveform (FFT + VAD) to automatically align subtitles'
+                              }
+                              className={cn(
+                                'inline-flex h-8.5 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[11.5px] font-semibold transition-[background-color,opacity,transform] duration-150 active:scale-[0.97]',
+                                canRunAutoSync && !autoSyncBusy
+                                  ? 'bg-[#0A84FF] text-white hover:bg-[#0A84FF]/90 cursor-pointer shadow-[0_1px_4px_rgba(10,132,255,0.35)]'
+                                  : 'bg-white/[0.08] text-white/45 cursor-not-allowed'
+                              )}
+                            >
+                              {autoSyncBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <AudioWaveform className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {autoSyncBusy
+                                  ? locale === 'pt-BR'
+                                    ? 'Analisando…'
+                                    : locale === 'ja'
+                                      ? '解析中…'
+                                      : 'Analyzing…'
+                                  : 'Auto Sync'}
+                              </span>
+                            </button>
+                          )}
+
+                          {onSnapSyncNow && (
+                            <button
+                              type="button"
+                              disabled={autoSyncBusy}
+                              onClick={onSnapSyncNow}
+                              data-testid="cinema-subtitle-snapsync-button"
+                              title={
+                                locale === 'pt-BR'
+                                  ? 'Alinha a fala mais próxima ao segundo atual em 1 clique'
+                                  : 'Snaps nearest dialogue cue to the current playhead'
+                              }
+                              className="inline-flex h-8.5 items-center justify-center gap-1.5 rounded-[10px] bg-white/[0.1] px-2.5 text-[11.5px] font-medium text-white/90 hover:bg-white/[0.16] active:scale-[0.97] disabled:opacity-50 transition-[background-color,transform] duration-150 cursor-pointer"
+                            >
+                              <Crosshair className="h-3.5 w-3.5 shrink-0 text-white/75" />
+                              <span className="truncate">
+                                {locale === 'pt-BR'
+                                  ? 'Alinhar agora'
+                                  : locale === 'ja'
+                                    ? '今すぐ同期'
+                                    : 'Snap now'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {autoSyncStatus && (
+                        <p
+                          data-testid="cinema-subtitle-autosync-status"
+                          className={cn(
+                            'px-1.5 text-[11px] leading-snug',
+                            autoSyncStatus.tone === 'success'
+                              ? 'text-[#30D158]'
+                              : autoSyncStatus.tone === 'warning'
+                                ? 'text-white/65'
+                                : 'text-[#FF6961]'
+                          )}
+                        >
+                          {autoSyncStatus.text}
+                        </p>
+                      )}
+
                       <div className="flex items-center justify-between gap-1.5 rounded-[10px] bg-white/[0.08] p-[3px]">
                         <button
                           type="button"

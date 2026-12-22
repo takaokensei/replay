@@ -2,8 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
+import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
   const tauriDevHost = process.env.TAURI_DEV_HOST;
@@ -15,73 +14,9 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
-        devOptions: {
-          enabled: false,
-        },
-        manifest: {
-          id: '/',
-          name: 'REPLAY — Personal Library',
-          short_name: 'REPLAY',
-          description:
-            'Personal game and anime library with offline browsing, progress tracking, custom lists, and cinema playback.',
-          theme_color: '#1c1c1e',
-          background_color: '#1c1c1e',
-          display: 'standalone',
-          orientation: 'any',
-          scope: '/',
-          start_url: '/',
-          categories: ['entertainment', 'games', 'productivity'],
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/installer\.html/],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/(cdn\.myanimelist\.net|s4\.anilist\.co|media\.kitsu\.app|shared\.fastly\.steamstatic\.com)\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'replay-media-artwork-cache',
-                expiration: {
-                  maxEntries: 250,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
-        },
-      }),
       // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds, and removes chat upload artifacts from dist/.
+      // "/src/assets/images/..." still resolve in production builds,
+      // and removes any chat upload artifacts from dist/.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -93,53 +28,91 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
           const distAiStudioAssets = path.resolve(distDir, 'assets/aistudio');
           if (fs.existsSync(distAiStudioAssets)) {
-            fs.rmSync(distAiStudioAssets, {recursive: true, force: true});
+            fs.rmSync(distAiStudioAssets, { recursive: true, force: true });
           }
         },
       },
     ],
     build: {
       sourcemap: false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id: string) {
-            if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) {
-              return 'vendor-react';
-            }
-            if (id.includes('/firebase/') || id.includes('/@firebase/')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
-              return 'vendor-charts';
-            }
-            if (id.includes('/motion/') || id.includes('/framer-motion/')) {
-              return 'vendor-motion';
-            }
-            if (id.includes('/@radix-ui/')) {
-              return 'vendor-radix';
-            }
-            if (id.includes('/lucide-react/')) {
-              return 'vendor-icons';
-            }
-            if (id.includes('/mp4-muxer/')) {
-              return 'vendor-media';
-            }
-            return undefined;
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /[\\/]node_modules[\\/]@firebase[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-motion',
+                test: /[\\/]node_modules[\\/](?:motion|framer-motion)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-radix',
+                test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-charts',
+                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+|victory-vendor)[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-media',
+                test: /[\\/]node_modules[\\/]mp4-muxer[\\/]/,
+                priority: 10,
+              },
+            ],
           },
         },
       },
     },
     optimizeDeps: {
-      include: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'motion/react',
+        'recharts',
+        'mp4-muxer',
+        '@firebase/app',
+        '@firebase/auth',
+        '@radix-ui/react-context-menu',
+        '@radix-ui/react-dialog',
+        '@radix-ui/react-dropdown-menu',
+        '@radix-ui/react-popover',
+        '@radix-ui/react-slot',
+        '@radix-ui/react-tooltip',
+        '@tauri-apps/api/app',
+        '@tauri-apps/api/core',
+        '@tauri-apps/api/event',
+        '@tauri-apps/api/window',
+        '@tauri-apps/plugin-opener',
+        '@tauri-apps/plugin-process',
+        '@tauri-apps/plugin-updater',
+        'clsx',
+        'tailwind-merge',
+        'class-variance-authority',
+      ],
     },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        'lucide-react': path.resolve(__dirname, 'src/lib/icons.tsx'),
       },
     },
     server: {

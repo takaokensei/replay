@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "REPLAY — Personal Library",
+  "short_name": "REPLAY",
+  "description": "Personal game and anime library with offline browsing, progress tracking, custom lists, and cinema playback.",
+  "theme_color": "#1c1c1e",
+  "background_color": "#1c1c1e",
+  "display": "standalone",
+  "orientation": "any",
+  "scope": "/",
+  "start_url": "/",
+  "categories": ["entertainment", "games", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

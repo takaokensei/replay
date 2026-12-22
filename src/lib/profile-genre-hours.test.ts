@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GameItem } from './games-logic.ts';
 import {
+  computeDetailedGenreHours,
   computeGameHoursByGenre,
   computeNiceAxisMax,
 } from './profile-genre-hours.ts';
@@ -102,4 +103,47 @@ test('computeNiceAxisMax rounds axis ceilings to clean human-friendly intervals'
   assert.equal(computeNiceAxisMax(42), 50);
   assert.equal(computeNiceAxisMax(154), 200);
   assert.equal(computeNiceAxisMax(310), 400);
+});
+
+test('computeDetailedGenreHours computes per-genre averages, completion counts, and sorted game breakdowns', () => {
+  const items: GameItem[] = [
+    makeItem({
+      id: 1,
+      title: 'Elden Ring',
+      genre: 'RPG',
+      hoursPlayed: 110,
+      status: 'completed',
+      platform: 'PC',
+    }),
+    makeItem({
+      id: 2,
+      title: 'Genshin Impact',
+      genre: 'RPG',
+      hoursPlayed: 50,
+      status: 'playing',
+      platform: 'PC',
+    }),
+    makeItem({
+      id: 3,
+      title: 'Hades II',
+      genre: 'Action',
+      hoursPlayed: 40,
+      status: 'completed',
+      platform: 'Steam Deck',
+    }),
+  ];
+
+  const detailed = computeDetailedGenreHours(items);
+
+  assert.equal(detailed.totalHours, 200);
+  assert.equal(detailed.genreCount, 2);
+  assert.equal(detailed.averageHoursPerGame, 66.7);
+  assert.equal(detailed.items[0].label, 'RPG');
+  assert.equal(detailed.items[0].completedCount, 1);
+  assert.equal(detailed.items[0].averageHoursPerGame, 80);
+  assert.equal(detailed.items[0].topGame?.title, 'Elden Ring');
+  assert.deepEqual(
+    detailed.items[0].games.map((g) => g.title),
+    ['Elden Ring', 'Genshin Impact']
+  );
 });

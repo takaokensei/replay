@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '@firebase/auth';
 import { ActivityHeatmapSection } from '@/src/components/ActivityHeatmapSection';
 import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
@@ -34,7 +34,10 @@ import {
   MAX_MAL_FAVORITE_CHARACTERS,
   type FavoriteCharacterItem,
 } from '@/src/lib/mal-favorites';
-import { computeLibraryMilestones } from '@/src/lib/milestones';
+import {
+  computeLibraryMilestones,
+  type LibraryMilestone,
+} from '@/src/lib/milestones';
 import {
   computeAnnualGoalStats,
   loadAnnualGoals,
@@ -45,6 +48,7 @@ import type { CompletionDateMap } from '@/src/lib/completion-dates';
 import type { MalOAuthStatus } from '@/src/hooks/useMalOAuth';
 import {
   getWallpaperPresetCss,
+  toSafeCssBackgroundImageUrl,
   type UserProfile,
 } from '@/src/lib/profiles';
 import { useI18n } from '@/src/hooks/useI18n';
@@ -82,6 +86,7 @@ interface ProfileViewProps {
   onConnectMalOAuth?: () => void;
   onSyncMalOAuth?: () => void;
   onOpenRecap?: (year?: number) => void;
+  onCelebrateMilestone?: (milestone: LibraryMilestone) => void;
 }
 
 const STATUS_SEGMENT_ORDER: Array<{
@@ -139,6 +144,7 @@ export function ProfileView({
   onConnectMalOAuth,
   onSyncMalOAuth,
   onOpenRecap,
+  onCelebrateMilestone,
 }: ProfileViewProps) {
   const { locale, t, format, translateGenre } = useI18n();
   const isPt = locale === 'pt-BR';
@@ -204,6 +210,37 @@ export function ProfileView({
   );
   const [pinnedMilestoneId, setPinnedMilestoneId] = useState<string | null>(
     null
+  );
+  const [celebratingMilestoneId, setCelebratingMilestoneId] = useState<
+    string | null
+  >(null);
+  const celebrateMilestoneTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (celebrateMilestoneTimerRef.current !== null) {
+        window.clearTimeout(celebrateMilestoneTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerMilestoneCelebrate = useCallback(
+    (milestone: LibraryMilestone) => {
+      if (celebrateMilestoneTimerRef.current !== null) {
+        window.clearTimeout(celebrateMilestoneTimerRef.current);
+      }
+      setCelebratingMilestoneId(null);
+      window.requestAnimationFrame(() => {
+        setCelebratingMilestoneId(milestone.id);
+      });
+      celebrateMilestoneTimerRef.current = window.setTimeout(() => {
+        setCelebratingMilestoneId((prev) =>
+          prev === milestone.id ? null : prev
+        );
+      }, 950);
+      onCelebrateMilestone?.(milestone);
+    },
+    [onCelebrateMilestone]
   );
   const [hoveredStatus, setHoveredStatus] = useState<GameStatus | null>(null);
   const [hoveredGenre, setHoveredGenre] = useState<string | null>(null);
@@ -462,9 +499,11 @@ export function ProfileView({
     [subtitle, activeProfile.malUsername, syncLabel]
   );
 
-  const wallpaperStyle = activeProfile.wallpaperUrl
-    ? { backgroundImage: `url("${activeProfile.wallpaperUrl}")` }
-    : { backgroundImage: getWallpaperPresetCss(activeProfile.wallpaperPreset) };
+  const wallpaperStyle = {
+    backgroundImage:
+      toSafeCssBackgroundImageUrl(activeProfile.wallpaperUrl) ??
+      getWallpaperPresetCss(activeProfile.wallpaperPreset),
+  };
 
   const statusLabels = libraryBreakdown.isAnimeDominant
     ? t.animeStatuses
@@ -1034,11 +1073,16 @@ export function ProfileView({
                               prev === milestone.id ? null : prev
                             );
                           }}
-                          onClick={() =>
-                            setPinnedMilestoneId((prev) =>
-                              prev === milestone.id ? null : milestone.id
-                            )
-                          }
+                          onClick={() => {
+                            const nextPinned =
+                              pinnedMilestoneId === milestone.id
+                                ? null
+                                : milestone.id;
+                            setPinnedMilestoneId(nextPinned);
+                            if (nextPinned === milestone.id) {
+                              triggerMilestoneCelebrate(milestone);
+                            }
+                          }}
                           aria-expanded={isFocused}
                           className={cn(
                             'group/award flex w-full items-start gap-4 rounded-2xl p-2.5 -m-2.5 text-left transition-[opacity,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer',
@@ -1051,6 +1095,7 @@ export function ProfileView({
                           <MilestoneMedallion
                             milestone={milestone}
                             active={isFocused}
+                            celebrating={celebratingMilestoneId === milestone.id}
                           />
                           <div className="min-w-0 flex-1 space-y-1 pt-0.5">
                             <div className="flex items-center justify-between gap-2">
@@ -1461,7 +1506,14 @@ export function ProfileView({
           </div>
 
           {/* 4.5. Game Hours by Genre — Apple Health / Screen Time Recharts Breakdown */}
-          <GenreHoursChart allItems={allItems} />
+          <GenreHoursChart
+            allItems={allItems}
+            onSelectGame={(item) => {
+              onSelectMediaType('game');
+              onSelectItem(item);
+              onBack();
+            }}
+          />
 
           {/* 4.75. Activity Heatmap Calendar — Apple Health 52-Week Daily Tracker */}
           <ActivityHeatmapSection

@@ -1,10 +1,121 @@
 import { convertSrtToWebVtt } from './player-prefs.ts';
 
+export type SubtitleAlignment = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
 export interface SubtitleCue {
   id: string;
   startSeconds: number;
   endSeconds: number;
   lines: string[];
+  /** ASS/SSA numpad alignment (1-9, default 2 = bottom-center) */
+  alignment?: SubtitleAlignment;
+  /** Explicit horizontal screen anchor in percent (0..100) from ASS \pos or \move */
+  posXPercent?: number;
+  /** Explicit vertical screen anchor in percent (0..100) from ASS \pos or \move */
+  posYPercent?: number;
+  /** True when cue is an on-screen sign, title card, poster, note, or OP/ED typeset */
+  isSign?: boolean;
+  /** Source ASS style name if present */
+  styleName?: string;
+}
+
+export const MAX_SUBTITLE_FILE_BYTES = 4 * 1024 * 1024;
+export const MAX_SUBTITLE_TEXT_CHARS = 4_000_000;
+export const MAX_SUBTITLE_CUES = 12_000;
+export const SUPPORTED_SUBTITLE_EXTENSIONS = ['.srt', '.vtt', '.ass', '.ssa'] as const;
+
+export type SubtitleFileValidationError = 'invalid_extension' | 'empty' | 'too_large';
+
+export function validateExternalSubtitleFile(file: {
+  name: string;
+  size: number;
+}): { ok: true } | { ok: false; reason: SubtitleFileValidationError } {
+  const normalizedName = file.name.trim().toLowerCase();
+  const hasSupportedExt = SUPPORTED_SUBTITLE_EXTENSIONS.some((ext) =>
+    normalizedName.endsWith(ext)
+  );
+  if (!hasSupportedExt) {
+    return { ok: false, reason: 'invalid_extension' };
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, reason: 'empty' };
+  }
+  if (file.size > MAX_SUBTITLE_FILE_BYTES) {
+    return { ok: false, reason: 'too_large' };
+  }
+  return { ok: true };
+}
+
+function clampSubtitleText(raw: string): string {
+  if (raw.length <= MAX_SUBTITLE_TEXT_CHARS) return raw;
+  const sliced = raw.slice(0, MAX_SUBTITLE_TEXT_CHARS);
+  const lastNewline = sliced.lastIndexOf('\n');
+  return lastNewline > 0 ? sliced.slice(0, lastNewline) : sliced;
+}
+
+const SYMBOL_FONT_PATTERN =
+  /(?:wingdings|webdings|^symbol$|marlett|zapf\s*dingbats|dingbats|mt\s*extra|bookshelf\s*symbol|ms\s*reference\s*specialty|segoe\s*(?:mdl2|fluent)\s*icons|shape|ornament|bullet|glyph|arrow|boxfont|box\s*font)/i;
+
+const SIGN_STYLE_NAME_PATTERN =
+  /(?:^|[\s_\-/])(sign|signs|title|ep[\s_-]?title|note|notes|tl[\s_-]?note|t\/n|op|ed|opening|ending|lyric|lyrics|karaoke|romaji|kanji|credit|credits|staff|eyecatch|preview|card|caption|label|poster|banner|board|screen|typeset|ts|top[\s_-]?sign)(?:$|[\s_\-/0-9])/i;
+
+const DIALOGUE_STYLE_NAME_PATTERN =
+  /(?:^|[\s_\-/])(default|main|dialogue|dialog|italic|italics|overlap|flashback|thought|thoughts|narration|narrator|voice|whisper|internal|phone|speech|subs?)(?:$|[\s_\-/0-9])/i;
+
+const RAW_ASS_DRAWING_PATH_PATTERN =
+  /^m\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?(?:\s+[lbspc]\s+[-\d.\s]+)+$/i;
+
+interface ParsedAssStyle {
+  fontName: string;
+  alignment: SubtitleAlignment;
+  marginV: number;
+}
+
+function normalizeAssAlignment(raw: number): SubtitleAlignment {
+  if (raw >= 1 && raw <= 9 && Number.isInteger(raw)) {
+    return raw as SubtitleAlignment;
+  }
+  return 2;
+}
+
+function mapLegacySsaAlignment(raw: number): SubtitleAlignment {
+  switch (raw) {
+    case 1:
+      return 1;
+    case 2:
+      return 2;
+    case 3:
+      return 3;
+    case 5:
+      return 7;
+    case 6:
+      return 8;
+    case 7:
+      return 9;
+    case 9:
+      return 4;
+    case 10:
+      return 5;
+    case 11:
+      return 6;
+    default:
+      return 2;
+  }
+}
+
+function isSymbolOrIconFont(fontName: string | undefined): boolean {
+  if (!fontName) return false;
+  const cleaned = fontName.replace(/^@/, '').trim();
+  if (!cleaned) return false;
+  return SYMBOL_FONT_PATTERN.test(cleaned);
+}
+
+function isSignStyleName(styleName: string | undefined): boolean {
+  if (!styleName) return false;
+  const cleaned = styleName.replace(/^\*/, '').trim();
+  if (!cleaned) return false;
+  if (DIALOGUE_STYLE_NAME_PATTERN.test(cleaned)) return false;
+  return SIGN_STYLE_NAME_PATTERN.test(cleaned);
 }
 
 export function parseVttTimestamp(raw: string): number | null {
@@ -85,9 +196,23 @@ export function sanitizeSubtitleLine(rawLine: string): string {
     .trim();
 }
 
+interface RawParsedAssEvent {
+  id: string;
+  startSeconds: number;
+  endSeconds: number;
+  lines: string[];
+  alignment: SubtitleAlignment;
+  rawPosX: number | null;
+  rawPosY: number | null;
+  isSign: boolean;
+  styleName?: string;
+}
+
 /**
  * Parses SubStation Alpha (.ass / .ssa) subtitle files by extracting `Dialogue:` events,
- * preserving multi-line `\N` / `\n` breaks and stripping ASS styling overrides.
+ * preserving `[Script Info]` `PlayResX`/`PlayResY`, `[V4+ Styles]` alignment/fonts,
+ * inline `\pos(x,y)` / `\move(...)` / `\an1..9` coordinates, and filtering out vector
+ * drawings (`\p1`), invisible mask layers, symbol fonts, and stray single-glyph sign boxes.
  */
 export function parseAssToCues(rawContent: string): SubtitleCue[] {
   const normalized = rawContent
@@ -96,36 +221,120 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
     .replace(/\r/g, '\n');
 
   const lines = normalized.split('\n');
+  let section: 'info' | 'styles' | 'events' | 'other' = 'other';
+  let playResX: number | null = null;
+  let playResY: number | null = null;
+
+  // [V4+ Styles] Format column indices
+  let styleNameIdx = 0;
+  let styleFontIdx = 1;
+  let styleAlignIdx = 18;
+  let styleMarginVIdx = 21;
+  let isLegacyV4Styles = false;
+  const stylesByName = new Map<string, ParsedAssStyle>();
+
+  // [Events] Format column indices
   let startIdx = 1;
   let endIdx = 2;
+  let eventStyleIdx = 3;
   let textIdx = 9;
-  let inEvents = false;
-  const cues: SubtitleCue[] = [];
+
+  const rawEvents: RawParsedAssEvent[] = [];
+  let maxObservedX = 0;
+  let maxObservedY = 0;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
-    if (!line) continue;
+    if (!line || line.startsWith(';')) continue;
+
+    if (/^\[Script Info\]/i.test(line)) {
+      section = 'info';
+      continue;
+    }
+    if (/^\[V4\+?\s*Styles\]/i.test(line)) {
+      section = 'styles';
+      isLegacyV4Styles = !/V4\+/i.test(line);
+      continue;
+    }
     if (/^\[Events\]/i.test(line)) {
-      inEvents = true;
+      section = 'events';
       continue;
     }
     if (/^\[.+\]$/.test(line)) {
-      inEvents = false;
+      section = 'other';
       continue;
     }
-    if (inEvents && /^Format:/i.test(line)) {
+
+    if (section === 'info') {
+      const resXMatch = line.match(/^PlayResX\s*:\s*(\d+)/i);
+      if (resXMatch) {
+        const parsed = Number.parseInt(resXMatch[1], 10);
+        if (parsed > 0) playResX = parsed;
+        continue;
+      }
+      const resYMatch = line.match(/^PlayResY\s*:\s*(\d+)/i);
+      if (resYMatch) {
+        const parsed = Number.parseInt(resYMatch[1], 10);
+        if (parsed > 0) playResY = parsed;
+        continue;
+      }
+      continue;
+    }
+
+    if (section === 'styles') {
+      if (/^Format:/i.test(line)) {
+        const fields = line
+          .slice(7)
+          .split(',')
+          .map((f) => f.trim().toLowerCase());
+        const nIdx = fields.indexOf('name');
+        const fIdx = fields.indexOf('fontname');
+        const aIdx = fields.indexOf('alignment');
+        const mvIdx = fields.indexOf('marginv');
+        if (nIdx >= 0) styleNameIdx = nIdx;
+        if (fIdx >= 0) styleFontIdx = fIdx;
+        if (aIdx >= 0) styleAlignIdx = aIdx;
+        if (mvIdx >= 0) styleMarginVIdx = mvIdx;
+        continue;
+      }
+      if (/^Style:/i.test(line)) {
+        const cols = line
+          .slice(6)
+          .split(',')
+          .map((c) => c.trim());
+        const rawName = (cols[styleNameIdx] ?? '').replace(/^\*/, '').trim();
+        if (!rawName) continue;
+        const fontName = cols[styleFontIdx] ?? '';
+        const rawAlign = Number.parseInt(cols[styleAlignIdx] ?? '2', 10);
+        const alignment = isLegacyV4Styles
+          ? mapLegacySsaAlignment(rawAlign)
+          : normalizeAssAlignment(rawAlign);
+        const marginV = Number.parseInt(cols[styleMarginVIdx] ?? '0', 10) || 0;
+        stylesByName.set(rawName.toLowerCase(), {
+          fontName,
+          alignment,
+          marginV,
+        });
+      }
+      continue;
+    }
+
+    if (section === 'events' && /^Format:/i.test(line)) {
       const fields = line
         .slice(7)
         .split(',')
         .map((f) => f.trim().toLowerCase());
       const s = fields.indexOf('start');
       const e = fields.indexOf('end');
+      const st = fields.indexOf('style');
       const t = fields.indexOf('text');
       if (s >= 0) startIdx = s;
       if (e >= 0) endIdx = e;
+      if (st >= 0) eventStyleIdx = st;
       if (t >= 0) textIdx = t;
       continue;
     }
+
     if (!/^Dialogue:/i.test(line)) continue;
 
     const payload = line.slice(9).trim();
@@ -150,23 +359,166 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
       continue;
     }
 
-    // Skip vector drawings ({\p1}...{\p0})
-    if (/\{\\[^}]*\\?p[1-9]/i.test(rawText)) continue;
+    const rawStyleName = (parts[eventStyleIdx] ?? '').replace(/^\*/, '').trim();
+    const styleDef = rawStyleName
+      ? stylesByName.get(rawStyleName.toLowerCase())
+      : undefined;
+
+    // Inspect all ASS override blocks for drawings, invisible masks, fonts, alignment, and position
+    const overrideBlocks = rawText.match(/\{[^}]*\}/g) ?? [];
+    let isVectorDrawing = false;
+    let isInvisibleMask = false;
+    let inlineSymbolFont = false;
+    let inlineAlignment: SubtitleAlignment | null = null;
+    let rawPosX: number | null = null;
+    let rawPosY: number | null = null;
+
+    for (const block of overrideBlocks) {
+      // Vector drawing mode (\p1 .. \p9)
+      if (/\\p[1-9](?!\d)/i.test(block)) {
+        isVectorDrawing = true;
+        break;
+      }
+      // Fully transparent text (\alpha&HFF& or zero scale \fscx0 / \fscy0)
+      if (
+        /\\alpha&HFF&/i.test(block) ||
+        /\\fsc[xy]0(?:\.0+)?(?=\\|\})/i.test(block)
+      ) {
+        isInvisibleMask = true;
+      }
+      // Inline font override (\fnFontName)
+      const fnMatch = block.match(/\\fn([^\\}]+)/i);
+      if (fnMatch && isSymbolOrIconFont(fnMatch[1])) {
+        inlineSymbolFont = true;
+      }
+      // Explicit numpad alignment (\an1..9)
+      if (inlineAlignment === null) {
+        const anMatch = block.match(/\\an([1-9])(?!\d)/i);
+        if (anMatch) {
+          inlineAlignment = normalizeAssAlignment(Number.parseInt(anMatch[1], 10));
+        } else {
+          const legacyAMatch = block.match(/\\a(1[01]|[1-35-79])(?!\d)/i);
+          if (legacyAMatch) {
+            inlineAlignment = mapLegacySsaAlignment(
+              Number.parseInt(legacyAMatch[1], 10)
+            );
+          }
+        }
+      }
+      // Explicit \pos(x,y)
+      if (rawPosX === null || rawPosY === null) {
+        const posMatch = block.match(
+          /\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/i
+        );
+        if (posMatch) {
+          const x = Number.parseFloat(posMatch[1]);
+          const y = Number.parseFloat(posMatch[2]);
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            rawPosX = x;
+            rawPosY = y;
+          }
+        } else {
+          // Moving sign \move(x1,y1,x2,y2[,t1,t2]) -> anchor at midpoint
+          const moveMatch = block.match(
+            /\\move\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i
+          );
+          if (moveMatch) {
+            const x1 = Number.parseFloat(moveMatch[1]);
+            const y1 = Number.parseFloat(moveMatch[2]);
+            const x2 = Number.parseFloat(moveMatch[3]);
+            const y2 = Number.parseFloat(moveMatch[4]);
+            if (
+              Number.isFinite(x1) &&
+              Number.isFinite(y1) &&
+              Number.isFinite(x2) &&
+              Number.isFinite(y2)
+            ) {
+              rawPosX = (x1 + x2) / 2;
+              rawPosY = (y1 + y2) / 2;
+            }
+          }
+        }
+      }
+    }
+
+    if (isVectorDrawing || isInvisibleMask) continue;
+    if (inlineSymbolFont || isSymbolOrIconFont(styleDef?.fontName)) continue;
 
     const textLines = rawText
       .split(/\\N|\\n/g)
       .map(sanitizeSubtitleLine)
-      .filter((l) => l.length > 0);
+      .filter((l) => l.length > 0 && !RAW_ASS_DRAWING_PATH_PATTERN.test(l));
 
     if (textLines.length === 0) continue;
 
-    cues.push({
+    const alignment = inlineAlignment ?? styleDef?.alignment ?? 2;
+    const hasExplicitPos = rawPosX !== null && rawPosY !== null;
+    const isSign = hasExplicitPos || isSignStyleName(rawStyleName);
+
+    // Filter custom symbol/box font single-letter sign artifacts (e.g. lone "A" shape boxes in fansubs)
+    if (isSign && textLines.length === 1 && /^[A-Za-z]$/.test(textLines[0])) {
+      continue;
+    }
+
+    if (rawPosX !== null && rawPosX > maxObservedX) maxObservedX = rawPosX;
+    if (rawPosY !== null && rawPosY > maxObservedY) maxObservedY = rawPosY;
+
+    rawEvents.push({
       id: `ass-${i}-${Math.round(startSeconds * 1000)}`,
       startSeconds,
       endSeconds,
       lines: textLines,
+      alignment,
+      rawPosX,
+      rawPosY,
+      isSign,
+      styleName: rawStyleName || undefined,
     });
+    if (rawEvents.length >= MAX_SUBTITLE_CUES) {
+      break;
+    }
   }
+
+  // Resolve PlayResX / PlayResY cleanly (falling back to 1280x720 / 1920x1080 when script omits headers)
+  let resolvedResX = playResX ?? 384;
+  let resolvedResY = playResY ?? 288;
+  if (playResX === null && maxObservedX > 384) {
+    resolvedResX = maxObservedX > 1280 ? 1920 : maxObservedX > 720 ? 1280 : 640;
+  }
+  if (playResY === null && maxObservedY > 288) {
+    resolvedResY = maxObservedY > 720 ? 1080 : maxObservedY > 480 ? 720 : 480;
+  }
+
+  const cues: SubtitleCue[] = rawEvents.map((ev) => {
+    const cue: SubtitleCue = {
+      id: ev.id,
+      startSeconds: ev.startSeconds,
+      endSeconds: ev.endSeconds,
+      lines: ev.lines,
+    };
+    if (ev.alignment !== 2) {
+      cue.alignment = ev.alignment;
+    }
+    if (ev.rawPosX !== null && ev.rawPosY !== null) {
+      const pctX = Math.max(
+        2,
+        Math.min(98, Math.round((ev.rawPosX / resolvedResX) * 1000) / 10)
+      );
+      const pctY = Math.max(
+        2,
+        Math.min(98, Math.round((ev.rawPosY / resolvedResY) * 1000) / 10)
+      );
+      cue.posXPercent = pctX;
+      cue.posYPercent = pctY;
+    }
+    if (ev.isSign) {
+      cue.isSign = true;
+    }
+    if (ev.styleName) {
+      cue.styleName = ev.styleName;
+    }
+    return cue;
+  });
 
   return cues.sort((a, b) => a.startSeconds - b.startSeconds);
 }
@@ -177,7 +529,7 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
  * subtitle rendering with real-time sync offset support.
  */
 export function parseSubtitlesToCues(rawContent: string): SubtitleCue[] {
-  const trimmed = rawContent.replace(/^\uFEFF/, '').trim();
+  const trimmed = clampSubtitleText(rawContent).replace(/^\uFEFF/, '').trim();
   if (!trimmed) return [];
 
   if (
@@ -192,6 +544,7 @@ export function parseSubtitlesToCues(rawContent: string): SubtitleCue[] {
   const cues: SubtitleCue[] = [];
 
   for (let i = 0; i < blocks.length; i += 1) {
+    if (cues.length >= MAX_SUBTITLE_CUES) break;
     const rawLines = blocks[i]
       .split('\n')
       .map((line) => line.trim())
@@ -263,3 +616,205 @@ export function findActiveSubtitleCues(
   }
   return active;
 }
+
+export function normalizeSubtitleCueText(lines: readonly string[]): string {
+  return lines
+    .join('\n')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function getSubtitleCueKey(cue: SubtitleCue): string {
+  const bucket50ms = Math.round(cue.startSeconds * 20);
+  return `${bucket50ms}|${normalizeSubtitleCueText(cue.lines)}`;
+}
+
+function hasSameSpatialBucket(a: SubtitleCue, b: SubtitleCue): boolean {
+  const aHasPos = a.posXPercent !== undefined && a.posYPercent !== undefined;
+  const bHasPos = b.posXPercent !== undefined && b.posYPercent !== undefined;
+  if (aHasPos !== bHasPos) return false;
+  if (aHasPos && bHasPos) {
+    return (
+      Math.abs((a.posXPercent ?? 0) - (b.posXPercent ?? 0)) <= 5 &&
+      Math.abs((a.posYPercent ?? 0) - (b.posYPercent ?? 0)) <= 5
+    );
+  }
+  return (a.alignment ?? 2) === (b.alignment ?? 2);
+}
+
+/**
+ * Merges two SubtitleCue lists (e.g. an instant playhead-window extraction and a
+ * full-episode backfill) into a single chronologically sorted list, deduplicating
+ * cues that have identical normalized text, timing (<=80ms), and spatial bucket.
+ */
+export function mergeSubtitleCueLists(
+  existing: readonly SubtitleCue[],
+  incoming: readonly SubtitleCue[]
+): SubtitleCue[] {
+  if (existing.length === 0) {
+    return [...incoming].sort(
+      (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+    );
+  }
+  if (incoming.length === 0) {
+    return [...existing].sort(
+      (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+    );
+  }
+
+  const byText = new Map<string, SubtitleCue[]>();
+  const merged: SubtitleCue[] = [];
+
+  const insertCue = (cue: SubtitleCue, preferReplace: boolean) => {
+    const normText = normalizeSubtitleCueText(cue.lines);
+    if (!normText) return;
+    let bucket = byText.get(normText);
+    if (!bucket) {
+      bucket = [];
+      byText.set(normText, bucket);
+    }
+    const matchIdx = bucket.findIndex(
+      (other) =>
+        Math.abs(other.startSeconds - cue.startSeconds) <= 0.08 &&
+        hasSameSpatialBucket(other, cue)
+    );
+    if (matchIdx >= 0) {
+      if (preferReplace) {
+        const previous = bucket[matchIdx];
+        const mergedIdx = merged.indexOf(previous);
+        bucket[matchIdx] = cue;
+        if (mergedIdx >= 0) {
+          merged[mergedIdx] = cue;
+        }
+      }
+      return;
+    }
+    bucket.push(cue);
+    merged.push(cue);
+  };
+
+  for (const cue of existing) {
+    insertCue(cue, false);
+  }
+  for (const cue of incoming) {
+    insertCue(cue, true);
+  }
+
+  merged.sort(
+    (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+  );
+  return merged;
+}
+
+export interface PositionedSubtitleRenderItem {
+  cue: SubtitleCue;
+  leftPercent: number;
+  topPercent: number;
+  transform: string;
+  textAlign: 'left' | 'center' | 'right';
+}
+
+export interface PartitionedActiveSubtitleCues {
+  positioned: PositionedSubtitleRenderItem[];
+  top: SubtitleCue[];
+  bottom: SubtitleCue[];
+}
+
+/**
+ * Converts an ASS numpad alignment (1-9) into CSS anchor translation & text alignment
+ * around the exact `(posXPercent, posYPercent)` coordinate.
+ */
+export function getAssAlignmentLayout(alignment: SubtitleAlignment = 2): {
+  transform: string;
+  textAlign: 'left' | 'center' | 'right';
+} {
+  const col = (alignment - 1) % 3; // 0 = left, 1 = center, 2 = right
+  const row = Math.floor((alignment - 1) / 3); // 0 = bottom (1..3), 1 = middle (4..6), 2 = top (7..9)
+
+  const tx = col === 0 ? '0%' : col === 1 ? '-50%' : '-100%';
+  const ty = row === 2 ? '0%' : row === 1 ? '-50%' : '-100%';
+  const textAlign = col === 0 ? 'left' : col === 1 ? 'center' : 'right';
+
+  return {
+    transform: `translate(${tx}, ${ty})`,
+    textAlign,
+  };
+}
+
+/**
+ * Partitions currently active cues into three crisp stage layers:
+ * 1. `positioned`: ASS cues with explicit `\pos` / `\move` anchors (deduplicated across
+ *    multi-layer shadow/border duplicates and lightly nudged to prevent text collision)
+ * 2. `top`: Top-aligned cues (`\an7`, `\an8`, `\an9`) without explicit `\pos`
+ * 3. `bottom`: Standard bottom/middle dialogue cues
+ */
+export function partitionActiveSubtitleCues(
+  activeCues: readonly SubtitleCue[]
+): PartitionedActiveSubtitleCues {
+  const positioned: PositionedSubtitleRenderItem[] = [];
+  const top: SubtitleCue[] = [];
+  const bottom: SubtitleCue[] = [];
+
+  const seenTopText = new Set<string>();
+  const seenBottomText = new Set<string>();
+
+  for (const cue of activeCues) {
+    const normText = normalizeSubtitleCueText(cue.lines);
+    if (!normText) continue;
+
+    if (cue.posXPercent !== undefined && cue.posYPercent !== undefined) {
+      // Collapse multi-layer ASS shadow/border duplicates of the exact same sign
+      const duplicate = positioned.some(
+        (existing) =>
+          normalizeSubtitleCueText(existing.cue.lines) === normText &&
+          Math.abs(existing.leftPercent - cue.posXPercent!) <= 6 &&
+          Math.abs(existing.topPercent - cue.posYPercent!) <= 6
+      );
+      if (duplicate) continue;
+
+      let leftPercent = Math.max(4, Math.min(96, cue.posXPercent));
+      let topPercent = Math.max(4, Math.min(92, cue.posYPercent));
+
+      // Gently nudge colliding distinct signs vertically so neither obscures the other
+      for (let tries = 0; tries < 4; tries += 1) {
+        const collides = positioned.some(
+          (other) =>
+            Math.abs(other.leftPercent - leftPercent) <= 14 &&
+            Math.abs(other.topPercent - topPercent) <= 4.5
+        );
+        if (!collides) break;
+        topPercent = topPercent < 50 ? Math.min(90, topPercent + 5.5) : Math.max(6, topPercent - 5.5);
+      }
+
+      const layout = getAssAlignmentLayout(cue.alignment ?? 5);
+      positioned.push({
+        cue,
+        leftPercent,
+        topPercent,
+        transform: layout.transform,
+        textAlign: layout.textAlign,
+      });
+      continue;
+    }
+
+    const align = cue.alignment ?? 2;
+    if (align === 7 || align === 8 || align === 9) {
+      if (seenTopText.has(normText)) continue;
+      seenTopText.add(normText);
+      top.push(cue);
+      continue;
+    }
+
+    if (seenBottomText.has(normText)) continue;
+    seenBottomText.add(normText);
+    bottom.push(cue);
+  }
+
+  return {
+    positioned: positioned.slice(0, 10),
+    top,
+    bottom,
+  };
+}
+

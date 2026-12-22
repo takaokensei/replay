@@ -5,15 +5,19 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { parseAllowedCorsOrigins } from './src/lib/api.ts';
+import { DEV_SW_CLEANUP_SCRIPT } from './src/lib/boot-recovery.ts';
 import { createApiRateLimitMiddleware } from './server/rateLimiter.ts';
 import { apiErrorHandler, securityHeadersMiddleware } from './server/apiSecurity.ts';
+import { createHttpCompressionMiddleware } from './server/httpCompression.ts';
 import { mapAnimeGenreToLibrary } from './server/serverUtils.ts';
 import { registerCatalogRoutes } from './server/catalogRoutes.ts';
 import { registerImportRoutes } from './server/importRoutes.ts';
 import { registerLibraryRoutes } from './server/libraryRoutes.ts';
 import { registerDriveStreamRoutes } from './server/driveStreamRoutes.ts';
+import { registerAnimeSkipRoutes } from './server/animeSkipRoutes.ts';
 import { registerMalAuthRoutes } from './server/malAuthRoutes.ts';
 import { registerGeminiAiRoutes } from './server/geminiAi.ts';
+import { registerSubtitleTranslateRoutes } from './server/subtitleTranslateRoutes.ts';
 import { registerRecapMediaRoutes } from './server/recapMedia.ts';
 import { registerImdbImportRoutes } from './server/imdbImport.ts';
 
@@ -40,11 +44,11 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Methods',
-      'GET, POST, PATCH, DELETE, OPTIONS'
+      'GET, POST, PUT, PATCH, DELETE, OPTIONS'
     );
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization'
+      'Content-Type, Authorization, X-Replay-Profile-Id'
     );
     res.setHeader('Access-Control-Max-Age', '86400');
   }
@@ -57,6 +61,8 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+const httpCompression = createHttpCompressionMiddleware();
+app.use('/api', httpCompression);
 app.use('/api', createApiRateLimitMiddleware());
 app.use(cookieParser());
 app.use(express.json({ limit: '4mb' }));
@@ -70,11 +76,13 @@ registerCatalogRoutes(app);
 registerImportRoutes(app);
 registerLibraryRoutes(app);
 registerDriveStreamRoutes(app);
+registerAnimeSkipRoutes(app);
 registerMalAuthRoutes(app, {
   allowedCorsOrigins: ALLOWED_CORS_ORIGINS,
   mapAnimeGenreToLibrary,
 });
 registerGeminiAiRoutes(app);
+registerSubtitleTranslateRoutes(app);
 registerRecapMediaRoutes(app);
 registerImdbImportRoutes(app);
 
@@ -86,9 +94,37 @@ async function startServer() {
 
   // Serve GitHub Pages landing & interactive demo site locally at /docs
   const docsPath = path.resolve(__dirname, 'docs');
-  app.use('/docs', express.static(docsPath));
+  app.use('/docs', httpCompression, express.static(docsPath));
 
   if (process.env.NODE_ENV !== 'production') {
+    // In dev mode, serve a self-unregistering Service Worker so any browser
+    // that previously registered a SW on this origin immediately evicts it
+    // instead of intercepting Vite dev modules or serving stale HTML.
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(DEV_SW_CLEANUP_SCRIPT);
+    });
+
+    // Prevent browsers/iframes from serving stale HTML shell across restarts
+    app.use((req, res, next) => {
+      if (
+        req.method === 'GET' &&
+        (req.path === '/' || req.path === '/index.html' || req.accepts('html'))
+      ) {
+        if (
+          !req.path.startsWith('/api/') &&
+          !req.path.startsWith('/src/') &&
+          !req.path.startsWith('/node_modules/') &&
+          !req.path.startsWith('/@') &&
+          !/\.(?:js|mjs|ts|tsx|css|svg|png|webp|jpg|jpeg|woff2|json|ico)$/i.test(req.path)
+        ) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+      }
+      next();
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -101,8 +137,29 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.use(httpCompression);
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        immutable: true,
+        maxAge: '1y',
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
+    app.get('*', (req, res) => {
+      if (/\.(?:js|mjs|css|map|json|svg|png|webp|jpg|jpeg|woff2)$/i.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

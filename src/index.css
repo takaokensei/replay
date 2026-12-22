@@ -17,11 +17,11 @@
   --bg-active: rgba(0, 122, 255, 0.11);
 
   /* Native macOS Tahoe Floating Sidebar Tokens (Light) */
-  --sidebar-surface: rgba(245, 245, 248, 0.84);
-  --sidebar-divider: rgba(0, 0, 0, 0.075);
-  --sidebar-item-hover: rgba(0, 0, 0, 0.042);
-  --sidebar-item-active: rgba(0, 0, 0, 0.072);
-  --sidebar-item-active-specular: rgba(255, 255, 255, 0.72);
+  --sidebar-surface: rgba(246, 246, 249, 0.86);
+  --sidebar-divider: rgba(0, 0, 0, 0.068);
+  --sidebar-item-hover: rgba(0, 0, 0, 0.044);
+  --sidebar-item-active: rgba(0, 0, 0, 0.078);
+  --sidebar-item-active-specular: rgba(255, 255, 255, 0.8);
 
   /* Hairlines & Separators */
   --border-hairline: rgba(0, 0, 0, 0.07);
@@ -33,12 +33,14 @@
   --text-secondary: #5a5a60;
   --text-tertiary: #6e6e74;
 
-  /* Functional Accent & Semantic Colors */
-  --accent: #007aff;
-  --accent-hover: #0066d6;
+  /* Functional Accent & Semantic Colors (WCAG AA >= 4.5:1 on white/sidebar & solid fills) */
+  --accent: #006adc;
+  --accent-hover: #0057b8;
+  --accent-solid: #006adc;
+  --accent-solid-hover: #0057b8;
   --accent-foreground: #ffffff;
   --danger: #d70015;
-  --favorite: #007aff;
+  --favorite: #006adc;
 
   /* Optical Elevation Shadows (Light — crisp contact shadow + diffused gallery spread) */
   --shadow-optical-sm:
@@ -97,11 +99,11 @@
   --bg-active: rgba(10, 132, 255, 0.2);
 
   /* Native macOS Tahoe Floating Sidebar Tokens (Dark) */
-  --sidebar-surface: rgba(37, 37, 41, 0.84);
-  --sidebar-divider: rgba(255, 255, 255, 0.075);
-  --sidebar-item-hover: rgba(255, 255, 255, 0.055);
-  --sidebar-item-active: rgba(255, 255, 255, 0.115);
-  --sidebar-item-active-specular: rgba(255, 255, 255, 0.14);
+  --sidebar-surface: rgba(38, 38, 42, 0.86);
+  --sidebar-divider: rgba(255, 255, 255, 0.072);
+  --sidebar-item-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-item-active: rgba(255, 255, 255, 0.125);
+  --sidebar-item-active-specular: rgba(255, 255, 255, 0.16);
 
   /* Hairlines & Separators */
   --border-hairline: rgba(255, 255, 255, 0.085);
@@ -113,9 +115,11 @@
   --text-secondary: #aeaeb4;
   --text-tertiary: #96969e;
 
-  /* Functional Accent & Semantic Colors */
+  /* Functional Accent & Semantic Colors (bright text/focus accent + AA solid fill) */
   --accent: #0a84ff;
   --accent-hover: #409cff;
+  --accent-solid: #0070e0;
+  --accent-solid-hover: #005ec4;
   --accent-foreground: #ffffff;
   --danger: #ff453a;
   --favorite: #0a84ff;
@@ -262,7 +266,13 @@
     text-rendering: optimizeLegibility;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
-    overscroll-behavior: none;
+  }
+
+  /* Keep native pull-to-refresh on touch devices; prevent desktop rubber-band overscroll */
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
   }
 
   body {
@@ -457,15 +467,15 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.3) 0%,
-      rgba(255, 255, 255, 0.08) 26%,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.1) 24%,
       rgba(255, 255, 255, 0) 100%
     ),
     var(--glass-sidebar-bg);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  backdrop-filter: blur(30px) saturate(185%);
   border: 1px solid var(--glass-outer-ring);
-  border-radius: 18px;
+  border-radius: 20px;
   box-shadow:
     inset 0 1px 0 var(--glass-specular-top),
     inset 0 0 0 0.5px var(--glass-specular-edge),
@@ -477,9 +487,9 @@ html[data-tv-mode='true'] .replay-tv-secondary-action {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.065) 0%,
-      rgba(255, 255, 255, 0.015) 26%,
-      rgba(0, 0, 0, 0.04) 100%
+      rgba(255, 255, 255, 0.072) 0%,
+      rgba(255, 255, 255, 0.018) 24%,
+      rgba(0, 0, 0, 0.045) 100%
     ),
     var(--glass-sidebar-bg);
 }
@@ -827,13 +837,13 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
   );
 }
 
-/* Luminous Apple Blue Primary Action Capsule */
+/* Luminous Apple Blue Primary Action Capsule (WCAG AA >= 4.5:1 white-on-blue) */
 .replay-primary-pill {
-  background-color: var(--accent);
+  background-color: var(--accent-solid);
   color: var(--accent-foreground);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 10px rgba(0, 122, 255, 0.28);
+    0 2px 10px rgba(0, 112, 224, 0.28);
   transition:
     background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
     transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
@@ -842,10 +852,10 @@ html[data-reduce-transparency='true'] .replay-scroll-edge-blur {
 
 @media (hover: hover) and (pointer: fine) {
   .replay-primary-pill:hover {
-    background-color: var(--accent-hover);
+    background-color: var(--accent-solid-hover);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.34),
-      0 4px 16px rgba(0, 122, 255, 0.34);
+      0 4px 16px rgba(0, 112, 224, 0.34);
   }
 }
 
@@ -1638,6 +1648,17 @@ html[data-reduce-transparency='true'] .replay-media-glass {
   z-index: 9999;
 }
 
+/* Instant pointer-down tactile feedback for Apple TV+ Cinema OSD controls */
+.replay-cinema-press {
+  transition-property: background-color, color, transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.replay-cinema-press:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1646,6 +1667,10 @@ html[data-reduce-transparency='true'] .replay-media-glass {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .replay-cinema-press:active:not(:disabled) {
+    transform: none !important;
   }
 
   ::view-transition-old(root),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Check, RotateCcw, X } from 'lucide-react';
 import { APPLE_EASE } from '@/src/lib/motion';
 
@@ -23,6 +23,7 @@ interface ActionToastProps {
  * - Pauses auto-dismiss while hovered or keyboard-focused
  * - Supports 1-click Undo / quick action with tactile scale feedback
  * - Clears MobileTabBar on narrow viewports (bottom-20 on mobile, bottom-6 on desktop)
+ * - Replaces slide/scale with a quiet cross-fade under prefers-reduced-motion
  */
 export function ActionToast({
   toast,
@@ -30,6 +31,7 @@ export function ActionToast({
   onDismiss,
   elevated = false,
 }: ActionToastProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const remainingRef = useRef<number>(4400);
   const startedAtRef = useRef<number>(0);
@@ -62,11 +64,12 @@ export function ActionToast({
           key="replay-active-toast"
           role="status"
           aria-live="polite"
+          aria-atomic="true"
           data-testid="app-floating-toast"
-          initial={{ opacity: 0, y: 12, scale: 0.96 }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.97 }}
-          transition={{ duration: 0.18, ease: APPLE_EASE }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+          transition={{ duration: prefersReducedMotion ? 0.1 : 0.18, ease: APPLE_EASE }}
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
           onFocus={() => setPaused(true)}
@@ -76,15 +79,18 @@ export function ActionToast({
           }`}
         >
           <div className="replay-glass-popover flex items-center gap-2.5 rounded-full pl-3.5 pr-2.5 py-2 text-[13px] font-medium text-[var(--text-primary)] shadow-[0_14px_38px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.58)]">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
+            <span
+              aria-hidden="true"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-solid)] text-white"
+            >
               <Check className="h-3 w-3" strokeWidth={2.75} />
             </span>
 
             <motion.span
               key={toast.id}
-              initial={{ opacity: 0.4, y: 2 }}
+              initial={prefersReducedMotion ? { opacity: 0.6 } : { opacity: 0.4, y: 2 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.13, ease: APPLE_EASE }}
+              transition={{ duration: prefersReducedMotion ? 0.08 : 0.13, ease: APPLE_EASE }}
               className="truncate max-w-[240px] sm:max-w-[380px]"
             >
               {toast.message}

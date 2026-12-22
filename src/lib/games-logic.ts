@@ -612,6 +612,18 @@ export function buildSteamHeaderFallbackUrl(coverUrl: string): string | null {
   return `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
 }
 
+export function buildNextSteamCoverFallbackUrl(coverUrl: string): string | null {
+  const appId = extractSteamAppId(coverUrl);
+  if (!appId) return null;
+  if (coverUrl.includes('/library_600x900_2x.jpg')) {
+    return `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
+  }
+  if (!coverUrl.includes('/header.jpg')) {
+    return `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
+  }
+  return null;
+}
+
 export function sanitizeSessions(raw: unknown): GameSession[] {
   if (!Array.isArray(raw)) return [];
   const result: GameSession[] = [];
@@ -1443,10 +1455,14 @@ export function createInitialSeedGames(): GameItem[] {
 export function isSafeCoverUrl(url: string | null | undefined): boolean {
   if (!url || !url.trim()) return true;
   const trimmed = url.trim();
-  if (trimmed.startsWith('/src/assets/images/')) return true;
-  if (trimmed.startsWith('sleeve:')) return true;
+  if (trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith('/src/assets/images/')) {
+    return !trimmed.includes('..') && !trimmed.includes('\\');
+  }
+  if (trimmed.startsWith('sleeve:')) return trimmed.length <= 160;
   try {
     const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return false;
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;

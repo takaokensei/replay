@@ -52,6 +52,51 @@ export function createMutationId(now = Date.now()): string {
 }
 
 /**
+ * Allocates a unique negative integer temporary ID for an offline-created item.
+ * Prevents same-millisecond collisions (e.g., rapid batch creates) that would
+ * otherwise corrupt queue coalescing and server-ID replacement during flush.
+ */
+export function allocateOfflineTempId(
+  existingIds: Iterable<number>,
+  nowMs: number = Date.now()
+): number {
+  const taken = new Set<number>();
+  for (const id of existingIds) {
+    if (typeof id === 'number' && Number.isFinite(id) && id < 0) {
+      taken.add(Math.trunc(id));
+    }
+  }
+  const base =
+    typeof nowMs === 'number' && Number.isFinite(nowMs)
+      ? Math.max(1, Math.floor(nowMs))
+      : Math.max(1, Math.floor(Date.now()));
+  let candidate = -base;
+  while (taken.has(candidate)) {
+    candidate -= 1;
+  }
+  return candidate;
+}
+
+export interface LibraryScopeIdentity {
+  userId: string | null;
+  profileId: string;
+}
+
+/**
+ * Verifies that an async cloud mutation still belongs to the currently active
+ * user and profile before committing to in-memory React state.
+ */
+export function isLibraryScopeCurrent(
+  request: LibraryScopeIdentity,
+  current: LibraryScopeIdentity
+): boolean {
+  return (
+    request.userId === current.userId &&
+    request.profileId === current.profileId
+  );
+}
+
+/**
  * Pure coalescing enqueue for PostgreSQL offline mutations:
  * - Consecutive PATCH updates for the same `gameId` merge into a single mutation.
  * - Updates to an unsynced offline-created item (`tempId`) fold directly into the pending `create`.

@@ -28,21 +28,306 @@
     <link rel="preconnect" href="https://shared.fastly.steamstatic.com" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>REPLAY — Personal Game & Anime Library</title>
     <meta
       name="description"
-      content="Personal game and anime library with instant search, smart lists, Cinema playback, annual Recap studio, and cloud sync."
+      content="Personal game and anime library with instant search, smart lists, Cinema Drive playback, AI curation, annual Recap studio, and cloud sync."
     />
+    <meta property="og:site_name" content="REPLAY" />
     <meta property="og:title" content="REPLAY — Personal Game & Anime Library" />
     <meta
       property="og:description"
-      content="Organize your personal game and anime library with clarity, notes, episode tracking, playtime insights, and instant filters."
+      content="Personal game and anime library with instant search, smart lists, Cinema Drive playback, AI curation, annual Recap studio, and cloud sync."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="REPLAY — Personal Game & Anime Library" />
+    <meta
+      name="twitter:description"
+      content="Personal game and anime library with instant search, smart lists, Cinema Drive playback, AI curation, annual Recap studio, and cloud sync."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "REPLAY",
+        "applicationCategory": "EntertainmentApplication",
+        "operatingSystem": "All",
+        "description": "Personal game and anime library with instant search, smart lists, Cinema Drive playback, AI curation, annual Recap studio, and cloud sync.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
   </head>
-  <body>
+  <body style="margin:0">
     <div id="root"></div>
+    <script>
+      (function () {
+        var dark = false;
+        try {
+          var saved = localStorage.getItem('replay_theme_mode');
+          dark =
+            saved === 'dark' ||
+            (saved !== 'light' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch (e) {}
+        if (dark) {
+          document.documentElement.classList.add('dark');
+        }
+        document.documentElement.style.backgroundColor = dark ? '#1c1c1e' : '#ffffff';
+        document.body.style.backgroundColor = dark ? '#1c1c1e' : '#ffffff';
+
+        var mounted = false;
+        var recoveryShown = false;
+        var STORAGE_KEY = 'replay:boot-reload-state';
+        var COOLDOWN_MS = 20000;
+        var MAX_AUTO_RELOADS = 2;
+
+        function clearShellCachesAndSw() {
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker
+                  .getRegistrations()
+                  .then(function (regs) {
+                    return Promise.all(
+                      regs.map(function (r) {
+                        return r.unregister();
+                      })
+                    );
+                  })
+                  .catch(function () {})
+              );
+            }
+            if ('caches' in window && window.caches && window.caches.keys) {
+              tasks.push(
+                window.caches
+                  .keys()
+                  .then(function (keys) {
+                    return Promise.all(
+                      keys
+                        .filter(function (k) {
+                          return k.indexOf('replay-shell') === 0;
+                        })
+                        .map(function (k) {
+                          return window.caches.delete(k);
+                        })
+                    );
+                  })
+                  .catch(function () {})
+              );
+            }
+          } catch (e) {}
+          return Promise.all(tasks);
+        }
+
+        function canAutoReload() {
+          try {
+            var now = Date.now();
+            var raw = sessionStorage.getItem(STORAGE_KEY);
+            var count = 0;
+            var firstAt = now;
+            if (raw) {
+              var parts = raw.split(':');
+              var c = Number(parts[0]);
+              var ts = Number(parts[1]);
+              if (isFinite(c) && isFinite(ts) && ts > 0 && now - ts < COOLDOWN_MS) {
+                count = c;
+                firstAt = ts;
+              }
+            }
+            if (count >= MAX_AUTO_RELOADS) return false;
+            sessionStorage.setItem(STORAGE_KEY, String(count + 1) + ':' + String(firstAt));
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function renderFallbackUi(reason) {
+          if (mounted || recoveryShown) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          recoveryShown = true;
+          var lang = (navigator.language || 'pt-BR').toLowerCase();
+          var isEn = lang.indexOf('en') === 0;
+          var title = isEn ? 'REPLAY needs a quick reload' : 'O REPLAY precisa recarregar';
+          var desc = isEn
+            ? 'The app updated or lost connection while loading. Reload to continue — your library remains safely saved.'
+            : 'O aplicativo foi atualizado ou perdeu a conexão durante o carregamento. Recarregue para continuar — sua biblioteca continua salva.';
+          var btnReload = isEn ? 'Reload REPLAY' : 'Recarregar REPLAY';
+          var btnClear = isEn ? 'Clear cache & reload' : 'Limpar cache e recarregar';
+          var bg = dark ? '#1c1c1e' : '#ffffff';
+          var cardBg = dark ? '#252528' : '#ffffff';
+          var border = dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.09)';
+          var fg = dark ? '#f5f5f7' : '#1d1d1f';
+          var muted = dark ? '#aeaeb4' : '#5a5a60';
+          var subtle = dark ? '#2e2e32' : '#f2f2f5';
+          var accent = dark ? '#0a84ff' : '#007aff';
+
+          root.innerHTML = '';
+          var wrap = document.createElement('div');
+          wrap.setAttribute('role', 'alert');
+          wrap.setAttribute('data-testid', 'boot-recovery-screen');
+          wrap.style.cssText =
+            'min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:' +
+            bg +
+            ';color:' +
+            fg +
+            ';font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;';
+
+          var card = document.createElement('div');
+          card.style.cssText =
+            'width:100%;max-width:420px;border-radius:24px;border:1px solid ' +
+            border +
+            ';background:' +
+            cardBg +
+            ';padding:28px;box-shadow:0 24px 60px rgba(0,0,0,0.18);';
+
+          var h1 = document.createElement('h1');
+          h1.textContent = title;
+          h1.style.cssText = 'margin:0 0 10px;font-size:21px;font-weight:600;line-height:1.25;';
+
+          var p = document.createElement('p');
+          p.textContent = desc;
+          p.style.cssText = 'margin:0 0 20px;font-size:14px;line-height:1.55;color:' + muted + ';';
+
+          var actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;';
+
+          var b1 = document.createElement('button');
+          b1.type = 'button';
+          b1.textContent = btnReload;
+          b1.style.cssText =
+            'height:40px;padding:0 18px;border:none;border-radius:999px;background:' +
+            accent +
+            ';color:#ffffff;font-size:13.5px;font-weight:500;cursor:pointer;';
+          b1.onclick = function () {
+            try {
+              sessionStorage.removeItem(STORAGE_KEY);
+            } catch (e) {}
+            clearShellCachesAndSw().finally(function () {
+              window.location.reload();
+            });
+          };
+
+          var b2 = document.createElement('button');
+          b2.type = 'button';
+          b2.textContent = btnClear;
+          b2.style.cssText =
+            'height:40px;padding:0 16px;border:1px solid ' +
+            border +
+            ';border-radius:999px;background:' +
+            subtle +
+            ';color:' +
+            muted +
+            ';font-size:13px;font-weight:500;cursor:pointer;';
+          b2.onclick = function () {
+            try {
+              sessionStorage.removeItem(STORAGE_KEY);
+            } catch (e) {}
+            clearShellCachesAndSw().finally(function () {
+              window.location.reload();
+            });
+          };
+
+          actions.appendChild(b1);
+          actions.appendChild(b2);
+          card.appendChild(h1);
+          card.appendChild(p);
+          card.appendChild(actions);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+          if (reason && typeof console !== 'undefined' && console.warn) {
+            console.warn('[REPLAY] Boot recovery shown:', reason);
+          }
+        }
+
+        function triggerBootRecovery(reason) {
+          if (mounted) return;
+          var root = document.getElementById('root');
+          if (root && root.childElementCount > 0) return;
+          if (canAutoReload()) {
+            clearShellCachesAndSw().finally(function () {
+              try {
+                window.location.reload();
+              } catch (e) {
+                renderFallbackUi(reason);
+              }
+            });
+            window.setTimeout(function () {
+              renderFallbackUi(reason);
+            }, 2500);
+          } else {
+            renderFallbackUi(reason);
+          }
+        }
+
+        function onBootError(ev) {
+          if (mounted) return;
+          var target = ev && ev.target;
+          var tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
+          var src = target && target.src ? String(target.src) : '';
+          var msg = ev && ev.message ? String(ev.message) : '';
+          if (
+            (tag === 'SCRIPT' &&
+              (/\/src\/main\.tsx/i.test(src) || /\/assets\/index-[^/]+\.js/i.test(src))) ||
+            /failed to fetch dynamically imported module|importing a module script failed|outdated optimize dep|chunkloaderror|loading chunk \d+ failed|syntaxerror|unexpected token/i.test(
+              msg
+            )
+          ) {
+            triggerBootRecovery(msg || src || 'script-load-error');
+          }
+        }
+
+        function onBootRejection(ev) {
+          if (mounted) return;
+          var reason = ev && ev.reason;
+          var msg =
+            reason && reason.message
+              ? String(reason.message)
+              : typeof reason === 'string'
+                ? reason
+                : '';
+          if (
+            /failed to fetch dynamically imported module|importing a module script failed|outdated optimize dep|chunkloaderror|loading chunk \d+ failed/i.test(
+              msg
+            )
+          ) {
+            triggerBootRecovery(msg);
+          }
+        }
+
+        window.addEventListener('error', onBootError, true);
+        window.addEventListener('unhandledrejection', onBootRejection);
+
+        var watchdog = window.setTimeout(function () {
+          if (!mounted) {
+            triggerBootRecovery('mount-timeout');
+          }
+        }, 5500);
+
+        window.__REPLAY_MOUNTED__ = false;
+        window.__REPLAY_MARK_MOUNTED__ = function () {
+          mounted = true;
+          window.__REPLAY_MOUNTED__ = true;
+          window.clearTimeout(watchdog);
+          window.removeEventListener('error', onBootError, true);
+          window.removeEventListener('unhandledrejection', onBootRejection);
+          document.documentElement.style.backgroundColor = '';
+          document.body.style.backgroundColor = '';
+          try {
+            sessionStorage.removeItem(STORAGE_KEY);
+          } catch (e) {}
+        };
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

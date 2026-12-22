@@ -126,3 +126,108 @@ export function resolveVerifiedCompletionDate(
 
   return normalizeIsoDate(item.updatedAt || item.createdAt);
 }
+
+const ACTIVITY_STORAGE_PREFIX = 'replay:activity-dates:v1:';
+
+export function loadActivityDates(
+  profileId: string,
+  storage?: StorageLike | null
+): CompletionDateMap {
+  const store = getStorage(storage);
+  if (!store || !profileId) return {};
+  try {
+    const raw = store.getItem(`${ACTIVITY_STORAGE_PREFIX}${profileId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: CompletionDateMap = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof val === 'string' && ISO_DATE_RE.test(val)) {
+        clean[key.toLowerCase()] = val;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveActivityDates(
+  profileId: string,
+  map: CompletionDateMap,
+  storage?: StorageLike | null
+): void {
+  const store = getStorage(storage);
+  if (!store || !profileId) return;
+  try {
+    store.setItem(`${ACTIVITY_STORAGE_PREFIX}${profileId}`, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function resolveAnimeCardWatchDate(
+  item: GameItem,
+  completionDates: Readonly<CompletionDateMap> = {},
+  activityDates: Readonly<CompletionDateMap> = {}
+): { isoDate: string; kind: 'completed' | 'watched' } | null {
+  if (item.mediaType !== 'anime') return null;
+
+  const verifiedCompleted = resolveVerifiedCompletionDate(item, completionDates);
+  if (verifiedCompleted) {
+    return { isoDate: verifiedCompleted, kind: 'completed' };
+  }
+
+  const extKey = item.externalId?.trim().toLowerCase();
+  const idKey = `id:${item.id}`;
+  const activity =
+    (extKey ? activityDates[extKey] : undefined) ?? activityDates[idKey];
+  if (activity && ((item.episodesWatched ?? 0) > 0 || item.status !== 'wishlist')) {
+    return { isoDate: activity, kind: 'watched' };
+  }
+
+  // Fallback for locally tracked (non-bulk-imported) anime with watched episodes
+  const isExternalAnime = Boolean(
+    extKey?.startsWith('mal:') ||
+      extKey?.startsWith('anilist:') ||
+      item.platform.trim().toLowerCase() === 'myanimelist'
+  );
+  if (!isExternalAnime && (item.episodesWatched ?? 0) > 0) {
+    const localDate = normalizeIsoDate(item.updatedAt || item.createdAt);
+    if (localDate) {
+      return { isoDate: localDate, kind: 'watched' };
+    }
+  }
+
+  return null;
+}
+
+export type ResolvedAnimeWatchDate = {
+  isoDate: string;
+  kind: 'completed' | 'watched';
+};
+
+/**
+ * Precomputes card watch dates for a library slice into a stable Map keyed by item ID
+ * so memoized card rows do not allocate fresh objects on unrelated parent re-renders.
+ */
+export function buildAnimeWatchDatesMap(
+  items: readonly GameItem[],
+  completionDates: Readonly<CompletionDateMap> = {},
+  activityDates: Readonly<CompletionDateMap> = {}
+): Map<number, ResolvedAnimeWatchDate> {
+  const map = new Map<number, ResolvedAnimeWatchDate>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.mediaType !== 'anime') continue;
+    const resolved = resolveAnimeCardWatchDate(item, completionDates, activityDates);
+    if (resolved) {
+      map.set(item.id, resolved);
+    }
+  }
+  return map;
+}
+
+

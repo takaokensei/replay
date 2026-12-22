@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  buildStableSortedMalIdsKey,
   extractMalIdFromExternalId,
   fetchAnimeAiringBatch,
   fetchAnimeBannersBatch,
   fetchMalScoresBatch,
   getCachedAnimeBannerMap,
   getCachedMalScoresMap,
+  mergeRecordIfChanged,
   type NextAiringInfo,
 } from '@/src/lib/anime-details-cache';
 import type { GameItem, MediaType } from '@/src/lib/games-logic';
@@ -15,6 +17,10 @@ interface UseAnimeMetadataEnrichmentOptions {
   mediaScopedItems: GameItem[];
   driveAvailableIds: Set<number>;
   malUsername?: string | null;
+}
+
+function isSameAiringInfo(a: NextAiringInfo, b: NextAiringInfo): boolean {
+  return a.airingAt === b.airingAt && a.episode === b.episode;
 }
 
 export function selectContinueWatchingAnime(
@@ -60,80 +66,93 @@ export function useAnimeMetadataEnrichment({
     return selectContinueWatchingAnime(mediaScopedItems, driveAvailableIds, 8);
   }, [activeMediaType, mediaScopedItems, driveAvailableIds]);
 
-  // Fetch Season Airing countdowns for currently watching anime
+  // Fetch Season Airing countdowns for currently watching anime (order-independent key)
   const watchingMalIdsKey = useMemo(() => {
     if (activeMediaType !== 'anime') return '';
-    return mediaScopedItems
-      .filter((item) => item.status === 'playing')
-      .map((item) => extractMalIdFromExternalId(item.externalId))
-      .filter((id): id is string => Boolean(id))
-      .join(',');
+    return buildStableSortedMalIdsKey(
+      mediaScopedItems
+        .filter((item) => item.status === 'playing')
+        .map((item) => extractMalIdFromExternalId(item.externalId)),
+      30
+    );
   }, [activeMediaType, mediaScopedItems]);
 
   useEffect(() => {
     if (!watchingMalIdsKey) return;
-    const watchingMalIds = watchingMalIdsKey.split(',').filter(Boolean);
-    let cancelled = false;
-    void fetchAnimeAiringBatch(watchingMalIds).then((map) => {
-      if (!cancelled && Object.keys(map).length > 0) {
-        setAnimeAiringMap((prev) => ({ ...prev, ...map }));
+    const watchingMalIds = watchingMalIdsKey.split(',');
+    const controller = new AbortController();
+    void fetchAnimeAiringBatch(watchingMalIds, fetch, controller.signal).then(
+      (map) => {
+        if (!controller.signal.aborted && Object.keys(map).length > 0) {
+          setAnimeAiringMap((prev) =>
+            mergeRecordIfChanged(prev, map, isSameAiringInfo)
+          );
+        }
       }
-    });
+    );
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [watchingMalIdsKey]);
 
   // Auto-fetch official horizontal 16:9 banners for Continue Watching anime
   const continueWatchingMalKey = useMemo(
     () =>
-      continueWatchingAnime
-        .map((item) => extractMalIdFromExternalId(item.externalId))
-        .filter((id): id is string => Boolean(id))
-        .join(','),
+      buildStableSortedMalIdsKey(
+        continueWatchingAnime.map((item) =>
+          extractMalIdFromExternalId(item.externalId)
+        ),
+        24
+      ),
     [continueWatchingAnime]
   );
 
   useEffect(() => {
     if (!continueWatchingMalKey) return;
-    const ids = continueWatchingMalKey.split(',').filter(Boolean);
-    let cancelled = false;
-    void fetchAnimeBannersBatch(ids).then((resolved) => {
-      if (!cancelled) {
-        setAnimeBannerMap((prev) => ({ ...prev, ...resolved }));
+    const ids = continueWatchingMalKey.split(',');
+    const controller = new AbortController();
+    void fetchAnimeBannersBatch(ids, fetch, undefined, controller.signal).then(
+      (resolved) => {
+        if (!controller.signal.aborted) {
+          setAnimeBannerMap((prev) => mergeRecordIfChanged(prev, resolved));
+        }
       }
-    });
+    );
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [continueWatchingMalKey]);
 
   // Auto-fetch exact 2-decimal official MAL scores for sorting / tie-breaking
   const animeMalIdsKey = useMemo(() => {
     if (activeMediaType !== 'anime') return '';
-    return mediaScopedItems
-      .map((item) => extractMalIdFromExternalId(item.externalId))
-      .filter((id): id is string => Boolean(id))
-      .slice(0, 200)
-      .join(',');
+    return buildStableSortedMalIdsKey(
+      mediaScopedItems.map((item) =>
+        extractMalIdFromExternalId(item.externalId)
+      ),
+      200
+    );
   }, [activeMediaType, mediaScopedItems]);
 
   useEffect(() => {
     if (activeMediaType !== 'anime') return;
-    const malIds = animeMalIdsKey
-      ? animeMalIdsKey.split(',').filter(Boolean)
-      : [];
+    const malIds = animeMalIdsKey ? animeMalIdsKey.split(',') : [];
     const username = malUsername?.trim() || null;
     if (!username && malIds.length === 0) return;
 
-    let cancelled = false;
-    void fetchMalScoresBatch({ username, malIds }).then((scores) => {
-      if (!cancelled && Object.keys(scores).length > 0) {
-        setMalScoresMap((prev) => ({ ...prev, ...scores }));
+    const controller = new AbortController();
+    void fetchMalScoresBatch(
+      { username, malIds },
+      fetch,
+      undefined,
+      controller.signal
+    ).then((scores) => {
+      if (!controller.signal.aborted && Object.keys(scores).length > 0) {
+        setMalScoresMap((prev) => mergeRecordIfChanged(prev, scores));
       }
     });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [activeMediaType, malUsername, animeMalIdsKey]);
 

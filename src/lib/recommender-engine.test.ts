@@ -313,3 +313,295 @@ test('selectDiverseTopCandidates caps studio concentration and sessionExcludedId
   const studios = diverse.map((c) => c.studios[0]);
   assert.equal(new Set(studios).size, 3);
 });
+
+test('deriveCuratorIdentity adapts curator name to dominant genre and large eclectic libraries', async () => {
+  const { deriveCuratorIdentity } = await import('./recommender-engine.ts');
+
+  const fantasyProfile = buildHierarchicalTasteProfile([
+    makeAnime({ id: 1, title: 'Frieren', genre: 'Fantasia', isFavorite: true, rating: 5 }),
+    makeAnime({ id: 2, title: 'Dungeon Meshi', genre: 'Fantasia', rating: 5 }),
+  ]);
+  const fantasyId = deriveCuratorIdentity(fantasyProfile, 'pt-BR');
+  assert.equal(fantasyId.id, 'fantasy_oracle');
+  assert.equal(fantasyId.name, 'Oráculo da Fantasia');
+
+  const scifiProfile = buildHierarchicalTasteProfile([
+    makeAnime({ id: 3, title: 'Steins;Gate', genre: 'Ficção Científica', isFavorite: true, rating: 5 }),
+  ]);
+  assert.equal(deriveCuratorIdentity(scifiProfile, 'pt-BR').name, 'Navegador do Horizonte');
+  assert.equal(deriveCuratorIdentity(scifiProfile, 'en').name, 'Horizon Navigator');
+
+  const mysteryProfile = buildHierarchicalTasteProfile([
+    makeAnime({ id: 4, title: 'Monster', genre: 'Mistério', isFavorite: true, rating: 5 }),
+  ]);
+  assert.equal(deriveCuratorIdentity(mysteryProfile, 'pt-BR').name, 'Arquiteto do Enigma');
+});
+
+test('curator consultation history persists per profile and extracts anti-repeat cooldown IDs', async () => {
+  const {
+    loadCuratorHistory,
+    saveCuratorHistory,
+    extractHistoryCooldownIds,
+  } = await import('./recommender-engine.ts');
+
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+
+  saveCuratorHistory(
+    'prof-1',
+    [
+      {
+        id: 'h-1',
+        createdAt: '2026-12-14T15:00:00.000Z',
+        mood: 'dna_hidden_gems',
+        prompt: 'Fantasia profunda',
+        quickFilters: [],
+        summary: 'Resumo',
+        recommendations: [
+          {
+            anilistId: 901,
+            malId: 901,
+            title: 'Mushishi',
+            coverUrl: 'https://example.com/901.jpg',
+            genres: ['Fantasy'],
+            studios: ['Artland'],
+            synopsis: 'Quiet supernatural journeys',
+            matchScore: 95,
+            headline: 'Contemplação rara',
+            whyItFits: 'Combina com Frieren',
+            connectedTo: ['Frieren'],
+            vibeTags: ['Fantasia'],
+            source: 'graph',
+          },
+          {
+            anilistId: 902,
+            malId: 902,
+            title: 'Seirei no Moribito',
+            coverUrl: 'https://example.com/902.jpg',
+            genres: ['Fantasy'],
+            studios: ['Production I.G'],
+            synopsis: 'Bodyguard fantasy epic',
+            matchScore: 93,
+            headline: 'Épico contido',
+            whyItFits: 'Construção de mundo impecável',
+            connectedTo: ['Frieren'],
+            vibeTags: ['Fantasia'],
+            source: 'graph',
+          },
+        ],
+      },
+    ],
+    storage
+  );
+
+  const loaded = loadCuratorHistory('prof-1', storage);
+  assert.equal(loaded.length, 1);
+  assert.deepEqual(extractHistoryCooldownIds(loaded), [901, 902]);
+});
+
+test('explicit prompt ("anime de romance parecido com Hyouka") dominates over unrelated DNA graph neighbors even on dna_hidden_gems tab', () => {
+  const library: GameItem[] = [
+    makeAnime({
+      id: 1,
+      title: 'Attack on Titan',
+      externalId: 'mal:16498',
+      genre: 'Ação',
+      developer: 'MAPPA',
+      isFavorite: true,
+      rating: 5,
+    }),
+    makeAnime({
+      id: 2,
+      title: 'Vinland Saga',
+      externalId: 'mal:37521',
+      genre: 'Ação',
+      developer: 'MAPPA',
+      isFavorite: true,
+      rating: 5,
+    }),
+    makeAnime({
+      id: 3,
+      title: 'Frieren',
+      externalId: 'mal:52991',
+      genre: 'Fantasia',
+      developer: 'Madhouse',
+      isFavorite: true,
+      rating: 5,
+    }),
+  ];
+
+  const exclusion = buildHardExclusionIndex(library);
+  const profile = buildHierarchicalTasteProfile(library);
+  const constraints = parseNegativeConstraintsFromPrompt(
+    'anime de romance parecido com Hyouka',
+    'dna_hidden_gems'
+  );
+
+  assert.equal(constraints.includeGenres.includes('Romance'), true);
+  assert.equal(constraints.referenceTitle, 'Hyouka');
+  assert.equal(constraints.hasExplicitPrompt, true);
+  assert.equal(constraints.preferHiddenGems, false);
+
+  const candidates: AnimeCandidate[] = [
+    {
+      anilistId: 7001,
+      malId: 7001,
+      title: 'Unrelated Action DNA Favorite',
+      coverUrl: 'https://example.com/dna.jpg',
+      genres: ['Action', 'Fantasy'],
+      tags: [],
+      studios: ['MAPPA'],
+      synopsis: 'Generic DNA neighbor that used to hijack the shortlist',
+      episodes: 24,
+      averageScore: 86,
+      popularity: 90000,
+      graphVoteWeight: 18,
+      recommendedBySeeds: ['Attack on Titan', 'Vinland Saga', 'Frieren'],
+      source: 'graph',
+    },
+    {
+      anilistId: 7002,
+      malId: 7002,
+      title: 'Yahari Ore no Seishun Love Comedy wa Machigatteiru',
+      coverUrl: 'https://example.com/oregairu.jpg',
+      genres: ['Comedy', 'Drama', 'Romance', 'Slice of Life'],
+      tags: [{ name: 'School', rank: 90 }],
+      studios: ['feel.'],
+      synopsis: 'Cynical high schooler solves club mysteries with slow-burn romance',
+      episodes: 13,
+      averageScore: 81,
+      popularity: 480000,
+      graphVoteWeight: 9,
+      recommendedBySeeds: ['Hyouka'],
+      source: 'reference',
+    },
+    {
+      anilistId: 7003,
+      malId: 7003,
+      title: 'Kokoro Connect',
+      coverUrl: 'https://example.com/kokoro.jpg',
+      genres: ['Drama', 'Romance', 'Slice of Life', 'Supernatural'],
+      tags: [{ name: 'School Club', rank: 85 }],
+      studios: ['SILVER LINK.'],
+      synopsis: 'High school club members navigate strange phenomena and feelings',
+      episodes: 13,
+      averageScore: 76,
+      popularity: 180000,
+      graphVoteWeight: 6,
+      recommendedBySeeds: [],
+      source: 'web',
+    },
+  ];
+
+  const scored = scoreAndFilterCandidates(
+    candidates,
+    exclusion,
+    new Set<number>(),
+    profile,
+    constraints
+  );
+
+  assert.equal(scored[0].title, 'Yahari Ore no Seishun Love Comedy wa Machigatteiru');
+  assert.equal(scored[1].title, 'Kokoro Connect');
+  assert.equal(scored[2].title, 'Unrelated Action DNA Favorite');
+  assert.ok(scored[0].hybridScore > scored[2].hybridScore + 50);
+  assert.ok(scored[1].hybridScore > scored[2].hybridScore + 40);
+});
+
+test('free_search mode disables DNA genre/studio bias and hidden-gem penalty while still blocking library titles', () => {
+  const library: GameItem[] = [
+    makeAnime({
+      id: 1,
+      title: 'Frieren',
+      externalId: 'mal:52991',
+      genre: 'Fantasia',
+      developer: 'Madhouse',
+      isFavorite: true,
+      rating: 5,
+    }),
+    makeAnime({
+      id: 2,
+      title: 'Dropped Romance',
+      externalId: 'mal:99901',
+      genre: 'Drama',
+      status: 'dropped',
+      rating: 1,
+    }),
+  ];
+
+  const exclusion = buildHardExclusionIndex(library);
+  const profile = buildHierarchicalTasteProfile(library);
+  const constraints = parseNegativeConstraintsFromPrompt('', 'free_search');
+
+  assert.equal(constraints.isFreeSearch, true);
+  assert.equal(constraints.preferHiddenGems, false);
+
+  const candidates: AnimeCandidate[] = [
+    {
+      anilistId: 52991,
+      malId: 52991,
+      title: 'Frieren',
+      coverUrl: 'https://example.com/frieren.jpg',
+      genres: ['Fantasy'],
+      tags: [],
+      studios: ['Madhouse'],
+      synopsis: 'Already in library -> must stay blocked',
+      episodes: 28,
+      averageScore: 91,
+      popularity: 500000,
+      graphVoteWeight: 10,
+      recommendedBySeeds: [],
+      source: 'discovery',
+    },
+    {
+      anilistId: 8001,
+      malId: 8001,
+      title: 'Higher Rated Drama Classic',
+      coverUrl: 'https://example.com/drama.jpg',
+      genres: ['Drama', 'Romance'],
+      tags: [],
+      studios: ['Kyoto Animation'],
+      synopsis: 'Acclaimed drama outside library DNA',
+      episodes: 13,
+      averageScore: 88,
+      popularity: 520000,
+      graphVoteWeight: 0,
+      recommendedBySeeds: [],
+      source: 'discovery',
+    },
+    {
+      anilistId: 8002,
+      malId: 8002,
+      title: 'Lower Rated Fantasy DNA Match',
+      coverUrl: 'https://example.com/fantasy.jpg',
+      genres: ['Fantasy'],
+      tags: [],
+      studios: ['Madhouse'],
+      synopsis: 'Matches library DNA studio & genre but lower quality',
+      episodes: 12,
+      averageScore: 76,
+      popularity: 120000,
+      graphVoteWeight: 10,
+      recommendedBySeeds: ['Frieren'],
+      source: 'graph',
+    },
+  ];
+
+  const scored = scoreAndFilterCandidates(
+    candidates,
+    exclusion,
+    new Set<number>(),
+    profile,
+    constraints
+  );
+
+  assert.equal(scored.length, 2);
+  assert.equal(scored[0].title, 'Higher Rated Drama Classic');
+});
+
+

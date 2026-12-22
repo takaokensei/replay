@@ -8,6 +8,7 @@ const SCORES_STORAGE_KEY = 'replay:anime-mal-scores-cache:v1';
 const CHARACTERS_STORAGE_KEY = 'replay:anime-character-details-cache:v1';
 const CACHE_TTL_MS = 24 * 60 * 60_000; // 24 hours across page reloads
 const BANNERS_TTL_MS = 7 * 24 * 60 * 60_000; // 7 days
+const USERNAME_SCORES_TTL_MS = 30 * 60_000; // 30 minutes per linked MAL username
 const MAX_CACHE_ENTRIES = 80;
 
 interface CacheEntry {
@@ -18,6 +19,52 @@ interface CacheEntry {
 const detailsCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<AnimeDetailsPayload | null>>();
 let storageHydrated = false;
+
+/**
+ * Builds a deterministic, deduplicated, numerically sorted comma-separated key
+ * of valid positive integer MAL IDs so reordering items (e.g. after updating
+ * `updatedAt` on +1 episode) never re-triggers batch metadata effects.
+ */
+export function buildStableSortedMalIdsKey(
+  ids: Iterable<string | null | undefined>,
+  limit = 200
+): string {
+  const unique = new Set<number>();
+  for (const raw of ids) {
+    if (!raw) continue;
+    const num = Number(raw);
+    if (Number.isInteger(num) && num > 0) {
+      unique.add(num);
+    }
+  }
+  if (unique.size === 0) return '';
+  const sorted = Array.from(unique).sort((a, b) => a - b);
+  const capped = limit > 0 && sorted.length > limit ? sorted.slice(0, limit) : sorted;
+  return capped.join(',');
+}
+
+/**
+ * Merges incoming entries into `prev` only when at least one key is new or has a
+ * different value; returns the exact `prev` reference on no-op merges to avoid
+ * wasted React re-renders.
+ */
+export function mergeRecordIfChanged<T>(
+  prev: Record<string, T>,
+  incoming: Record<string, T>,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): Record<string, T> {
+  const entries = Object.entries(incoming);
+  if (entries.length === 0) return prev;
+  let changed = false;
+  for (const [key, value] of entries) {
+    if (!Object.prototype.hasOwnProperty.call(prev, key) || !isEqual(prev[key], value)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return prev;
+  return { ...prev, ...incoming };
+}
 
 function getStorage(storage?: StorageLike | null): StorageLike | null {
   if (storage !== undefined) return storage;
@@ -268,9 +315,14 @@ export function clearAnimeDetailsCache(storage?: StorageLike | null): void {
   storageHydrated = false;
   bannersHydrated = false;
   bannersCache.clear();
+  inFlightBannersBatches.clear();
   scoresHydrated = false;
   scoresCache.clear();
+  usernameScoresFetchedAt.clear();
+  inFlightScoresBatches.clear();
   characterDetailsCache.clear();
+  airingBatchCache.clear();
+  inFlightAiringBatches.clear();
   const store = getStorage(storage);
   if (store) {
     try {
@@ -286,6 +338,7 @@ export function clearAnimeDetailsCache(storage?: StorageLike | null): void {
 
 // --- Batch horizontal 16:9 banners cache (used by Continue Watching shelf) ---
 const bannersCache = new Map<string, { url: string | null; expiresAt: number }>();
+const inFlightBannersBatches = new Map<string, Promise<Record<string, string>>>();
 let bannersHydrated = false;
 
 function hydrateBannersCache(storage?: StorageLike | null): void {
@@ -344,7 +397,8 @@ export function getCachedAnimeBannerMap(storage?: StorageLike | null): Record<st
 export async function fetchAnimeBannersBatch(
   malIds: string[],
   fetcher: typeof fetch = fetch,
-  storage?: StorageLike | null
+  storage?: StorageLike | null,
+  signal?: AbortSignal
 ): Promise<Record<string, string>> {
   hydrateFromStorage(storage);
   hydrateBannersCache(storage);
@@ -362,17 +416,29 @@ export async function fetchAnimeBannersBatch(
     if (!missing.includes(num)) missing.push(num);
   }
 
-  if (missing.length > 0) {
+  if (missing.length === 0 || signal?.aborted) {
+    return getCachedAnimeBannerMap(storage);
+  }
+
+  const batchIds = missing.slice(0, 24).sort((a, b) => a - b);
+  const batchKey = batchIds.join(',');
+  if (!signal && storage === undefined) {
+    const existingFlight = inFlightBannersBatches.get(batchKey);
+    if (existingFlight) return existingFlight;
+  }
+
+  const task = (async () => {
     try {
       const res = await fetcher(buildApiUrl('/api/anime/banners'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ malIds: missing.slice(0, 24) }),
+        body: JSON.stringify({ malIds: batchIds }),
+        signal,
       });
       if (res.ok) {
         const data = (await res.json()) as { banners?: Record<string, string> };
         const returned = data.banners ?? {};
-        for (const id of missing.slice(0, 24)) {
+        for (const id of batchIds) {
           const key = String(id);
           const url = typeof returned[key] === 'string' && returned[key].startsWith('https://')
             ? returned[key]
@@ -385,15 +451,28 @@ export async function fetchAnimeBannersBatch(
         persistBannersCache(storage);
       }
     } catch {
-      // Graceful offline fallback
+      // Graceful offline or abort fallback
     }
+
+    return getCachedAnimeBannerMap(storage);
+  })();
+
+  if (!signal && storage === undefined) {
+    inFlightBannersBatches.set(batchKey, task);
+    void task.finally(() => {
+      if (inFlightBannersBatches.get(batchKey) === task) {
+        inFlightBannersBatches.delete(batchKey);
+      }
+    });
   }
 
-  return getCachedAnimeBannerMap(storage);
+  return task;
 }
 
 // --- Exact 2-decimal official MAL scores cache (used by MAL Score & Rating sort) ---
 const scoresCache = new Map<string, { score: number; expiresAt: number }>();
+const usernameScoresFetchedAt = new Map<string, number>();
+const inFlightScoresBatches = new Map<string, Promise<Record<string, number>>>();
 let scoresHydrated = false;
 
 function hydrateScoresCache(storage?: StorageLike | null): void {
@@ -452,47 +531,81 @@ export function getCachedMalScoresMap(storage?: StorageLike | null): Record<stri
 export async function fetchMalScoresBatch(
   params: { username?: string | null; malIds?: string[] },
   fetcher: typeof fetch = fetch,
-  storage?: StorageLike | null
+  storage?: StorageLike | null,
+  signal?: AbortSignal
 ): Promise<Record<string, number>> {
   hydrateFromStorage(storage);
   hydrateScoresCache(storage);
   const now = Date.now();
   const existing = getCachedMalScoresMap(storage);
-  const requestedIds = (params.malIds ?? [])
-    .map((id) => Number(id))
-    .filter((n) => Number.isInteger(n) && n > 0 && existing[String(n)] === undefined);
+  const requestedSet = new Set<number>();
+  for (const id of params.malIds ?? []) {
+    const n = Number(id);
+    if (Number.isInteger(n) && n > 0 && existing[String(n)] === undefined) {
+      requestedSet.add(n);
+    }
+  }
+  const requestedIds = Array.from(requestedSet)
+    .sort((a, b) => a - b)
+    .slice(0, 200);
   const cleanUser = params.username?.trim() || '';
+  const userKey = cleanUser.toLowerCase();
+  const needsUserRefresh =
+    Boolean(cleanUser) && (usernameScoresFetchedAt.get(userKey) ?? 0) <= now;
 
-  if (requestedIds.length === 0 && !cleanUser) {
+  if ((requestedIds.length === 0 && !needsUserRefresh) || signal?.aborted) {
     return existing;
   }
 
-  try {
-    const res = await fetcher(buildApiUrl('/api/mal/scores'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: cleanUser || undefined,
-        malIds: requestedIds.slice(0, 200),
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { scores?: Record<string, number> };
-      for (const [malId, val] of Object.entries(data.scores ?? {})) {
-        if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val <= 10) {
-          scoresCache.set(malId, {
-            score: Math.round(val * 100) / 100,
-            expiresAt: now + CACHE_TTL_MS,
-          });
-        }
-      }
-      persistScoresCache(storage);
-    }
-  } catch {
-    // Graceful offline fallback
+  const batchKey = `${needsUserRefresh ? userKey : ''}|${requestedIds.join(',')}`;
+  if (!signal && storage === undefined) {
+    const existingFlight = inFlightScoresBatches.get(batchKey);
+    if (existingFlight) return existingFlight;
   }
 
-  return getCachedMalScoresMap(storage);
+  const task = (async () => {
+    try {
+      const res = await fetcher(buildApiUrl('/api/mal/scores'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: needsUserRefresh ? cleanUser : undefined,
+          malIds: requestedIds,
+        }),
+        signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { scores?: Record<string, number> };
+        for (const [malId, val] of Object.entries(data.scores ?? {})) {
+          if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val <= 10) {
+            scoresCache.set(malId, {
+              score: Math.round(val * 100) / 100,
+              expiresAt: now + CACHE_TTL_MS,
+            });
+          }
+        }
+        if (needsUserRefresh) {
+          usernameScoresFetchedAt.set(userKey, now + USERNAME_SCORES_TTL_MS);
+        }
+        persistScoresCache(storage);
+      }
+    } catch {
+      // Graceful offline or abort fallback
+    }
+
+    return getCachedMalScoresMap(storage);
+  })();
+
+  if (!signal && storage === undefined) {
+    inFlightScoresBatches.set(batchKey, task);
+    void task.finally(() => {
+      if (inFlightScoresBatches.get(batchKey) === task) {
+        inFlightScoresBatches.delete(batchKey);
+      }
+    });
+  }
+
+  return task;
 }
 
 // --- Full character details cache (used when clicking Favorite Characters in Profile Drawer) ---
@@ -539,10 +652,12 @@ export interface NextAiringInfo {
 }
 
 const airingBatchCache = new Map<string, { info: NextAiringInfo | null; expiresAt: number }>();
+const inFlightAiringBatches = new Map<string, Promise<Record<string, NextAiringInfo>>>();
 
 export async function fetchAnimeAiringBatch(
   malIds: string[],
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<Record<string, NextAiringInfo>> {
   const now = Date.now();
   const result: Record<string, NextAiringInfo> = {};
@@ -562,19 +677,35 @@ export async function fetchAnimeAiringBatch(
     }
   }
 
-  if (missing.length > 0) {
+  if (missing.length === 0 || signal?.aborted) {
+    return result;
+  }
+
+  const batchIds = missing.slice(0, 30).sort((a, b) => a - b);
+  const batchKey = batchIds.join(',');
+  if (!signal) {
+    const existingFlight = inFlightAiringBatches.get(batchKey);
+    if (existingFlight) {
+      const shared = await existingFlight;
+      return { ...result, ...shared };
+    }
+  }
+
+  const task = (async () => {
+    const fetched: Record<string, NextAiringInfo> = {};
     try {
       const res = await fetcher(buildApiUrl('/api/anime/airing'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ malIds: missing.slice(0, 30) }),
+        body: JSON.stringify({ malIds: batchIds }),
+        signal,
       });
       if (res.ok) {
         const data = (await res.json()) as {
           airing?: Record<string, NextAiringInfo>;
         };
         const returned = data.airing ?? {};
-        for (const id of missing.slice(0, 30)) {
+        for (const id of batchIds) {
           const key = String(id);
           const info = returned[key] ?? null;
           airingBatchCache.set(key, {
@@ -582,15 +713,26 @@ export async function fetchAnimeAiringBatch(
             expiresAt: now + (info ? 15 * 60_000 : 30 * 60_000),
           });
           if (info && info.airingAt * 1000 > now) {
-            result[key] = info;
+            fetched[key] = info;
           }
         }
       }
     } catch {
-      // Graceful offline fallback
+      // Graceful offline or abort fallback
     }
+    return fetched;
+  })();
+
+  if (!signal) {
+    inFlightAiringBatches.set(batchKey, task);
+    void task.finally(() => {
+      if (inFlightAiringBatches.get(batchKey) === task) {
+        inFlightAiringBatches.delete(batchKey);
+      }
+    });
   }
 
-  return result;
+  const fetched = await task;
+  return { ...result, ...fetched };
 }
 

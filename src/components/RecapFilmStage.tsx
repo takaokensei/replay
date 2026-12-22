@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
+  ListOrdered,
   Loader2,
   Maximize2,
   Minimize2,
@@ -17,17 +21,21 @@ import {
 } from 'lucide-react';
 import type { RecapCardTheme } from '@/src/lib/activity-recap';
 import type { AppLocale } from '@/src/lib/i18n';
+import { APPLE_EASE } from '@/src/lib/motion';
+import { triggerBlobDownload } from '@/src/lib/recap-canvas-export';
 import {
   computeRecapExportProfile,
   findSceneAtTime,
   getRecapVideoDimensions,
   type RecapStoryMediaAsset,
+  type RecapStorySceneKind,
   type RecapStoryTimeline,
   type RecapVideoFormat,
 } from '@/src/lib/recap-story';
 import {
   buildRecapMediaProxyUrl,
   renderRecapFilmFrame,
+  renderRecapSceneSnapshotPngBlob,
   resolveSceneThemeTrack,
   type RecapFilmLoadedMedia,
   type RecapSoundtrackMode,
@@ -60,11 +68,66 @@ function formatClock(ms: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function getSceneKindLabel(kind: RecapStorySceneKind, locale: AppLocale): string {
+  if (locale === 'en') {
+    switch (kind) {
+      case 'intro':
+        return 'Opening';
+      case 'milestone':
+        return 'Highlight';
+      case 'eras':
+        return 'Seasonal Eras';
+      case 'top_list':
+        return 'Top 5 Ranked';
+      case 'persona':
+        return 'Your Persona';
+      case 'rhythm':
+        return 'Monthly Rhythm';
+      case 'finale':
+        return 'Finale';
+    }
+  }
+  if (locale === 'ja') {
+    switch (kind) {
+      case 'intro':
+        return 'オープニング';
+      case 'milestone':
+        return 'ハイライト';
+      case 'eras':
+        return '季節の歩み';
+      case 'top_list':
+        return 'トップ5';
+      case 'persona':
+        return 'ペルソナ';
+      case 'rhythm':
+        return '月間リズム';
+      case 'finale':
+        return 'フィナーレ';
+    }
+  }
+  switch (kind) {
+    case 'intro':
+      return 'Abertura';
+    case 'milestone':
+      return 'Destaque';
+    case 'eras':
+      return 'Eras do ano';
+    case 'top_list':
+      return 'Top 5';
+    case 'persona':
+      return 'Sua persona';
+    case 'rhythm':
+      return 'Ritmo mensal';
+    case 'finale':
+      return 'Resumo final';
+  }
+}
+
 /**
  * Interactive Apple-HIG chronological film player for REPLAY Recap.
  * Renders directly to an HD `<canvas>` via `requestAnimationFrame` with synced
- * Web Audio OP/ED crossfades, clickable chapter segments, keyboard controls,
- * and a seamless closing handoff to the static Recap card.
+ * Web Audio OP/ED crossfades, Stories tap/swipe/hold-to-pause gestures,
+ * chapter map popover, single-slide PNG keepsakes, and seamless closing handoff.
  */
 export function RecapFilmStage({
   timeline,
@@ -87,6 +150,7 @@ export function RecapFilmStage({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const progressBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const continuousProgressRef = useRef<HTMLSpanElement | null>(null);
+  const chapterPopoverRef = useRef<HTMLDivElement>(null);
   const timeMsRef = useRef(0);
   const lastPerfRef = useRef<number | null>(null);
   const isPlayingRef = useRef(true);
@@ -101,12 +165,35 @@ export function RecapFilmStage({
     url: string;
     el: HTMLAudioElement;
   } | null>(null);
+  const pointerGestureRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    didHoldPause: boolean;
+    wasPlayingBeforeHold: boolean;
+    holdTimer: number | null;
+  }>({
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    didHoldPause: false,
+    wasPlayingBeforeHold: false,
+    holdTimer: null,
+  });
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [hasEnded, setHasEnded] = useState(false);
   const [audioMuted, setAudioMuted] = useState(true);
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [displayTimeMs, setDisplayTimeMs] = useState(0);
+  const [holdPaused, setHoldPaused] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [savingSlide, setSavingSlide] = useState(false);
+  const [savedSlideFeedback, setSavedSlideFeedback] = useState(false);
+  const [navPulse, setNavPulse] = useState<'prev' | 'next' | null>(null);
+  const navPulseTimerRef = useRef<number | null>(null);
 
   const dims = useMemo(() => getRecapVideoDimensions(videoFormat), [videoFormat]);
   const exportProfile = useMemo(
@@ -145,6 +232,13 @@ export function RecapFilmStage({
         nextChapter: 'Next chapter',
         unmute: 'Enable OP/ED audio',
         mute: 'Mute audio',
+        enableAudioCue: 'Enable audio',
+        pausedHold: 'Paused',
+        chapters: 'Chapters',
+        chaptersAria: 'Jump to Recap chapter',
+        saveSlide: 'Save slide',
+        saveSlideAria: 'Save current chapter as HD PNG (S)',
+        slideSaved: 'Saved',
         soundtrackAuto: 'OP + ED',
         soundtrackOp: 'OP',
         soundtrackEd: 'ED',
@@ -170,6 +264,13 @@ export function RecapFilmStage({
         nextChapter: '次のチャプター',
         unmute: 'OP/ED音声をオン',
         mute: 'ミュート',
+        enableAudioCue: '音声をオン',
+        pausedHold: '一時停止中',
+        chapters: 'チャプター',
+        chaptersAria: 'チャプターへ移動',
+        saveSlide: 'カードを保存',
+        saveSlideAria: '現在のチャプターを高画質PNGで保存 (S)',
+        slideSaved: '保存済み',
         soundtrackAuto: 'OP + ED',
         soundtrackOp: 'OP',
         soundtrackEd: 'ED',
@@ -194,6 +295,13 @@ export function RecapFilmStage({
       nextChapter: 'Próximo capítulo',
       unmute: 'Ativar trilha OP/ED',
       mute: 'Silenciar trilha',
+      enableAudioCue: 'Ativar som',
+      pausedHold: 'Pausado',
+      chapters: 'Capítulos',
+      chaptersAria: 'Escolher capítulo do Recap',
+      saveSlide: 'Salvar card',
+      saveSlideAria: 'Salvar capítulo atual em PNG HD (S)',
+      slideSaved: 'Salvo',
       soundtrackAuto: 'OP + ED',
       soundtrackOp: 'OP',
       soundtrackEd: 'ED',
@@ -235,14 +343,21 @@ export function RecapFilmStage({
         if (ctx && ctx.state === 'running') {
           const now = ctx.currentTime;
           current.gain.gain.cancelScheduledValues(now);
-          current.gain.gain.setValueAtTime(Math.max(0.0001, current.gain.gain.value), now);
-          current.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+          current.gain.gain.setValueAtTime(Math.max(0.001, current.gain.gain.value), now);
+          current.gain.gain.exponentialRampToValueAtTime(0.001, now + fadeSec);
           current.source.stop(now + fadeSec + 0.04);
         } else {
           current.source.stop();
+          current.source.disconnect();
+          current.gain.disconnect();
         }
       } catch {
-        // Source already stopped
+        try {
+          current.source.disconnect();
+          current.gain.disconnect();
+        } catch {
+          // Source already stopped/disconnected
+        }
       }
     },
     [stopStreamingAudio]
@@ -324,11 +439,19 @@ export function RecapFilmStage({
 
             const gain = ctx.createGain();
             const now = ctx.currentTime;
-            gain.gain.setValueAtTime(0.0001, now);
-            gain.gain.linearRampToValueAtTime(0.75, now + 0.42);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.75, now + 0.42);
 
             source.connect(gain);
             gain.connect(ctx.destination);
+            source.onended = () => {
+              try {
+                source.disconnect();
+                gain.disconnect();
+              } catch {
+                // Ignore already-disconnected nodes
+              }
+            };
 
             // Start 4s in on 30s previews so the chorus/hook hits cleanly
             const offsetSec = buffer.duration > 18 ? 4.0 : 0;
@@ -509,8 +632,9 @@ export function RecapFilmStage({
           return;
         }
 
-        // Crisp 30fps live cadence leaves abundant main-thread headroom
-        if (now - lastDrawPerf >= 32) {
+        // Silky 60fps live playback cadence (calm 30fps when reducedMotion is active)
+        const minFrameIntervalMs = reducedMotion ? 32 : 15;
+        if (now - lastDrawPerf >= minFrameIntervalMs) {
           lastDrawPerf = now;
           paintFrame(timeMsRef.current);
         }
@@ -549,11 +673,29 @@ export function RecapFilmStage({
     videoFormat,
   ]);
 
+  const triggerNavPulse = useCallback(
+    (dir: 'prev' | 'next') => {
+      if (reducedMotion) return;
+      if (navPulseTimerRef.current !== null) {
+        window.clearTimeout(navPulseTimerRef.current);
+      }
+      setNavPulse(dir);
+      navPulseTimerRef.current = window.setTimeout(() => {
+        setNavPulse(null);
+        navPulseTimerRef.current = null;
+      }, 260);
+    },
+    [reducedMotion]
+  );
+
   const jumpToScene = useCallback(
-    (targetIdx: number) => {
+    (targetIdx: number, pulseDir?: 'prev' | 'next') => {
       const clampedIdx = Math.max(0, Math.min(timeline.scenes.length - 1, targetIdx));
       const targetScene = timeline.scenes[clampedIdx];
       if (!targetScene) return;
+      if (pulseDir && clampedIdx !== activeSceneIndex) {
+        triggerNavPulse(pulseDir);
+      }
       timeMsRef.current = targetScene.startMs;
       lastPerfRef.current = performance.now();
       setActiveSceneIndex(clampedIdx);
@@ -564,7 +706,7 @@ export function RecapFilmStage({
         setIsPlaying(true);
       }
     },
-    [timeline.scenes]
+    [activeSceneIndex, timeline.scenes, triggerNavPulse]
   );
 
   const togglePlayPause = useCallback(() => {
@@ -596,23 +738,225 @@ export function RecapFilmStage({
     }
   }, []);
 
+  const handleSaveCurrentSlide = useCallback(async () => {
+    if (savingSlide || isExportingVideo || !activeScene) return;
+    setSavingSlide(true);
+    try {
+      const blob = await renderRecapSceneSnapshotPngBlob(
+        {
+          timeline,
+          assetsByItemId,
+          loadedMedia,
+          format: videoFormat,
+          cardTheme,
+          soundtrackMode,
+          locale,
+          reducedMotion: true,
+          audioActive: false,
+        },
+        timeMsRef.current
+      );
+      const slugPeriod = timeline.period === 'all' ? 'all-time' : String(timeline.period);
+      triggerBlobDownload(blob, `replay-recap-${slugPeriod}-${activeScene.id}.png`);
+      setSavedSlideFeedback(true);
+      window.setTimeout(() => setSavedSlideFeedback(false), 2400);
+    } catch {
+      // Ignore snapshot failures gracefully
+    } finally {
+      setSavingSlide(false);
+    }
+  }, [
+    activeScene,
+    assetsByItemId,
+    cardTheme,
+    isExportingVideo,
+    loadedMedia,
+    locale,
+    savingSlide,
+    soundtrackMode,
+    timeline,
+    videoFormat,
+  ]);
+
+  // Close chapter map popover when clicking outside and auto-scroll active chapter into view
+  useEffect(() => {
+    if (!chaptersOpen) return;
+    const activeOption = chapterPopoverRef.current?.querySelector<HTMLElement>(
+      '[aria-selected="true"]'
+    );
+    activeOption?.scrollIntoView({ block: 'nearest' });
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        chapterPopoverRef.current &&
+        !chapterPopoverRef.current.contains(e.target as Node)
+      ) {
+        setChaptersOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [chaptersOpen]);
+
+  // Clear pending hold & pulse timers on unmount
+  useEffect(() => {
+    return () => {
+      if (pointerGestureRef.current.holdTimer !== null) {
+        window.clearTimeout(pointerGestureRef.current.holdTimer);
+      }
+      if (navPulseTimerRef.current !== null) {
+        window.clearTimeout(navPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const releaseHoldIfActive = useCallback(() => {
+    const g = pointerGestureRef.current;
+    if (g.holdTimer !== null) {
+      window.clearTimeout(g.holdTimer);
+      g.holdTimer = null;
+    }
+    if (g.didHoldPause) {
+      g.didHoldPause = false;
+      setHoldPaused(false);
+      if (g.wasPlayingBeforeHold && !hasEnded) {
+        isPlayingRef.current = true;
+        lastPerfRef.current = performance.now();
+        setIsPlaying(true);
+      }
+    }
+    g.active = false;
+  }, [hasEnded]);
+
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (isExportingVideo) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      const g = pointerGestureRef.current;
+      if (g.holdTimer !== null) {
+        window.clearTimeout(g.holdTimer);
+      }
+      g.active = true;
+      g.pointerId = e.pointerId;
+      g.startX = e.clientX;
+      g.startY = e.clientY;
+      g.didHoldPause = false;
+      g.wasPlayingBeforeHold = isPlayingRef.current;
+
+      // YouTube Recap / Stories hold-to-pause after 190ms press
+      g.holdTimer = window.setTimeout(() => {
+        if (!pointerGestureRef.current.active) return;
+        pointerGestureRef.current.didHoldPause = true;
+        if (isPlayingRef.current) {
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+        }
+        setHoldPaused(true);
+      }, 190);
+    },
+    [isExportingVideo]
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const g = pointerGestureRef.current;
+      if (!g.active || g.pointerId !== e.pointerId) return;
+      if (g.holdTimer !== null && !g.didHoldPause) {
+        const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
+        if (dist > 14) {
+          window.clearTimeout(g.holdTimer);
+          g.holdTimer = null;
+        }
+      }
+    },
+    []
+  );
+
+  const handleCanvasPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const g = pointerGestureRef.current;
+      if (!g.active || g.pointerId !== e.pointerId) return;
+
+      if (g.holdTimer !== null) {
+        window.clearTimeout(g.holdTimer);
+        g.holdTimer = null;
+      }
+
+      if (g.didHoldPause) {
+        releaseHoldIfActive();
+        return;
+      }
+
+      g.active = false;
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+
+      // Horizontal swipe navigates between story chapters
+      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        if (dx < 0) {
+          jumpToScene(activeSceneIndex + 1, 'next');
+        } else {
+          jumpToScene(activeSceneIndex - 1, 'prev');
+        }
+        return;
+      }
+
+      // Quick tap zones: left 25% previous, right 25% next, center 50% play/pause
+      if (Math.hypot(dx, dy) < 16) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+        if (ratio < 0.25) {
+          jumpToScene(activeSceneIndex - 1, 'prev');
+        } else if (ratio > 0.75) {
+          jumpToScene(activeSceneIndex + 1, 'next');
+        } else {
+          togglePlayPause();
+        }
+      }
+    },
+    [activeSceneIndex, jumpToScene, releaseHoldIfActive, togglePlayPause]
+  );
+
+  const handleCanvasDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      if (!onToggleFullscreen) return;
+      // Only toggle fullscreen when double-clicking the center zone so rapid edge taps never trigger fullscreen
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+      if (ratio >= 0.22 && ratio <= 0.78) {
+        onToggleFullscreen();
+      }
+    },
+    [onToggleFullscreen]
+  );
+
   // Keyboard shortcuts while Film mode is active
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape' && chaptersOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setChaptersOpen(false);
+        return;
+      }
       if (e.key === ' ') {
         e.preventDefault();
         togglePlayPause();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        jumpToScene(activeSceneIndex + 1);
+        jumpToScene(activeSceneIndex + 1, 'next');
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        jumpToScene(activeSceneIndex - 1);
+        jumpToScene(activeSceneIndex - 1, 'prev');
       } else if (e.key.toLowerCase() === 'm') {
         e.preventDefault();
         toggleMute();
+      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void handleSaveCurrentSlide();
       } else if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (onToggleFullscreen) {
           e.preventDefault();
@@ -620,15 +964,24 @@ export function RecapFilmStage({
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSceneIndex, jumpToScene, onToggleFullscreen, toggleMute, togglePlayPause]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    activeSceneIndex,
+    chaptersOpen,
+    handleSaveCurrentSlide,
+    jumpToScene,
+    onToggleFullscreen,
+    toggleMute,
+    togglePlayPause,
+  ]);
 
   const isTheaterDark = cardTheme === 'dark';
 
   return (
     <div
       data-testid="recap-film-stage"
+      data-no-ui-sound="true"
       data-fullscreen={isFullscreen ? 'true' : 'false'}
       data-scene-kind={activeScene?.kind ?? 'intro'}
       data-scene-index={activeSceneIndex}
@@ -646,7 +999,7 @@ export function RecapFilmStage({
       {/* Film Viewport Frame */}
       <div
         className={cn(
-          'relative overflow-hidden border transition-[max-width,height,border-radius] duration-200',
+          'group/viewport relative overflow-hidden border transition-[max-width,height,border-radius] duration-200',
           isFullscreen
             ? isTheaterDark
               ? 'rounded-[18px] border-white/[0.12] bg-[#0E0E10] shadow-[0_30px_90px_rgba(0,0,0,0.68)]'
@@ -763,13 +1116,110 @@ export function RecapFilmStage({
           </div>
         )}
 
-        {/* Live HD Canvas */}
+        {/* Quiet Hold-to-Pause Indicator (YouTube Recap / Stories ergonomics) */}
+        <AnimatePresence>
+          {holdPaused && !isExportingVideo && (
+            <motion.div
+              key="hold-paused"
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.94 }}
+              transition={{ duration: reducedMotion ? 0.08 : 0.16, ease: APPLE_EASE }}
+              data-testid="recap-hold-paused-pill"
+              className={cn(
+                'pointer-events-none absolute left-1/2 top-9 z-20 -translate-x-1/2 rounded-full px-3 py-1 text-[11.5px] font-semibold tracking-[-0.01em] backdrop-blur-md',
+                cardTheme === 'dark'
+                  ? 'bg-black/56 text-white ring-1 ring-white/18'
+                  : 'bg-white/82 text-[#1D1D1F] ring-1 ring-black/10'
+              )}
+            >
+              {copy.pausedHold}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Floating Liquid Glass Audio Discovery Cue (zero-overlap placement per aspect ratio) */}
+        <AnimatePresence>
+          {audioMuted &&
+            totalAudioTracks > 0 &&
+            !isExportingVideo &&
+            !hasEnded &&
+            !holdPaused &&
+            !(videoFormat === 'vertical' && Boolean(activeTrack)) && (
+              <motion.button
+                key="floating-unmute"
+                type="button"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.95 }}
+                transition={{ duration: reducedMotion ? 0.08 : 0.2, ease: APPLE_EASE }}
+                data-testid="recap-floating-unmute"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMute();
+                }}
+                className={cn(
+                  'absolute bottom-3 left-1/2 z-20 -translate-x-1/2 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium backdrop-blur-md transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                  cardTheme === 'dark'
+                    ? 'bg-black/56 text-white/92 ring-1 ring-white/18 hover:bg-black/74'
+                    : 'bg-white/82 text-[#1D1D1F] ring-1 ring-black/10 hover:bg-white/94'
+                )}
+              >
+                <Volume2 className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" strokeWidth={2.2} />
+                <span>{copy.enableAudioCue}</span>
+              </motion.button>
+            )}
+        </AnimatePresence>
+
+        {/* Quiet Stories Tap-Zone Edge Hover Chevrons + Directional Feedback Pulse */}
+        {!isExportingVideo && !holdPaused && (
+          <>
+            {activeSceneIndex > 0 && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-200 backdrop-blur-md',
+                  navPulse === 'prev'
+                    ? 'opacity-100 scale-110'
+                    : 'opacity-0 group-hover/viewport:opacity-80 scale-100',
+                  cardTheme === 'dark'
+                    ? 'bg-black/44 text-white/90 ring-1 ring-white/16'
+                    : 'bg-white/74 text-[#1D1D1F]/85 ring-1 ring-black/10'
+                )}
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
+              </span>
+            )}
+            {activeSceneIndex < timeline.scenes.length - 1 && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute right-2.5 top-1/2 z-10 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-200 backdrop-blur-md',
+                  navPulse === 'next'
+                    ? 'opacity-100 scale-110'
+                    : 'opacity-0 group-hover/viewport:opacity-80 scale-100',
+                  cardTheme === 'dark'
+                    ? 'bg-black/44 text-white/90 ring-1 ring-white/16'
+                    : 'bg-white/74 text-[#1D1D1F]/85 ring-1 ring-black/10'
+                )}
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
+              </span>
+            )}
+          </>
+        )}
+
+        {/* Live HD Canvas with Stories Tap / Swipe / Hold-to-Pause Gestures */}
         <canvas
           ref={canvasRef}
           data-testid="recap-film-canvas"
-          onClick={togglePlayPause}
-          onDoubleClick={onToggleFullscreen}
-          className="block h-full w-full cursor-pointer select-none"
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={releaseHoldIfActive}
+          onPointerLeave={releaseHoldIfActive}
+          onDoubleClick={handleCanvasDoubleClick}
+          className="block h-full w-full cursor-pointer select-none touch-pan-y"
         />
 
         {/* Video Export Progress Overlay */}
@@ -797,51 +1247,58 @@ export function RecapFilmStage({
         )}
 
         {/* Calm End-of-Film Handoff to Static Card */}
-        {hasEnded && !isExportingVideo && (
-          <div
-            data-testid="recap-film-ended-bar"
-            className="absolute inset-x-4 bottom-4 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-white/15 bg-black/72 px-4 py-2.5 text-white backdrop-blur-md"
-          >
-            <span className="text-[12.5px] font-medium text-white/85">
-              {copy.filmEndedHint}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="recap-film-replay-button"
-                onClick={togglePlayPause}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/14 px-3 text-[12px] font-medium text-white hover:bg-white/22 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{copy.replay}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="recap-film-to-static-button"
-                onClick={onSwitchToStaticCard}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0A84FF] px-3.5 text-[12px] font-semibold text-white hover:bg-[#1E8FFF] transition-colors cursor-pointer"
-              >
-                <ImageIcon className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{copy.openStaticCard}</span>
-              </button>
-            </div>
-          </div>
-        )}
+        <AnimatePresence>
+          {hasEnded && !isExportingVideo && (
+            <motion.div
+              key="film-ended-bar"
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              transition={{ duration: reducedMotion ? 0.08 : 0.22, ease: APPLE_EASE }}
+              data-testid="recap-film-ended-bar"
+              className="absolute inset-x-4 bottom-4 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-white/15 bg-black/72 px-4 py-2.5 text-white backdrop-blur-md"
+            >
+              <span className="text-[12.5px] font-medium text-white/85">
+                {copy.filmEndedHint}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="recap-film-replay-button"
+                  onClick={togglePlayPause}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/14 px-3 text-[12px] font-medium text-white hover:bg-white/22 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{copy.replay}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="recap-film-to-static-button"
+                  onClick={onSwitchToStaticCard}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0A84FF] px-3.5 text-[12px] font-semibold text-white hover:bg-[#1E8FFF] transition-colors cursor-pointer"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{copy.openStaticCard}</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Compact Apple-Style Transport & Soundtrack Bar (Liquid Glass in Theater Fullscreen) */}
       <div
         className={cn(
-          'flex w-full flex-wrap items-center justify-between gap-2.5 rounded-[14px] border px-3.5 py-2 transition-colors',
+          'relative flex w-full flex-wrap items-center justify-between gap-2 rounded-[14px] border px-3.5 py-2 transition-colors',
           isFullscreen
             ? isTheaterDark
-              ? 'max-w-[min(980px,96vw)] border-white/[0.14] bg-[#1C1C1F]/82 text-[#F5F5F7] backdrop-blur-xl shadow-[0_14px_36px_rgba(0,0,0,0.45)]'
-              : 'max-w-[min(980px,96vw)] border-black/[0.1] bg-white/84 text-[#1D1D1F] backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.12)]'
+              ? 'max-w-[min(1040px,96vw)] border-white/[0.14] bg-[#1C1C1F]/82 text-[#F5F5F7] backdrop-blur-xl shadow-[0_14px_36px_rgba(0,0,0,0.45)]'
+              : 'max-w-[min(1040px,96vw)] border-black/[0.1] bg-white/84 text-[#1D1D1F] backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.12)]'
             : 'max-w-[1080px] border-[var(--border-hairline)] bg-[var(--bg-surface)]'
         )}
       >
         {/* Left: Playback Transport */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             data-testid="recap-film-play-toggle"
@@ -896,7 +1353,7 @@ export function RecapFilmStage({
 
           <span
             className={cn(
-              'ml-1 text-[12px] font-medium tabular-nums',
+              'ml-1 text-[12px] font-medium tabular-nums whitespace-nowrap',
               isFullscreen
                 ? isTheaterDark
                   ? 'text-white/72'
@@ -918,7 +1375,7 @@ export function RecapFilmStage({
             aria-label={audioMuted ? copy.unmute : copy.mute}
             aria-pressed={!audioMuted}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+              'inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
               !audioMuted && totalAudioTracks > 0
                 ? 'bg-[var(--accent)]/16 text-[var(--accent)]'
                 : isFullscreen
@@ -933,18 +1390,168 @@ export function RecapFilmStage({
             ) : (
               <Volume2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
             )}
-            <span className="max-w-[260px] truncate">
+            <span className="max-w-[220px] truncate">
               {mediaLoading
                 ? copy.loadingThemes
                 : activeTrack
                   ? `${activeTrack.type} · ${activeTrack.title}${activeTrack.artist ? ` — ${activeTrack.artist}` : ''}`
-                  : copy.noAudioFallback}
+                  : totalAudioTracks > 0
+                    ? audioMuted
+                      ? `${copy.unmute} (${totalAudioTracks})`
+                      : `${copy.soundtrackAuto} · ${totalAudioTracks}`
+                    : copy.noAudioFallback}
             </span>
           </button>
         </div>
 
-        {/* Right: Soundtrack Filter + Quick Theme (Fullscreen) + Fullscreen Toggle */}
-        <div className="flex items-center gap-2">
+        {/* Right: Chapter Map + Save Slide + Soundtrack Filter + Quick Theme + Fullscreen */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Interactive Chapter Map Popover */}
+          <div ref={chapterPopoverRef} className="relative">
+            <button
+              type="button"
+              data-testid="recap-chapters-toggle"
+              aria-label={copy.chaptersAria}
+              aria-expanded={chaptersOpen}
+              aria-haspopup="listbox"
+              title={copy.chapters}
+              onClick={() => setChaptersOpen((prev) => !prev)}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-[11.5px] font-medium ring-1 ring-inset tabular-nums whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                chaptersOpen
+                  ? 'bg-[var(--accent)]/16 ring-[var(--accent)]/35 text-[var(--accent)]'
+                  : isFullscreen
+                    ? isTheaterDark
+                      ? 'bg-white/[0.08] ring-white/[0.12] text-white/84 hover:bg-white/[0.14] hover:text-white'
+                      : 'bg-black/[0.05] ring-black/[0.09] text-black/72 hover:bg-black/[0.1] hover:text-black'
+                    : 'bg-[var(--bg-subtle)] ring-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              )}
+            >
+              <ListOrdered className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              <span>
+                {activeSceneIndex + 1}/{timeline.scenes.length}
+              </span>
+            </button>
+
+            <AnimatePresence>
+              {chaptersOpen && (
+                <motion.div
+                  key="chapters-popover"
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: reducedMotion ? 0.08 : 0.16, ease: APPLE_EASE }}
+                  role="listbox"
+                  aria-label={copy.chapters}
+                  data-testid="recap-chapters-popover"
+                  className={cn(
+                    'absolute bottom-full right-0 mb-2 z-40 w-[300px] max-w-[calc(100vw-32px)] max-h-[320px] overflow-y-auto rounded-[14px] border p-1.5 backdrop-blur-xl shadow-[0_18px_48px_rgba(0,0,0,0.34)]',
+                    isFullscreen
+                      ? isTheaterDark
+                        ? 'border-white/[0.15] bg-[#1C1C1F]/92 text-[#F5F5F7]'
+                        : 'border-black/[0.1] bg-white/94 text-[#1D1D1F]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)]'
+                  )}
+                >
+                  <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
+                    <span>{copy.chapters}</span>
+                    <span className="tabular-nums">
+                      {activeSceneIndex + 1} / {timeline.scenes.length}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {timeline.scenes.map((scene, idx) => {
+                      const isCurrent = idx === activeSceneIndex;
+                      const kindMeta =
+                        scene.kind === 'milestone' && scene.monthLabel
+                          ? scene.monthLabel
+                          : getSceneKindLabel(scene.kind, locale);
+                      return (
+                        <button
+                          key={scene.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          data-testid={`recap-chapter-option-${idx}`}
+                          onClick={() => {
+                            jumpToScene(idx);
+                            setChaptersOpen(false);
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                            isCurrent
+                              ? 'bg-[var(--accent)]/14 text-[var(--accent)]'
+                              : isFullscreen
+                                ? isTheaterDark
+                                  ? 'text-white/82 hover:bg-white/[0.08]'
+                                  : 'text-[#1D1D1F]/84 hover:bg-black/[0.05]'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'w-5 shrink-0 text-[11px] font-semibold tabular-nums',
+                              isCurrent ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+                            )}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12.5px] font-medium leading-tight">
+                              {scene.headline}
+                            </span>
+                            <span
+                              className={cn(
+                                'block truncate text-[10.5px] leading-tight mt-0.5',
+                                isCurrent
+                                  ? 'text-[var(--accent)]/80'
+                                  : 'text-[var(--text-tertiary)]'
+                              )}
+                            >
+                              {kindMeta}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* One-Click Single-Slide HD PNG Keepsake */}
+          <button
+            type="button"
+            data-testid="recap-save-slide-button"
+            disabled={savingSlide || isExportingVideo}
+            onClick={() => void handleSaveCurrentSlide()}
+            aria-label={copy.saveSlideAria}
+            title={copy.saveSlideAria}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-[11.5px] font-medium ring-1 ring-inset whitespace-nowrap transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+              savedSlideFeedback
+                ? 'bg-[var(--accent)]/16 ring-[var(--accent)]/35 text-[var(--accent)]'
+                : isFullscreen
+                  ? isTheaterDark
+                    ? 'bg-white/[0.08] ring-white/[0.12] text-white/84 hover:bg-white/[0.14] hover:text-white'
+                    : 'bg-black/[0.05] ring-black/[0.09] text-black/72 hover:bg-black/[0.1] hover:text-black'
+                  : 'bg-[var(--bg-subtle)] ring-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            {savingSlide ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            ) : savedSlideFeedback ? (
+              <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+            ) : (
+              <Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+            )}
+            <span className="hidden md:inline">
+              {savedSlideFeedback ? copy.slideSaved : copy.saveSlide}
+            </span>
+          </button>
+
+          {/* Soundtrack Selector */}
           <div
             role="group"
             aria-label="Soundtrack selection"

@@ -76,6 +76,98 @@ test('buildEpisodeChapters respects probed container chapters and auto-tags OP/E
   assert.equal(chapters[2].kind, 'episode');
   assert.equal(chapters[3].kind, 'outro');
   assert.equal(chapters[3].skippable, true);
+  assert.equal(chapters[0].source, 'container');
+});
+
+test('buildEpisodeChapters uses AniSkip v2 segments and never invents a Prologue when OP starts at 0:00 (Teogonia)', () => {
+  const chapters = buildEpisodeChapters(1425, 'pt-BR', {
+    skipSegments: [
+      { skipType: 'op', startSeconds: 0.4, endSeconds: 90.2, skipId: 'teogonia-op' },
+      { skipType: 'ed', startSeconds: 1320, endSeconds: 1410, skipId: 'teogonia-ed' },
+    ],
+  });
+
+  assert.deepEqual(
+    chapters.map((c) => c.kind),
+    ['intro', 'episode', 'outro', 'preview']
+  );
+  assert.equal(chapters[0].startSeconds, 0);
+  assert.equal(chapters[0].endSeconds, 91);
+  assert.equal(chapters[0].skippable, true);
+  assert.equal(chapters[0].source, 'aniskip');
+  assert.equal(getActiveChapter(chapters, 12)?.kind, 'intro');
+  assert.equal(getSkippableChapter(chapters, 12)?.kind, 'intro');
+});
+
+test('buildEpisodeChapters builds skippable Recap + Cold Open + OP from AniSkip and enriches generic MKV chapters', () => {
+  const withRecap = buildEpisodeChapters(1440, 'pt-BR', {
+    skipSegments: [
+      { skipType: 'recap', startSeconds: 20, endSeconds: 75 },
+      { skipType: 'op', startSeconds: 75, endSeconds: 165 },
+    ],
+  });
+  assert.deepEqual(
+    withRecap.map((c) => c.kind),
+    ['cold-open', 'recap', 'intro', 'episode']
+  );
+  assert.equal(withRecap[1].skippable, true);
+
+  const enrichedMkv = buildEpisodeChapters(1420, 'pt-BR', {
+    rawChapters: [
+      { title: 'Chapter 1', startSeconds: 0, endSeconds: 90 },
+      { title: 'Chapter 2', startSeconds: 90, endSeconds: 1320 },
+      { title: 'Chapter 3', startSeconds: 1320, endSeconds: 1410 },
+    ],
+    skipSegments: [
+      { skipType: 'op', startSeconds: 0, endSeconds: 89.5 },
+      { skipType: 'ed', startSeconds: 1320.2, endSeconds: 1410 },
+    ],
+  });
+  assert.equal(enrichedMkv[0].kind, 'intro');
+  assert.equal(enrichedMkv[0].title, 'Abertura (OP)');
+  assert.equal(enrichedMkv[0].skippable, true);
+  assert.equal(enrichedMkv[0].source, 'container');
+  assert.equal(enrichedMkv[2].kind, 'outro');
+  assert.equal(enrichedMkv[2].skippable, true);
+});
+
+test('buildEpisodeChapters NEVER lets a 90s AniSkip OP hijack a 20-minute Episode container chapter (Bakemonogatari Ep 3 BD)', () => {
+  const chapters = buildEpisodeChapters(1558, 'pt-BR', {
+    rawChapters: [
+      { title: 'Prologue', startSeconds: 0, endSeconds: 75 },
+      { title: 'Intro', startSeconds: 75, endSeconds: 110 },
+      { title: 'Episode', startSeconds: 110, endSeconds: 1335 },
+      { title: 'Ending', startSeconds: 1335, endSeconds: 1425 },
+      { title: 'Preview', startSeconds: 1425, endSeconds: 1558 },
+    ],
+    // Real AniSkip v2 payload for Bakemonogatari Ep 3 (5081/3): 81.6s -> 171.6s
+    // Overlaps 61.6s of the 20-minute "Episode" chapter [110..1335]
+    skipSegments: [
+      { skipType: 'op', startSeconds: 81.6, endSeconds: 171.6, skipId: 'bake-ep3-op' },
+    ],
+  });
+
+  const epChapter = chapters.find((c) => c.title === 'Episode');
+  assert.ok(epChapter, 'Episode chapter must exist');
+  assert.equal(epChapter.kind, 'episode');
+  assert.equal(epChapter.skippable, false);
+
+  // At 1:56 (116s) and 10:00 (600s) inside the main episode, Skip Opening MUST NOT appear!
+  assert.equal(getSkippableChapter(chapters, 116), null);
+  assert.equal(getSkippableChapter(chapters, 600), null);
+
+  // Even a mislabeled 20-minute container chapter called "Opening" must never become skippable
+  const brokenMux = buildEpisodeChapters(1500, 'pt-BR', {
+    rawChapters: [
+      { title: 'Opening', startSeconds: 0, endSeconds: 1200 },
+      { title: 'Ending', startSeconds: 1200, endSeconds: 1290 },
+    ],
+  });
+  assert.equal(brokenMux[0].kind, 'episode');
+  assert.equal(brokenMux[0].skippable, false);
+  assert.equal(getSkippableChapter(brokenMux, 300), null);
+  assert.equal(brokenMux[1].kind, 'outro');
+  assert.equal(brokenMux[1].skippable, true);
 });
 
 test('chapter navigation (next, previous with 3.5s AVPlayer rewind rule, and skippable OP/ED)', () => {

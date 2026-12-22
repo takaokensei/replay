@@ -830,7 +830,7 @@ export function ImportExportDialog({
                   ref={fileInputRef}
                   id="library-import-file-input"
                   type="file"
-                  accept=".json,.csv,application/json,text/csv"
+                  accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/tab-separated-values,text/plain"
                   onChange={(e) =>
                     void handleFileSelected(e.target.files?.[0] ?? null)
                   }
@@ -853,8 +853,8 @@ export function ImportExportDialog({
                     </p>
                     <p className="text-[12px] text-[var(--text-tertiary)]">
                       {isPt
-                        ? 'Compatível com REPLAY, IMDb (CSV), Playnite, Epic/Heroic e planilhas de animes ou jogos'
-                        : 'Supports REPLAY, IMDb (CSV), Playnite, Epic/Heroic, and anime or game spreadsheets'}
+                        ? 'Compatível com REPLAY, IMDb (CSV), Playnite (JSON/CSV/TSV), Epic/Heroic e planilhas de animes ou jogos'
+                        : 'Supports REPLAY, IMDb (CSV), Playnite (JSON/CSV/TSV), Epic/Heroic, and anime or game spreadsheets'}
                     </p>
                   </div>
                 </button>

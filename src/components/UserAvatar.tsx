@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { UserRound } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '@firebase/auth';
 import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
 import { cn } from '@/src/lib/utils';
 

@@ -5,6 +5,7 @@ export interface HeroBackdropInput {
   isAnime: boolean;
   animeBannerUrl?: string | null;
   animeWallpapers?: Array<{ url: string; aspect?: 'wide' | 'portrait' }> | null;
+  gameWallpapers?: Array<{ url: string; aspect?: 'wide' | 'portrait' }> | null;
   coverUrl?: string | null;
   directSteamAppId?: number | null;
   steamHeroUrl?: string | null;
@@ -36,8 +37,9 @@ function isHttpUrl(url?: string | null): url is string {
 /**
  * Resolves an ordered, deduplicated list of full-bleed hero backdrop candidates
  * for a game or anime detail page. Prioritizes explicit user HD wallpapers,
- * then official widescreen art (AniList banner / Steam library hero), before
- * falling back to screenshots or cover art.
+ * then official widescreen art (AniList banner / Steam library hero / Microsoft
+ * Store SuperHeroArt / curated Wallhaven), before falling back to screenshots
+ * or softened cover art.
  */
 export function resolveHeroBackdropCandidates(
   input: HeroBackdropInput
@@ -71,8 +73,16 @@ export function resolveHeroBackdropCandidates(
     pushUnique(buildSteamHeroUrl(input.directSteamAppId));
   }
   pushUnique(input.steamHeroUrl);
+  for (const wp of input.gameWallpapers ?? []) {
+    if (wp.aspect !== 'portrait') {
+      pushUnique(wp.url);
+    }
+  }
   pushUnique(input.steamFirstScreenshotUrl);
   pushUnique(input.steamBackgroundUrl);
+  if (list.length === 0 && isHttpUrl(input.coverUrl)) {
+    pushUnique(input.coverUrl);
+  }
   return list;
 }
 
@@ -86,7 +96,6 @@ export function isWideHeroBackdrop(params: {
   selectedWallpaperUrl?: string | null;
   coverUrl?: string | null;
 }): boolean {
-  if (!params.isAnime) return true;
   if (!params.activeHeroUrl) return false;
   if (
     params.selectedWallpaperUrl &&
@@ -94,7 +103,10 @@ export function isWideHeroBackdrop(params: {
   ) {
     return true;
   }
-  return params.activeHeroUrl !== params.coverUrl;
+  if (params.coverUrl && params.activeHeroUrl === params.coverUrl) {
+    return false;
+  }
+  return true;
 }
 
 /**

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { buildDriveThumbUrl, formatVideoTime } from '@/src/lib/player-utils';
+import {
+  buildDriveThumbUrl,
+  formatVideoTime,
+  resolveFreshScrubberFrame,
+} from '@/src/lib/player-utils';
 
 interface CinemaScrubberPreviewProps {
   hoverTime: number | null;
@@ -11,15 +15,19 @@ interface CinemaScrubberPreviewProps {
   hoverChapterTitle?: string | null;
 }
 
+interface DisplayedThumbFrame {
+  bucket: number;
+  src: string;
+}
+
 /**
  * Apple TV+ / Netflix 16:9 Live Video Frame Thumbnail Preview floating above
- * the timeline scrubber. Uses an offscreen `<video>` + `<canvas>` frame sampler
- * for direct/local streams (cached per 2s bucket) and debounced, preloaded
- * server FFmpeg keyframes for Drive transcoded streams.
- *
- * Critically: NEVER displays an empty solid black rectangle while a remote
- * thumbnail is loading or unavailable — falls back cleanly to the sleek Apple
- * TV+ timecode pill until a real decoded frame (`naturalWidth > 0`) is ready.
+ * the timeline scrubber.
+ * - Direct/local streams: offscreen `<video>` + `<canvas>` frame sampler (cached per 2s bucket).
+ * - Drive transcoded/HLS streams: AbortController-backed `fetch()` -> Blob URLs with
+ *   150ms hover debounce so moving the pointer immediately cancels stale server FFmpeg jobs.
+ * - Strict freshness invariant: NEVER stays stuck showing a stale frame from minutes away
+ *   when hovering a new timestamp; shows a subtle 16:9 glass loading skeleton while fetching.
  */
 export function CinemaScrubberPreview({
   hoverTime,
@@ -30,30 +38,48 @@ export function CinemaScrubberPreview({
   playbackMode,
   hoverChapterTitle = null,
 }: CinemaScrubberPreviewProps) {
-  const [displayedSrc, setDisplayedSrc] = useState<string | null>(null);
+  const [displayedFrame, setDisplayedFrame] = useState<DisplayedThumbFrame | null>(null);
+  const [loadingRemoteThumb, setLoadingRemoteThumb] = useState(false);
 
   const offscreenVideoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cacheRef = useRef<Map<number, string>>(new Map());
-  const driveLoadedCacheRef = useRef<Map<number, string>>(new Map());
+  const localCacheRef = useRef<Map<number, string>>(new Map());
+  const driveBlobCacheRef = useRef<Map<number, string>>(new Map());
+  const displayedFrameRef = useRef<DisplayedThumbFrame | null>(null);
   const pendingBucketRef = useRef<number | null>(null);
   const seekingRef = useRef(false);
   const driveRequestIdRef = useRef(0);
 
+  displayedFrameRef.current = displayedFrame;
+
   const canSampleLocal =
     playbackMode === 'direct' && Boolean(directVideoSrc);
+  const canFetchDriveThumbs =
+    playbackMode === 'transcode' && Boolean(driveThumbBaseUrl);
 
-  // Initialize hidden offscreen <video> sampler when source changes
+  const revokeAllDriveBlobs = () => {
+    for (const blobUrl of driveBlobCacheRef.current.values()) {
+      if (blobUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+    driveBlobCacheRef.current.clear();
+  };
+
+  // Initialize hidden offscreen <video> sampler when source changes & revoke old blob URLs
   useEffect(() => {
-    cacheRef.current.clear();
-    driveLoadedCacheRef.current.clear();
-    setDisplayedSrc(null);
+    localCacheRef.current.clear();
+    revokeAllDriveBlobs();
+    setDisplayedFrame(null);
+    setLoadingRemoteThumb(false);
     pendingBucketRef.current = null;
     seekingRef.current = false;
     driveRequestIdRef.current += 1;
 
     if (!canSampleLocal || !directVideoSrc || typeof document === 'undefined') {
-      return;
+      return () => {
+        revokeAllDriveBlobs();
+      };
     }
 
     const v = document.createElement('video');
@@ -81,12 +107,12 @@ export function CinemaScrubberPreview({
           try {
             ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
             const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-            if (cacheRef.current.size >= 60) {
-              const firstKey = cacheRef.current.keys().next().value;
-              if (firstKey !== undefined) cacheRef.current.delete(firstKey);
+            if (localCacheRef.current.size >= 60) {
+              const firstKey = localCacheRef.current.keys().next().value;
+              if (firstKey !== undefined) localCacheRef.current.delete(firstKey);
             }
-            cacheRef.current.set(bucket, dataUrl);
-            setDisplayedSrc(dataUrl);
+            localCacheRef.current.set(bucket, dataUrl);
+            setDisplayedFrame({ bucket, src: dataUrl });
           } catch {
             // Tainted canvas fallback: keep timestamp-only preview cleanly
           }
@@ -99,8 +125,9 @@ export function CinemaScrubberPreview({
       ) {
         const nextBucket = pendingBucketRef.current;
         pendingBucketRef.current = null;
-        if (cacheRef.current.has(nextBucket)) {
-          setDisplayedSrc(cacheRef.current.get(nextBucket) ?? null);
+        const cachedNext = localCacheRef.current.get(nextBucket);
+        if (cachedNext) {
+          setDisplayedFrame({ bucket: nextBucket, src: cachedNext });
         } else {
           seekingRef.current = true;
           v.currentTime = nextBucket;
@@ -116,18 +143,28 @@ export function CinemaScrubberPreview({
       v.removeAttribute('src');
       v.load();
       offscreenVideoRef.current = null;
+      revokeAllDriveBlobs();
     };
   }, [canSampleLocal, directVideoSrc, driveThumbBaseUrl, playbackMode]);
 
   // Sample frame for current hoverTime bucket
   useEffect(() => {
-    if (hoverTime === null || duration <= 0) return;
+    if (hoverTime === null || duration <= 0) {
+      setLoadingRemoteThumb(false);
+      return;
+    }
 
     if (canSampleLocal) {
       const bucket = Math.max(0, Math.floor(hoverTime / 2) * 2);
-      const cached = cacheRef.current.get(bucket);
-      if (cached) {
-        setDisplayedSrc(cached);
+      const fresh = resolveFreshScrubberFrame(
+        bucket,
+        localCacheRef.current,
+        displayedFrameRef.current,
+        2
+      );
+      setDisplayedFrame(fresh);
+
+      if (localCacheRef.current.has(bucket)) {
         return;
       }
 
@@ -147,62 +184,110 @@ export function CinemaScrubberPreview({
       return;
     }
 
-    if (playbackMode === 'transcode' && driveThumbBaseUrl) {
+    if (canFetchDriveThumbs && driveThumbBaseUrl) {
       const bucket = Math.max(0, Math.floor(hoverTime / 4) * 4);
-      const cachedUrl = driveLoadedCacheRef.current.get(bucket);
-      if (cachedUrl) {
-        setDisplayedSrc(cachedUrl);
+      const exactCached = driveBlobCacheRef.current.get(bucket);
+      if (exactCached) {
+        setDisplayedFrame({ bucket, src: exactCached });
+        setLoadingRemoteThumb(false);
         return;
       }
 
-      // Debounce remote FFmpeg keyframe extraction and preload offscreen so we
-      // never show an empty black placeholder box while scrubbing or on error.
+      // Immediately evict any stale frame from a different scene (>4s away) so we NEVER
+      // lie by showing an old scene while hovering a completely different timestamp.
+      const nearby = resolveFreshScrubberFrame(
+        bucket,
+        driveBlobCacheRef.current,
+        displayedFrameRef.current,
+        4
+      );
+      setDisplayedFrame(nearby);
+      setLoadingRemoteThumb(true);
+
       const reqId = ++driveRequestIdRef.current;
+      const controller = new AbortController();
+
+      // Snappy 150ms debounce + real AbortController fetch cancellation so Express
+      // terminates superseded FFmpeg thumb workers immediately on pointer movement.
       const timer = window.setTimeout(() => {
         const thumbUrl = buildDriveThumbUrl(driveThumbBaseUrl, bucket);
-        const probe = new Image();
-        probe.onload = () => {
-          if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
-            if (driveLoadedCacheRef.current.size >= 64) {
-              const oldest = driveLoadedCacheRef.current.keys().next().value;
-              if (oldest !== undefined) driveLoadedCacheRef.current.delete(oldest);
+        void fetch(thumbUrl, { signal: controller.signal })
+          .then(async (res) => {
+            if (!res.ok) return null;
+            const blob = await res.blob();
+            if (!blob || blob.size < 128) return null;
+            return URL.createObjectURL(blob);
+          })
+          .then((objectUrl) => {
+            if (!objectUrl) {
+              if (driveRequestIdRef.current === reqId) {
+                setLoadingRemoteThumb(false);
+              }
+              return;
             }
-            driveLoadedCacheRef.current.set(bucket, thumbUrl);
+            if (controller.signal.aborted) {
+              URL.revokeObjectURL(objectUrl);
+              return;
+            }
+            if (driveBlobCacheRef.current.size >= 80) {
+              const oldest = driveBlobCacheRef.current.keys().next().value;
+              if (oldest !== undefined) {
+                const oldUrl = driveBlobCacheRef.current.get(oldest);
+                if (oldUrl && oldUrl.startsWith('blob:')) {
+                  URL.revokeObjectURL(oldUrl);
+                }
+                driveBlobCacheRef.current.delete(oldest);
+              }
+            }
+            driveBlobCacheRef.current.set(bucket, objectUrl);
             if (driveRequestIdRef.current === reqId) {
-              setDisplayedSrc(thumbUrl);
+              setDisplayedFrame({ bucket, src: objectUrl });
+              setLoadingRemoteThumb(false);
             }
-          }
-        };
-        probe.onerror = () => {
-          // Leave timestamp-only pill cleanly without any black box
-        };
-        probe.src = thumbUrl;
+          })
+          .catch(() => {
+            if (driveRequestIdRef.current === reqId) {
+              setLoadingRemoteThumb(false);
+            }
+          });
       }, 150);
 
       return () => {
         window.clearTimeout(timer);
+        controller.abort();
       };
     }
-  }, [canSampleLocal, driveThumbBaseUrl, duration, hoverTime, playbackMode]);
+  }, [canFetchDriveThumbs, canSampleLocal, driveThumbBaseUrl, duration, hoverTime]);
 
   if (hoverTime === null || duration <= 0) return null;
 
   const clampedLeft = Math.max(8, Math.min(92, hoverPercent));
+  const showCardShell = Boolean(displayedFrame?.src) || (canFetchDriveThumbs && loadingRemoteThumb);
 
   return (
     <div
       style={{ left: `${clampedLeft}%` }}
       data-testid="cinema-scrubber-preview"
+      data-thumb-bucket={displayedFrame ? String(displayedFrame.bucket) : ''}
       className="pointer-events-none absolute bottom-9 z-30 -translate-x-1/2 flex flex-col items-center gap-1.5 transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
     >
-      {displayedSrc && (
+      {showCardShell && (
         <div className="replay-cinema-glass overflow-hidden rounded-[13px] p-1 shadow-[0_14px_38px_rgba(0,0,0,0.68)]">
-          <img
-            src={displayedSrc}
-            alt=""
-            onError={() => setDisplayedSrc(null)}
-            className="block h-[90px] w-[160px] rounded-[9px] object-cover ring-1 ring-inset ring-white/12"
-          />
+          {displayedFrame?.src ? (
+            <img
+              src={displayedFrame.src}
+              alt=""
+              data-testid="cinema-scrubber-preview-img"
+              onError={() => setDisplayedFrame(null)}
+              className="block h-[90px] w-[160px] rounded-[9px] object-cover ring-1 ring-inset ring-white/12"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              data-testid="cinema-scrubber-preview-loading"
+              className="flex h-[90px] w-[160px] items-center justify-center rounded-[9px] bg-white/[0.08] ring-1 ring-inset ring-white/12 animate-pulse"
+            />
+          )}
         </div>
       )}
       <span className="replay-cinema-glass inline-flex max-w-[260px] items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tracking-[0.01em] text-white tabular-nums shadow-[0_6px_18px_rgba(0,0,0,0.45)]">

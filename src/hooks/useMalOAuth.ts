@@ -13,6 +13,7 @@ export interface MalOAuthStatus {
 export interface MalOAuthSyncResult {
   games: GameFormInput[];
   completionDates: Record<string, string>;
+  activityDates: Record<string, string>;
   totalFound: number;
   datedCount: number;
   username: string;
@@ -256,6 +257,10 @@ export function useMalOAuth() {
       completionDates:
         data.completionDates && typeof data.completionDates === 'object'
           ? data.completionDates
+          : {},
+      activityDates:
+        data.activityDates && typeof data.activityDates === 'object'
+          ? data.activityDates
           : {},
       totalFound: typeof data.totalFound === 'number' ? data.totalFound : 0,
       datedCount: typeof data.datedCount === 'number' ? data.datedCount : 0,

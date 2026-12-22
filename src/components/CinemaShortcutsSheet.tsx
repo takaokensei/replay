@@ -57,6 +57,14 @@ export function CinemaShortcutsSheet({
         { keys: ['↑', '↓'], label: t.cinemaPlayer.volumeAria },
         { keys: ['M'], label: `${t.cinemaPlayer.mute} / ${t.cinemaPlayer.unmute}` },
         { keys: ['C'], label: t.cinemaPlayer.subtitles },
+        {
+          keys: ['T'],
+          label: isPt
+            ? 'Tradução simultânea'
+            : isJa
+              ? '同時字幕翻訳'
+              : 'Live subtitle translation',
+        },
         { keys: ['G'], label: isPt ? 'Capítulos' : isJa ? 'チャプター' : 'Chapters' },
         {
           keys: ['Shift', 'B'],
@@ -86,6 +94,7 @@ export function CinemaShortcutsSheet({
         >
           <motion.div
             role="dialog"
+            aria-modal="true"
             aria-label={t.cinemaPlayer.shortcutsTitle}
             initial={
               prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }
@@ -102,7 +111,7 @@ export function CinemaShortcutsSheet({
                 : { duration: 0.18, ease: APPLE_EASE }
             }
             onClick={(e) => e.stopPropagation()}
-            className="replay-cinema-popover w-full max-w-[600px] max-h-[84dvh] overflow-y-auto rounded-[20px] p-5 text-white"
+            className="replay-cinema-popover replay-popover-scroll overscroll-contain w-full max-w-[600px] max-h-[84dvh] overflow-y-auto rounded-[20px] p-5 text-white"
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div className="flex items-center gap-2.5">

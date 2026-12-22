@@ -19,16 +19,23 @@ import {
 } from '@/src/components/ui/dialog';
 import { useI18n } from '@/src/hooks/useI18n';
 import { buildApiUrl } from '@/src/lib/api';
-import { isSafeMediaDataOrHttpUrl } from '@/src/lib/profiles';
+import {
+  isSafeMediaDataOrHttpUrl,
+  RASTER_IMAGE_FILE_ACCEPT,
+  readRasterImageFileAsDataUrl,
+} from '@/src/lib/profiles';
 import {
   addCustomMediaWallpaper,
   assessWallpaperQuality,
   getCachedAnimeWallpapers,
+  getCachedGameWallpapers,
   getMediaWallpaperRecord,
   mergeMediaWallpapers,
+  normalizeGameWallpaperCacheKey,
   rankAndFilterWallpapers,
   removeCustomMediaWallpaper,
   saveCachedAnimeWallpapers,
+  saveCachedGameWallpapers,
   setSelectedMediaWallpaper,
   type MediaWallpaperItem,
   type MediaWallpaperRecord,
@@ -42,34 +49,12 @@ interface MediaWallpaperGalleryDialogProps {
   mediaTitle: string;
   isAnime: boolean;
   malId?: string | null;
+  steamAppId?: number | null;
   seedWallpapers: MediaWallpaperItem[];
   activeBannerUrl: string | null;
   activeProfileWallpaperUrl?: string | null;
   onSelectedWallpaperChange: (url: string | null) => void;
   onApplyProfileWallpaper?: (url: string) => void;
-}
-
-function readImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('invalid_type'));
-      return;
-    }
-    if (file.size > 1_800_000) {
-      reject(new Error('too_large'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('read_failed'));
-      }
-    };
-    reader.onerror = () => reject(new Error('read_failed'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export function MediaWallpaperGalleryDialog({
@@ -79,6 +64,7 @@ export function MediaWallpaperGalleryDialog({
   mediaTitle,
   isAnime,
   malId,
+  steamAppId = null,
   seedWallpapers,
   activeBannerUrl,
   activeProfileWallpaperUrl,
@@ -87,11 +73,21 @@ export function MediaWallpaperGalleryDialog({
 }: MediaWallpaperGalleryDialogProps) {
   const { locale } = useI18n();
   const isPt = locale === 'pt-BR';
+  const gameCacheKey = useMemo(
+    () =>
+      !isAnime ? normalizeGameWallpaperCacheKey(mediaTitle, steamAppId) : null,
+    [isAnime, mediaTitle, steamAppId]
+  );
   const [record, setRecord] = useState<MediaWallpaperRecord | null>(() =>
     getMediaWallpaperRecord(mediaKey)
   );
   const [remoteWallpapers, setRemoteWallpapers] = useState<MediaWallpaperItem[]>(
-    () => (isAnime && malId ? getCachedAnimeWallpapers(malId) ?? [] : [])
+    () =>
+      isAnime && malId
+        ? getCachedAnimeWallpapers(malId) ?? []
+        : !isAnime && gameCacheKey
+          ? getCachedGameWallpapers(gameCacheKey) ?? []
+          : []
   );
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [customUrlDraft, setCustomUrlDraft] = useState('');
@@ -108,21 +104,82 @@ export function MediaWallpaperGalleryDialog({
     setRecord(getMediaWallpaperRecord(mediaKey));
     setErrorMessage(null);
     setAppliedProfileUrl(null);
+    setBrokenUrls({});
   }, [open, mediaKey]);
 
   useEffect(() => {
-    if (!open || !isAnime || !malId) return;
-    const cached = getCachedAnimeWallpapers(malId);
-    if (cached && cached.length > 0) {
-      setRemoteWallpapers(cached);
+    if (!open) return;
+
+    if (isAnime) {
+      if (!malId) {
+        setRemoteWallpapers([]);
+        setLoadingRemote(false);
+        return;
+      }
+      const cached = getCachedAnimeWallpapers(malId);
+      if (cached && cached.length > 0) {
+        setRemoteWallpapers(cached);
+        setLoadingRemote(false);
+        return;
+      }
+
+      let cancelled = false;
+      setRemoteWallpapers([]);
+      setLoadingRemote(true);
+      void (async () => {
+        try {
+          const res = await fetch(buildApiUrl(`/api/anime/wallpapers/${malId}`));
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            wallpapers?: MediaWallpaperItem[];
+          };
+          if (!cancelled && Array.isArray(data.wallpapers)) {
+            const decorated = data.wallpapers.map((item) => ({
+              ...item,
+              mediaTitle,
+            }));
+            saveCachedAnimeWallpapers(malId, decorated);
+            setRemoteWallpapers(decorated);
+          }
+        } catch {
+          // Silent graceful degradation
+        } finally {
+          if (!cancelled) setLoadingRemote(false);
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Games: fetch multi-source HD wallpapers (Steam + Wikidata + Microsoft Store + GOG + Wallhaven)
+    if (!mediaTitle.trim() && !steamAppId) {
+      setRemoteWallpapers([]);
+      setLoadingRemote(false);
+      return;
+    }
+
+    const cachedGame = gameCacheKey
+      ? getCachedGameWallpapers(gameCacheKey)
+      : null;
+    if (cachedGame && cachedGame.length > 0) {
+      setRemoteWallpapers(cachedGame);
+      setLoadingRemote(false);
       return;
     }
 
     let cancelled = false;
+    setRemoteWallpapers([]);
     setLoadingRemote(true);
     void (async () => {
       try {
-        const res = await fetch(buildApiUrl(`/api/anime/wallpapers/${malId}`));
+        const params = new URLSearchParams();
+        if (mediaTitle.trim()) params.set('title', mediaTitle.trim());
+        if (steamAppId && steamAppId > 0) params.set('appId', String(steamAppId));
+        const res = await fetch(
+          buildApiUrl(`/api/catalog/wallpapers?${params.toString()}`)
+        );
         if (!res.ok) return;
         const data = (await res.json()) as {
           wallpapers?: MediaWallpaperItem[];
@@ -132,7 +189,9 @@ export function MediaWallpaperGalleryDialog({
             ...item,
             mediaTitle,
           }));
-          saveCachedAnimeWallpapers(malId, decorated);
+          if (gameCacheKey && decorated.length > 0) {
+            saveCachedGameWallpapers(gameCacheKey, decorated);
+          }
           setRemoteWallpapers(decorated);
         }
       } catch {
@@ -145,7 +204,7 @@ export function MediaWallpaperGalleryDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, isAnime, malId, mediaTitle]);
+  }, [open, isAnime, malId, mediaTitle, steamAppId, gameCacheKey]);
 
   const galleryItems = useMemo(() => {
     const merged = mergeMediaWallpapers([
@@ -214,7 +273,7 @@ export function MediaWallpaperGalleryDialog({
     if (!file) return;
     setErrorMessage(null);
     try {
-      const dataUrl = await readImageAsDataUrl(file);
+      const dataUrl = await readRasterImageFileAsDataUrl(file);
       const next = addCustomMediaWallpaper({
         mediaKey,
         mediaTitle,
@@ -319,7 +378,7 @@ export function MediaWallpaperGalleryDialog({
           <input
             ref={uploadInputRef}
             type="file"
-            accept="image/*"
+            accept={RASTER_IMAGE_FILE_ACCEPT}
             onChange={(e) => void handleUploadFile(e.target.files?.[0] ?? null)}
             className="sr-only"
           />

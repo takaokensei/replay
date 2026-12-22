@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  ArrowUp,
   ArrowUpRight,
   Check,
   ChevronRight,
   EyeOff,
   Globe,
+  History,
   Loader2,
   Plus,
   RefreshCw,
@@ -27,11 +29,17 @@ import { ANIME_GENRES, type GameItem, type GameFormInput } from '@/src/lib/games
 import { APPLE_EASE } from '@/src/lib/motion';
 import type { UserTasteProfileSeed } from '@/src/lib/onboarding';
 import {
+  CURATOR_SYNC_HYDRATED_EVENT,
   buildHardExclusionIndex,
   buildHierarchicalTasteProfile,
+  deriveCuratorIdentity,
+  extractHistoryCooldownIds,
   loadConciergeFeedback,
+  loadCuratorHistory,
   saveConciergeFeedback,
+  saveCuratorHistory,
   type ConciergeFeedbackItem,
+  type CuratorHistoryEntry,
   type CuratorQuickFilterId,
   type RecommendationMoodId,
   type VerifiedRecommendationCard,
@@ -58,6 +66,9 @@ interface ConciergeDiagnostics {
 interface ConciergeResponsePayload {
   summary?: string;
   recommendations?: VerifiedRecommendationCard[];
+  curatorSessionId?: string | null;
+  conversationTurn?: number;
+  statefulMemoryUsed?: boolean;
   diagnostics?: ConciergeDiagnostics;
   groundingSources?: Array<{ title: string; uri: string }>;
   error?: string;
@@ -79,6 +90,9 @@ interface CuratorSessionSnapshot {
   diagnostics: ConciergeDiagnostics | null;
   groundingSources: Array<{ title: string; uri: string }>;
   sessionSeenIds: number[];
+  curatorSessionId: string | null;
+  conversationTurn: number;
+  refinementTrail: string[];
 }
 
 const CURATOR_SESSION_CACHE = new Map<string, CuratorSessionSnapshot>();
@@ -132,7 +146,7 @@ export function RecommendationConciergeDialog({
     initialSession?.quickFilters ?? []
   );
   const [includeWebSearch, setIncludeWebSearch] = useState(
-    initialSession?.includeWebSearch ?? false
+    initialSession?.includeWebSearch ?? true
   );
   const [loading, setLoading] = useState(false);
   const [loadingStageIndex, setLoadingStageIndex] = useState(0);
@@ -150,36 +164,70 @@ export function RecommendationConciergeDialog({
   const [sessionSeenIds, setSessionSeenIds] = useState<number[]>(
     initialSession?.sessionSeenIds ?? []
   );
+  const [curatorSessionId, setCuratorSessionId] = useState<string | null>(
+    initialSession?.curatorSessionId ?? null
+  );
+  const [conversationTurn, setConversationTurn] = useState<number>(
+    initialSession?.conversationTurn ?? 0
+  );
+  const [refinementTrail, setRefinementTrail] = useState<string[]>(
+    initialSession?.refinementTrail ?? []
+  );
+  const [refinementInput, setRefinementInput] = useState('');
   const [addedIds, setAddedIds] = useState<Record<number, boolean>>({});
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [lastDismissed, setLastDismissed] = useState<LastDismissedState | null>(null);
   const [showFeedbackManager, setShowFeedbackManager] = useState(false);
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [explorationOffset, setExplorationOffset] = useState(0);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [feedback, setFeedback] = useState<ConciergeFeedbackItem[]>(() =>
     loadConciergeFeedback(profileId)
   );
+  const [history, setHistory] = useState<CuratorHistoryEntry[]>(() =>
+    loadCuratorHistory(profileId)
+  );
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const refinementInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Sync profile-specific feedback & cached session on profile switch
+  // Sync profile-specific feedback, saved history & cached session on profile switch
   useEffect(() => {
     setFeedback(loadConciergeFeedback(profileId));
+    setHistory(loadCuratorHistory(profileId));
     const cached = CURATOR_SESSION_CACHE.get(profileId);
     setMood(cached?.mood ?? 'dna_hidden_gems');
     setPrompt(cached?.prompt ?? '');
     setQuickFilters(cached?.quickFilters ?? []);
-    setIncludeWebSearch(cached?.includeWebSearch ?? false);
+    setIncludeWebSearch(cached?.includeWebSearch ?? true);
     setSummary(cached?.summary ?? '');
     setCards(cached?.cards ?? []);
     setDiagnostics(cached?.diagnostics ?? null);
     setGroundingSources(cached?.groundingSources ?? []);
     setSessionSeenIds(cached?.sessionSeenIds ?? []);
+    setCuratorSessionId(cached?.curatorSessionId ?? null);
+    setConversationTurn(cached?.conversationTurn ?? 0);
+    setRefinementTrail(cached?.refinementTrail ?? []);
+    setRefinementInput('');
+    setExplorationOffset(0);
     setSelectedCardId(null);
     setLastDismissed(null);
     setShowFeedbackManager(false);
+    setShowHistoryDrawer(false);
     setError(null);
+  }, [profileId]);
+
+  // Refresh local feedback & history when cloud sync hydrates from Firestore
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => {
+      setFeedback(loadConciergeFeedback(profileId));
+      setHistory(loadCuratorHistory(profileId));
+    };
+    window.addEventListener(CURATOR_SYNC_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(CURATOR_SYNC_HYDRATED_EVENT, onHydrated);
   }, [profileId]);
 
   // Persist session snapshot in memory while dialog is mounted
@@ -194,9 +242,14 @@ export function RecommendationConciergeDialog({
       diagnostics,
       groundingSources,
       sessionSeenIds,
+      curatorSessionId,
+      conversationTurn,
+      refinementTrail,
     });
   }, [
     cards,
+    conversationTurn,
+    curatorSessionId,
     diagnostics,
     groundingSources,
     includeWebSearch,
@@ -204,16 +257,20 @@ export function RecommendationConciergeDialog({
     profileId,
     prompt,
     quickFilters,
+    refinementTrail,
     sessionSeenIds,
     summary,
   ]);
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setFeedback(loadConciergeFeedback(profileId));
+      setHistory(loadCuratorHistory(profileId));
+    } else {
       setSelectedCardId(null);
       setShowFeedbackManager(false);
     }
-  }, [open]);
+  }, [open, profileId]);
 
   // Abort any in-flight request on unmount
   useEffect(() => {
@@ -275,6 +332,11 @@ export function RecommendationConciergeDialog({
     [library, onboardingTaste, feedback]
   );
 
+  const curatorIdentity = useMemo(
+    () => deriveCuratorIdentity(tasteProfile, locale),
+    [tasteProfile, locale]
+  );
+
   const copy = useMemo(() => {
     const topFavoriteTitle = tasteProfile.enduringDna.topFavorites[0]?.title;
 
@@ -306,6 +368,7 @@ export function RecommendationConciergeDialog({
         webToggle: 'Web search',
         moods: [
           { id: 'dna_hidden_gems' as const, label: 'DNA Gems' },
+          { id: 'free_search' as const, label: 'Free Search' },
           { id: 'fresh_contrast' as const, label: 'New Horizons' },
           { id: 'short_complete' as const, label: 'Short' },
           { id: 'recent_seasonal' as const, label: 'Recent' },
@@ -392,6 +455,7 @@ export function RecommendationConciergeDialog({
         webToggle: 'Web 検索',
         moods: [
           { id: 'dna_hidden_gems' as const, label: '隠れた名作' },
+          { id: 'free_search' as const, label: 'フリー検索' },
           { id: 'fresh_contrast' as const, label: '新しい切り口' },
           { id: 'short_complete' as const, label: '短期完結' },
           { id: 'recent_seasonal' as const, label: '最新作' },
@@ -477,6 +541,7 @@ export function RecommendationConciergeDialog({
       webToggle: 'Busca web',
       moods: [
         { id: 'dna_hidden_gems' as const, label: 'Joias do DNA' },
+        { id: 'free_search' as const, label: 'Busca livre' },
         { id: 'fresh_contrast' as const, label: 'Fora da bolha' },
         { id: 'short_complete' as const, label: 'Curtos' },
         { id: 'recent_seasonal' as const, label: 'Recentes' },
@@ -542,21 +607,36 @@ export function RecommendationConciergeDialog({
       prompt?: string;
       quickFilters?: CuratorQuickFilterId[];
       freshBatch?: boolean;
+      refinementInstruction?: string;
+      resetSession?: boolean;
     }) => {
       const effectiveMood = options?.mood ?? mood;
       const effectivePrompt = (options?.prompt ?? prompt).trim();
       const effectiveFilters = options?.quickFilters ?? quickFilters;
+      const effectiveRefinement = (options?.refinementInstruction ?? '').trim();
+      const isFollowUp = Boolean(effectiveRefinement) || Boolean(options?.freshBatch);
+      const shouldResetSession =
+        Boolean(options?.resetSession) || (!isFollowUp && Boolean(options?.prompt !== undefined || !effectiveRefinement));
+      const activeSessionIdToSend = shouldResetSession ? null : curatorSessionId;
+      const previousCardTitles = isFollowUp
+        ? cards.map((c) => c.title).slice(0, 7)
+        : [];
 
-      let effectiveSessionExcluded: number[];
-      if (options?.freshBatch) {
-        const merged = Array.from(
-          new Set([...sessionSeenIds, ...cards.map((c) => c.anilistId)])
-        ).slice(-120);
-        effectiveSessionExcluded = merged;
-        setSessionSeenIds(merged);
-      } else {
-        effectiveSessionExcluded = [];
-        setSessionSeenIds([]);
+      // Never wipe anti-repeat memory across queries: combine sessionSeenIds + persistent history cooldown
+      const mergedSessionSeen = Array.from(
+        new Set([...sessionSeenIds, ...cards.map((c) => c.anilistId)])
+      ).slice(-160);
+      if (mergedSessionSeen.length !== sessionSeenIds.length) {
+        setSessionSeenIds(mergedSessionSeen);
+      }
+
+      const historyCooldownIds = extractHistoryCooldownIds(history, 280);
+      const nextOffset =
+        options?.freshBatch || effectiveRefinement
+          ? (explorationOffset + 1) % 10
+          : explorationOffset;
+      if (options?.freshBatch || effectiveRefinement) {
+        setExplorationOffset(nextOffset);
       }
 
       abortControllerRef.current?.abort();
@@ -569,12 +649,16 @@ export function RecommendationConciergeDialog({
       setSelectedCardId(null);
       setLastDismissed(null);
       setShowFeedbackManager(false);
+      setShowHistoryDrawer(false);
+      if (effectiveRefinement) {
+        setRefinementInput('');
+      }
 
       try {
         const seedMalIds = tasteProfile.enduringDna.topFavorites
           .map((item) => item.malId)
           .filter((id): id is number => typeof id === 'number' && id > 0)
-          .slice(0, 14);
+          .slice(0, 20);
 
         const res = await fetch(buildApiUrl('/api/recommendations/query'), {
           method: 'POST',
@@ -588,7 +672,13 @@ export function RecommendationConciergeDialog({
             includeWebSearch: includeWebSearch || effectiveMood === 'recent_seasonal',
             excludedMalIds: [...exclusionIndex.malIds],
             excludedAnilistIds: [...exclusionIndex.anilistIds],
-            sessionExcludedAnilistIds: effectiveSessionExcluded,
+            sessionExcludedAnilistIds: mergedSessionSeen,
+            historyExcludedAnilistIds: historyCooldownIds,
+            explorationOffset: nextOffset,
+            curatorIdentityName: curatorIdentity.name,
+            ...(activeSessionIdToSend ? { curatorSessionId: activeSessionIdToSend } : {}),
+            ...(effectiveRefinement ? { refinementInstruction: effectiveRefinement } : {}),
+            ...(previousCardTitles.length > 0 ? { previousCardTitles } : {}),
             excludedTitles: library
               .filter((g) => g.mediaType === 'anime')
               .map((g) => g.title)
@@ -612,17 +702,61 @@ export function RecommendationConciergeDialog({
         }
 
         const nextCards = payload.recommendations ?? [];
-        setSummary(payload.summary ?? '');
+        const nextSummary = payload.summary ?? '';
+        const nextDiagnostics = payload.diagnostics ?? null;
+        const nextSources = payload.groundingSources ?? [];
+
+        setSummary(nextSummary);
         setCards(nextCards);
-        setDiagnostics(payload.diagnostics ?? null);
-        setGroundingSources(payload.groundingSources ?? []);
+        setDiagnostics(nextDiagnostics);
+        setGroundingSources(nextSources);
+        setCuratorSessionId(payload.curatorSessionId ?? null);
+        setConversationTurn(
+          typeof payload.conversationTurn === 'number' && payload.conversationTurn > 0
+            ? payload.conversationTurn
+            : 1
+        );
+        if (effectiveRefinement) {
+          setRefinementTrail((prev) => [...prev.slice(-2), effectiveRefinement]);
+        } else if (shouldResetSession) {
+          setRefinementTrail([]);
+        }
+
+        if (nextCards.length > 0) {
+          const historyLabel = effectiveRefinement
+            ? effectivePrompt
+              ? `${effectivePrompt} · ${effectiveRefinement}`
+              : effectiveRefinement
+            : effectivePrompt;
+          const entry: CuratorHistoryEntry = {
+            id: `cur-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            createdAt: new Date().toISOString(),
+            mood: effectiveMood,
+            prompt: historyLabel,
+            quickFilters: effectiveFilters,
+            summary: nextSummary,
+            recommendations: nextCards,
+            diagnostics: nextDiagnostics,
+            groundingSources: nextSources,
+          };
+          setHistory((prev) => {
+            const sig = nextCards.map((c) => c.anilistId).join(',');
+            const deduped = prev.filter(
+              (item) => item.recommendations.map((c) => c.anilistId).join(',') !== sig
+            );
+            const updated = [entry, ...deduped].slice(0, 24);
+            saveCuratorHistory(profileId, updated);
+            return updated;
+          });
+        }
+
         scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(
           locale === 'en'
-            ? 'Network error contacting the AI Curator.'
-            : 'Erro de conexão com a Curadoria IA.'
+            ? 'Network error contacting the curator.'
+            : 'Erro de conexão com a curadoria.'
         );
       } finally {
         if (abortControllerRef.current === controller) {
@@ -632,12 +766,17 @@ export function RecommendationConciergeDialog({
     },
     [
       cards,
+      curatorIdentity.name,
+      curatorSessionId,
       exclusionIndex,
+      explorationOffset,
       feedback,
+      history,
       includeWebSearch,
       library,
       locale,
       mood,
+      profileId,
       prompt,
       quickFilters,
       sessionSeenIds,
@@ -645,17 +784,65 @@ export function RecommendationConciergeDialog({
     ]
   );
 
+  const handleResetConversationSession = useCallback(() => {
+    setCuratorSessionId(null);
+    setConversationTurn(0);
+    setRefinementTrail([]);
+    setRefinementInput('');
+    setCards([]);
+    setSummary('');
+    setDiagnostics(null);
+    setGroundingSources([]);
+    setError(null);
+    inputRef.current?.focus();
+  }, []);
+
+  const handleRestoreHistoryEntry = useCallback((entry: CuratorHistoryEntry) => {
+    setMood(entry.mood);
+    setPrompt(entry.prompt);
+    setQuickFilters(entry.quickFilters ?? []);
+    setSummary(entry.summary);
+    setCards(entry.recommendations);
+    setDiagnostics(entry.diagnostics ?? null);
+    setGroundingSources(entry.groundingSources ?? []);
+    setCuratorSessionId(null);
+    setConversationTurn(1);
+    setRefinementTrail([]);
+    setSelectedCardId(null);
+    setShowHistoryDrawer(false);
+    setError(null);
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleDeleteHistoryEntry = useCallback(
+    (entryId: string) => {
+      setHistory((prev) => {
+        const updated = prev.filter((item) => item.id !== entryId);
+        saveCuratorHistory(profileId, updated);
+        if (updated.length === 0) setShowHistoryDrawer(false);
+        return updated;
+      });
+    },
+    [profileId]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    setHistory([]);
+    setSessionSeenIds([]);
+    setExplorationOffset(0);
+    saveCuratorHistory(profileId, []);
+    setShowHistoryDrawer(false);
+  }, [profileId]);
+
   const toggleQuickFilter = useCallback(
     (filterId: CuratorQuickFilterId) => {
-      const nextFilters = quickFilters.includes(filterId)
-        ? quickFilters.filter((f) => f !== filterId)
-        : [...quickFilters, filterId];
-      setQuickFilters(nextFilters);
-      if (cards.length > 0) {
-        void runCuratorQuery({ quickFilters: nextFilters });
-      }
+      setQuickFilters((prev) =>
+        prev.includes(filterId)
+          ? prev.filter((f) => f !== filterId)
+          : [...prev, filterId]
+      );
     },
-    [cards.length, quickFilters, runCuratorQuery]
+    []
   );
 
   const handleFeedback = useCallback(
@@ -726,24 +913,32 @@ export function RecommendationConciergeDialog({
   const handleAddCard = useCallback(
     async (card: VerifiedRecommendationCard) => {
       setAddedIds((prev) => ({ ...prev, [card.anilistId]: true }));
-      await onAddAnimeToLibrary({
-        mediaType: 'anime',
-        title: card.title,
-        developer: card.studios[0] || 'Estúdio independente',
-        platform: 'MyAnimeList',
-        genre: mapAniListGenresToLibraryGenre(card.genres),
-        releaseYear: card.seasonYear ?? new Date().getFullYear(),
-        status: 'wishlist',
-        rating: null,
-        hoursPlayed: 0,
-        isFavorite: false,
-        coverUrl: card.coverUrl || null,
-        summary: card.whyItFits,
-        notes: card.whyItFits,
-        episodesWatched: 0,
-        totalEpisodes: card.episodes ?? null,
-        externalId: card.malId ? `mal:${card.malId}` : `anilist:${card.anilistId}`,
-      });
+      try {
+        await onAddAnimeToLibrary({
+          mediaType: 'anime',
+          title: card.title,
+          developer: card.studios?.[0] || 'Estúdio independente',
+          platform: 'MyAnimeList',
+          genre: mapAniListGenresToLibraryGenre(card.genres ?? []),
+          releaseYear: card.seasonYear ?? new Date().getFullYear(),
+          status: 'wishlist',
+          rating: null,
+          hoursPlayed: 0,
+          isFavorite: false,
+          coverUrl: card.coverUrl || null,
+          summary: card.whyItFits,
+          notes: card.whyItFits,
+          episodesWatched: 0,
+          totalEpisodes: card.episodes ?? null,
+          externalId: card.malId ? `mal:${card.malId}` : `anilist:${card.anilistId}`,
+        });
+      } catch {
+        setAddedIds((prev) => {
+          const next = { ...prev };
+          delete next[card.anilistId];
+          return next;
+        });
+      }
     },
     [onAddAnimeToLibrary]
   );
@@ -767,7 +962,7 @@ export function RecommendationConciergeDialog({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label={copy.title}
+          aria-label={curatorIdentity.name}
           data-testid="ai-curator-dialog"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -834,11 +1029,14 @@ export function RecommendationConciergeDialog({
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
-                      <h2 className="apple-display text-[22px] sm:text-[24px] font-bold tracking-[-0.028em] text-[var(--text-primary)] leading-tight">
-                        {copy.title}
+                      <h2
+                        data-testid="ai-curator-identity-title"
+                        className="apple-display text-[22px] sm:text-[24px] font-bold tracking-[-0.028em] text-[var(--text-primary)] leading-tight"
+                      >
+                        {curatorIdentity.name}
                       </h2>
                       <p className="mt-1 text-[13px] leading-[1.45] text-[var(--text-secondary)] max-w-[66ch]">
-                        {copy.subtitle}
+                        {curatorIdentity.subtitle}
                       </p>
                     </div>
 
@@ -905,12 +1103,12 @@ export function RecommendationConciergeDialog({
                     </button>
                   </form>
 
-                  {/* 5-Mode macOS Segmented Control */}
+                  {/* 6-Mode macOS Segmented Control */}
                   <div className="mt-3">
                     <div
                       role="group"
                       aria-label={copy.moodGroupAria}
-                      className="grid grid-cols-2 sm:grid-cols-5 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]"
+                      className="grid grid-cols-3 sm:grid-cols-6 gap-0.5 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.075] p-[3px]"
                     >
                       {copy.moods.map((item) => {
                         const active = mood === item.id;
@@ -919,15 +1117,10 @@ export function RecommendationConciergeDialog({
                             key={item.id}
                             type="button"
                             aria-pressed={active}
-                            onClick={() => {
-                              setMood(item.id);
-                              if (cards.length > 0 || !prompt.trim()) {
-                                void runCuratorQuery({ mood: item.id, prompt });
-                              }
-                            }}
+                            onClick={() => setMood(item.id)}
                             data-testid={`ai-curator-mood-${item.id}`}
                             className={cn(
-                              'flex h-[28px] items-center justify-center rounded-[7px] px-2.5 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                              'flex h-[28px] items-center justify-center rounded-[7px] px-2 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                               active
                                 ? 'bg-[var(--bg-surface)] dark:bg-[#3a3a3f] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.42),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
                                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1009,33 +1202,78 @@ export function RecommendationConciergeDialog({
                     </button>
                   </div>
 
-                  {/* Quiet Guardrail Status Line + Feedback Adjustments Trigger */}
+                  {/* Quiet Guardrail Status Line + History & Feedback Triggers */}
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
                     <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
                       <ShieldCheck
                         className="h-3.5 w-3.5 text-[var(--accent)] shrink-0"
                         strokeWidth={2}
                       />
-                      <span>{copy.guardrail(tasteProfile.totalAnimeInLibrary)}</span>
+                      <span>
+                        {copy.guardrail(tasteProfile.totalAnimeInLibrary)}
+                        {history.length > 0 && (
+                          <>
+                            {' · '}
+                            {extractHistoryCooldownIds(history).length}{' '}
+                            {locale === 'en'
+                              ? 'in memory'
+                              : locale === 'ja'
+                                ? '履歴記憶'
+                                : 'na memória'}
+                          </>
+                        )}
+                      </span>
                     </span>
 
-                    {feedback.length > 0 && (
-                      <button
-                        type="button"
-                        aria-expanded={showFeedbackManager}
-                        onClick={() => setShowFeedbackManager((prev) => !prev)}
-                        data-testid="ai-curator-adjustments-button"
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
-                          showFeedbackManager
-                            ? 'bg-[var(--bg-active)] text-[var(--accent)]'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                        )}
-                      >
-                        <SlidersHorizontal className="h-3 w-3" strokeWidth={2} />
-                        <span>{copy.adjustmentsBtn(feedback.length)}</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {history.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={showHistoryDrawer}
+                          onClick={() => {
+                            setShowHistoryDrawer((prev) => !prev);
+                            setShowFeedbackManager(false);
+                          }}
+                          data-testid="ai-curator-history-button"
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
+                            showHistoryDrawer
+                              ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          <History className="h-3 w-3" strokeWidth={2} />
+                          <span>
+                            {locale === 'en'
+                              ? `History (${history.length})`
+                              : locale === 'ja'
+                                ? `履歴 (${history.length})`
+                                : `Histórico (${history.length})`}
+                          </span>
+                        </button>
+                      )}
+
+                      {feedback.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={showFeedbackManager}
+                          onClick={() => {
+                            setShowFeedbackManager((prev) => !prev);
+                            setShowHistoryDrawer(false);
+                          }}
+                          data-testid="ai-curator-adjustments-button"
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
+                            showFeedbackManager
+                              ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" strokeWidth={2} />
+                          <span>{copy.adjustmentsBtn(feedback.length)}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </header>
 
@@ -1048,6 +1286,113 @@ export function RecommendationConciergeDialog({
                   }}
                   className="flex-1 overflow-y-auto px-5 py-5 sm:px-7"
                 >
+                  {/* Collapsible Saved Consultation History Drawer */}
+                  <AnimatePresence initial={false}>
+                    {showHistoryDrawer && history.length > 0 && (
+                      <motion.section
+                        aria-label={
+                          locale === 'en'
+                            ? 'Saved consultation history'
+                            : locale === 'ja'
+                              ? '保存された検索履歴'
+                              : 'Histórico de consultas'
+                        }
+                        data-testid="ai-curator-history-panel"
+                        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: APPLE_EASE }}
+                        className="mb-5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-4 py-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+                          <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                            {locale === 'en'
+                              ? 'Saved Consultations'
+                              : locale === 'ja'
+                                ? '保存された履歴'
+                                : 'Consultas salvas'}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={handleClearHistory}
+                            data-testid="ai-curator-clear-history-button"
+                            className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" strokeWidth={2} />
+                            <span>
+                              {locale === 'en'
+                                ? 'Clear history'
+                                : locale === 'ja'
+                                  ? '履歴を消去'
+                                  : 'Limpar histórico'}
+                            </span>
+                          </button>
+                        </div>
+
+                        <ul className="mt-2 divide-y divide-[var(--border-hairline)]/60 max-h-[240px] overflow-y-auto">
+                          {history.map((entry) => {
+                            const moodLabel =
+                              copy.moods.find((m) => m.id === entry.mood)?.label ??
+                              entry.mood;
+                            const dateStr = (() => {
+                              try {
+                                return new Intl.DateTimeFormat(locale, {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                }).format(new Date(entry.createdAt));
+                              } catch {
+                                return '';
+                              }
+                            })();
+                            const previewTitles = entry.recommendations
+                              .slice(0, 3)
+                              .map((r) => r.title)
+                              .join(', ');
+                            return (
+                              <li
+                                key={entry.id}
+                                className="flex items-center justify-between gap-3 py-2 first:pt-1 last:pb-0.5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreHistoryEntry(entry)}
+                                  className="min-w-0 flex-1 text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-[6px]"
+                                >
+                                  <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                                    {entry.prompt || moodLabel}
+                                  </p>
+                                  <p className="truncate text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                                    {dateStr} · {entry.recommendations.length}{' '}
+                                    {locale === 'en'
+                                      ? 'picks'
+                                      : locale === 'ja'
+                                        ? '件'
+                                        : 'títulos'}
+                                    {previewTitles ? ` · ${previewTitles}` : ''}
+                                  </p>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteHistoryEntry(entry.id)}
+                                  aria-label={
+                                    locale === 'en'
+                                      ? 'Remove consultation'
+                                      : 'Remover consulta'
+                                  }
+                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] transition-colors cursor-pointer"
+                                >
+                                  <X className="h-3.5 w-3.5" strokeWidth={2} />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </motion.section>
+                    )}
+                  </AnimatePresence>
+
                   {/* Collapsible Saved Feedback Adjustments Drawer */}
                   <AnimatePresence initial={false}>
                     {showFeedbackManager && feedback.length > 0 && (
@@ -1350,6 +1695,192 @@ export function RecommendationConciergeDialog({
                         </button>
                       </div>
 
+                      {/* Conversational Multi-Turn Refinement Strip (macOS Tahoe Spotlight style) */}
+                      <section
+                        aria-label={
+                          locale === 'en'
+                            ? 'Refine this curation'
+                            : locale === 'ja'
+                              ? 'この提案をさらに調整'
+                              : 'Refinar esta curadoria'
+                        }
+                        data-testid="ai-curator-refinement-bar"
+                        className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3.5 py-3 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--text-tertiary)]">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium text-[var(--text-secondary)] tabular-nums">
+                              {locale === 'en'
+                                ? conversationTurn > 1
+                                  ? `Active session · Turn ${conversationTurn}`
+                                  : 'Follow-up refinement'
+                                : locale === 'ja'
+                                  ? conversationTurn > 1
+                                    ? `対話セッション · ターン ${conversationTurn}`
+                                    : '条件を追加して絞り込む'
+                                  : conversationTurn > 1
+                                    ? `Sessão ativa · Turno ${conversationTurn}`
+                                    : 'Refinar esta seleção'}
+                            </span>
+                            {refinementTrail.length > 0 && (
+                              <span className="truncate text-[var(--text-tertiary)]">
+                                · {refinementTrail[refinementTrail.length - 1]}
+                              </span>
+                            )}
+                          </div>
+
+                          {conversationTurn > 1 && (
+                            <button
+                              type="button"
+                              onClick={handleResetConversationSession}
+                              data-testid="ai-curator-reset-session"
+                              className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                              <span>
+                                {locale === 'en'
+                                  ? 'New session'
+                                  : locale === 'ja'
+                                    ? '新しいセッション'
+                                    : 'Nova sessão'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!refinementInput.trim() || loading) return;
+                            void runCuratorQuery({
+                              refinementInstruction: refinementInput.trim(),
+                            });
+                          }}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            ref={refinementInputRef}
+                            type="text"
+                            value={refinementInput}
+                            onChange={(e) => setRefinementInput(e.target.value)}
+                            placeholder={
+                              locale === 'en'
+                                ? 'Refine these picks (e.g., shorter under 12 eps, darker tone, closer to #1)…'
+                                : locale === 'ja'
+                                  ? 'さらに調整（例：12話以内で短め、もう少しシリアス、1位に近い作品）…'
+                                  : 'Peça um ajuste (ex: mais curtos até 12 eps, clima mais sério, parecido com o #1)…'
+                            }
+                            data-testid="ai-curator-refinement-input"
+                            className="h-[34px] flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 px-3.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20 focus:outline-none transition-[border-color,box-shadow] duration-150"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!refinementInput.trim() || loading}
+                            aria-label={
+                              locale === 'en'
+                                ? 'Apply refinement'
+                                : locale === 'ja'
+                                  ? '調整を適用'
+                                  : 'Aplicar refinamento'
+                            }
+                            data-testid="ai-curator-refinement-submit"
+                            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white disabled:opacity-40 hover:opacity-95 active:scale-[0.96] transition-[opacity,transform] duration-150 cursor-pointer disabled:cursor-default"
+                          >
+                            <ArrowUp className="h-4 w-4" strokeWidth={2.3} />
+                          </button>
+                        </form>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(locale === 'en'
+                            ? [
+                                {
+                                  label: 'Shorter (≤ 12 eps)',
+                                  instruction: 'Keep only short series with up to 12 episodes',
+                                },
+                                {
+                                  label: 'Darker tone',
+                                  instruction: 'Shift toward a more serious, mature, atmospheric tone',
+                                },
+                                ...(spotlightCard
+                                  ? [
+                                      {
+                                        label: `Closer to #1`,
+                                        instruction: `Find more unseen anime closely similar to ${spotlightCard.title}`,
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  label: 'Films only',
+                                  instruction: 'Switch to standalone acclaimed anime films only',
+                                },
+                              ]
+                            : locale === 'ja'
+                              ? [
+                                  {
+                                    label: '12話以内',
+                                    instruction: '12話以内で完結する短編のみに絞って',
+                                  },
+                                  {
+                                    label: 'よりシリアスに',
+                                    instruction: 'もっと落ち着いた大人向けのシリアスな雰囲気にして',
+                                  },
+                                  ...(spotlightCard
+                                    ? [
+                                        {
+                                          label: '1位に近く',
+                                          instruction: `${spotlightCard.title}に近い雰囲気の未視聴作をもっと提案して`,
+                                        },
+                                      ]
+                                    : []),
+                                  {
+                                    label: '劇場版のみ',
+                                    instruction: '単発で完結する評価の高い劇場版アニメのみにして',
+                                  },
+                                ]
+                              : [
+                                  {
+                                    label: 'Mais curtos (≤ 12 eps)',
+                                    instruction: 'Troque por animes curtos fechados em até 12 episódios',
+                                  },
+                                  {
+                                    label: 'Clima mais sério',
+                                    instruction: 'Deixe a seleção mais madura, séria e atmosférica',
+                                  },
+                                  ...(spotlightCard
+                                    ? [
+                                        {
+                                          label: 'Mais parecido com o #1',
+                                          instruction: `Traga mais opções inéditas bem parecidas com ${spotlightCard.title}`,
+                                        },
+                                      ]
+                                    : []),
+                                  {
+                                    label: 'Só filmes fechados',
+                                    instruction: 'Mude para apenas filmes de animação aclamados e fechados',
+                                  },
+                                ]
+                          ).map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              disabled={loading}
+                              onClick={() =>
+                                void runCuratorQuery({
+                                  refinementInstruction: chip.instruction,
+                                })
+                              }
+                              className="inline-flex h-[26px] items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/75 px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.98] transition-[border-color,background-color,color,transform] duration-150 cursor-pointer disabled:opacity-50"
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+
                       {/* #1 Top Match Editorial Spotlight */}
                       {spotlightCard && (() => {
                         const isAdded = Boolean(addedIds[spotlightCard.anilistId]);
@@ -1358,11 +1889,11 @@ export function RecommendationConciergeDialog({
                           spotlightCard.episodes
                             ? `${spotlightCard.episodes} ep`
                             : formatFormatLabel(spotlightCard.format, locale),
-                          spotlightCard.studios[0],
+                          spotlightCard.studios?.[0],
                           spotlightCard.averageScore
                             ? `${(spotlightCard.averageScore / 10).toFixed(1)}★`
                             : null,
-                          ...spotlightCard.genres.slice(0, 2).map((g) => translateGenre(g)),
+                          ...(spotlightCard.genres ?? []).slice(0, 2).map((g) => translateGenre(g)),
                         ].filter(Boolean);
 
                         return (
@@ -1396,7 +1927,7 @@ export function RecommendationConciergeDialog({
                               <GameCover
                                 coverUrl={spotlightCard.coverUrl}
                                 title={spotlightCard.title}
-                                developer={spotlightCard.studios[0] || ''}
+                                developer={spotlightCard.studios?.[0] || ''}
                                 releaseYear={
                                   spotlightCard.seasonYear ?? new Date().getFullYear()
                                 }
@@ -1437,7 +1968,7 @@ export function RecommendationConciergeDialog({
                                   {spotlightCard.whyItFits}
                                 </p>
 
-                                {spotlightCard.connectedTo.length > 0 && (
+                                {(spotlightCard.connectedTo?.length ?? 0) > 0 && (
                                   <p className="pt-0.5 truncate text-[12px] text-[var(--text-tertiary)]">
                                     {copy.connectedLabel}:{' '}
                                     <span className="font-medium text-[var(--text-secondary)]">
@@ -1534,7 +2065,7 @@ export function RecommendationConciergeDialog({
                                 card.episodes
                                   ? `${card.episodes} ep`
                                   : formatFormatLabel(card.format, locale),
-                                card.studios[0],
+                                card.studios?.[0],
                                 card.averageScore
                                   ? `${(card.averageScore / 10).toFixed(1)}★`
                                   : null,
@@ -1582,7 +2113,7 @@ export function RecommendationConciergeDialog({
                                     <GameCover
                                       coverUrl={card.coverUrl}
                                       title={card.title}
-                                      developer={card.studios[0] || ''}
+                                      developer={card.studios?.[0] || ''}
                                       releaseYear={card.seasonYear ?? new Date().getFullYear()}
                                       compact
                                       className="h-full w-full rounded-[12px]"
@@ -1621,7 +2152,7 @@ export function RecommendationConciergeDialog({
                                       </p>
 
                                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                                        {card.connectedTo.length > 0 ? (
+                                        {(card.connectedTo?.length ?? 0) > 0 ? (
                                           <p className="truncate text-[11.5px] text-[var(--text-tertiary)]">
                                             {copy.connectedLabel}: {card.connectedTo.join(', ')}
                                           </p>

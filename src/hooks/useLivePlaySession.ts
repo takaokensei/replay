@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   getItemMediaType,
   type GameFormInput,
@@ -7,9 +7,11 @@ import {
 import {
   buildLoggedGameSession,
   getElapsedSessionMs,
+  isLiveSessionForProfile,
   isSessionRunning,
   loadLivePlaySession,
   pausePlaySession,
+  resolveLiveSessionTarget,
   resumePlaySession,
   saveLivePlaySession,
   startPlaySession,
@@ -28,7 +30,8 @@ interface UseLivePlaySessionOptions {
 
 /**
  * Isolated controller hook for the floating Live Play Session timer.
- * Uses O(1) lookup by game ID and keeps session lifecycle state decoupled from the main shell.
+ * Uses O(1) lookup by game ID, scopes visibility/mutations to the active profile,
+ * and guards session completion against double-submits and persistence failures.
  */
 export function useLivePlaySession({
   activeProfileId,
@@ -39,9 +42,14 @@ export function useLivePlaySession({
   showToast,
   dismissToast,
 }: UseLivePlaySessionOptions) {
-  const [liveSession, setLiveSession] = useState<LivePlaySession | null>(() =>
+  const [storedSession, setStoredSession] = useState<LivePlaySession | null>(() =>
     loadLivePlaySession()
   );
+  const finishingRef = useRef(false);
+
+  const liveSession = isLiveSessionForProfile(storedSession, activeProfileId)
+    ? storedSession
+    : null;
 
   const handleStartPlaySession = useCallback(
     (game: GameItem) => {
@@ -49,13 +57,13 @@ export function useLivePlaySession({
       if (liveSession && liveSession.gameId === game.id) {
         if (!isSessionRunning(liveSession)) {
           const resumed = resumePlaySession(liveSession);
-          setLiveSession(resumed);
+          setStoredSession(resumed);
           saveLivePlaySession(resumed);
         }
         return;
       }
       const started = startPlaySession(game, activeProfileId);
-      setLiveSession(started);
+      setStoredSession(started);
       saveLivePlaySession(started);
       dismissToast();
     },
@@ -63,27 +71,44 @@ export function useLivePlaySession({
   );
 
   const handleToggleLiveSessionPause = useCallback(() => {
-    setLiveSession((prev) => {
-      if (!prev) return null;
+    setStoredSession((prev) => {
+      if (!isLiveSessionForProfile(prev, activeProfileId)) return prev;
       const next = isSessionRunning(prev)
         ? pausePlaySession(prev)
         : resumePlaySession(prev);
       saveLivePlaySession(next);
       return next;
     });
-  }, []);
+  }, [activeProfileId]);
 
   const handleDiscardLiveSession = useCallback(() => {
-    setLiveSession(null);
+    if (!isLiveSessionForProfile(storedSession, activeProfileId)) return;
+    setStoredSession(null);
     saveLivePlaySession(null);
     showToast(isPt ? 'Sessão descartada.' : 'Play session discarded.');
-  }, [isPt, showToast]);
+  }, [activeProfileId, isPt, showToast, storedSession]);
 
   const handleFinishLiveSession = useCallback(
     async (options: { hours: number; note: string }) => {
-      if (!liveSession) return;
-      const targetGame = allGamesById.get(liveSession.gameId) ?? null;
-      const elapsedMs = getElapsedSessionMs(liveSession);
+      if (finishingRef.current) return;
+      const target = resolveLiveSessionTarget(
+        storedSession,
+        activeProfileId,
+        allGamesById
+      );
+      if (!target.ok) {
+        if (target.reason === 'game-not-found') {
+          showToast(
+            isPt
+              ? 'Não foi possível salvar: este jogo não está mais na biblioteca.'
+              : 'Could not log session: this game is no longer in your library.'
+          );
+        }
+        return;
+      }
+
+      const activeSession = storedSession!;
+      const elapsedMs = getElapsedSessionMs(activeSession);
       const { session: loggedSession, addedWholeHours } = buildLoggedGameSession({
         elapsedMs,
         overrideHours: options.hours,
@@ -91,22 +116,33 @@ export function useLivePlaySession({
         defaultNote: defaultSessionNote,
       });
 
-      if (targetGame) {
-        const existingSessions = Array.isArray(targetGame.sessions)
-          ? targetGame.sessions
-          : [];
-        const nextTotalHours =
-          addedWholeHours > 0
-            ? Math.min(99999, Math.round(targetGame.hoursPlayed + addedWholeHours))
-            : targetGame.hoursPlayed;
-        await updateGame(targetGame.id, {
+      const existingSessions = Array.isArray(target.game.sessions)
+        ? target.game.sessions
+        : [];
+      const nextTotalHours =
+        addedWholeHours > 0
+          ? Math.min(99999, Math.round(target.game.hoursPlayed + addedWholeHours))
+          : target.game.hoursPlayed;
+
+      finishingRef.current = true;
+      try {
+        await updateGame(target.game.id, {
           sessions: [loggedSession, ...existingSessions],
           hoursPlayed: nextTotalHours,
         });
+      } catch {
+        showToast(
+          isPt
+            ? 'Não foi possível salvar a sessão. Tente novamente.'
+            : 'Failed to save play session. Please try again.'
+        );
+        return;
+      } finally {
+        finishingRef.current = false;
       }
 
-      const loggedTitle = liveSession.gameTitle;
-      setLiveSession(null);
+      const loggedTitle = activeSession.gameTitle;
+      setStoredSession(null);
       saveLivePlaySession(null);
       showToast(
         isPt
@@ -115,11 +151,12 @@ export function useLivePlaySession({
       );
     },
     [
+      activeProfileId,
       allGamesById,
       defaultSessionNote,
       isPt,
-      liveSession,
       showToast,
+      storedSession,
       updateGame,
     ]
   );

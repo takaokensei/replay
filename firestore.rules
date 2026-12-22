@@ -48,6 +48,8 @@ service cloud.firestore {
           'driveLinks',
           'driveIndexByProfile',
           'episodeResumes',
+          'curatorFeedbackByProfile',
+          'curatorHistoryByProfile',
           'createdAt',
           'updatedAt'
         ])
@@ -69,6 +71,8 @@ service cloud.firestore {
         && data.driveIndexByProfile is map
         && data.driveIndexByProfile.size() <= 6
         && (!('episodeResumes' in data) || (data.episodeResumes is map && data.episodeResumes.size() <= 80))
+        && (!('curatorFeedbackByProfile' in data) || (data.curatorFeedbackByProfile is map && data.curatorFeedbackByProfile.size() <= 6))
+        && (!('curatorHistoryByProfile' in data) || (data.curatorHistoryByProfile is map && data.curatorHistoryByProfile.size() <= 6))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -96,6 +100,8 @@ service cloud.firestore {
           'driveLinks',
           'driveIndexByProfile',
           'episodeResumes',
+          'curatorFeedbackByProfile',
+          'curatorHistoryByProfile',
           'updatedAt'
         ]);
 

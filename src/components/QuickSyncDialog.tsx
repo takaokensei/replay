@@ -101,11 +101,20 @@ export function QuickSyncDialog({
               {malOAuth.status.connected ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                      {format(t.quickSync.malConnectedAs, {
-                        username: malOAuth.status.username || 'MyAnimeList',
-                      })}
-                    </p>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                        {format(t.quickSync.malConnectedAs, {
+                          username: malOAuth.status.username || 'MyAnimeList',
+                        })}
+                      </p>
+                      <p className="text-[11.5px] text-[var(--text-tertiary)] truncate">
+                        {locale === 'en'
+                          ? 'Two-way sync active · REPLAY ↔ MAL'
+                          : locale === 'ja'
+                            ? '双方向同期が有効 · REPLAY ↔ MAL'
+                            : 'Sincronização bidirecional ativa · REPLAY ↔ MAL'}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => void malOAuth.disconnect()}

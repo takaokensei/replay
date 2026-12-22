@@ -7,8 +7,10 @@ import {
   convertSrtToWebVtt,
   formatMediaTrackLabel,
   loadEpisodeResume,
+  loadEpisodeSubtitleOffset,
   loadPlayerPreferences,
   saveEpisodeResume,
+  saveEpisodeSubtitleOffset,
   savePlayerPreferences,
   type StorageLike,
 } from './player-prefs.ts';
@@ -131,4 +133,18 @@ test('formatMediaTrackLabel formats language, title, channels, and codec cleanly
     ),
     'Track 3'
   );
+});
+
+test('per-episode subtitle sync offsets persist, round cleanly, and clear at zero', () => {
+  const store = createMemoryStorage();
+  assert.equal(loadEpisodeSubtitleOffset('drive:ep02', store), 0);
+
+  saveEpisodeSubtitleOffset('drive:ep02', 1.37, store, 1000);
+  assert.equal(loadEpisodeSubtitleOffset('drive:ep02', store), 1.35);
+
+  saveEpisodeSubtitleOffset('drive:ep02', -22, store, 2000);
+  assert.equal(loadEpisodeSubtitleOffset('drive:ep02', store), -15);
+
+  saveEpisodeSubtitleOffset('drive:ep02', 0, store, 3000);
+  assert.equal(loadEpisodeSubtitleOffset('drive:ep02', store), 0);
 });

@@ -23,6 +23,9 @@ import {
   isSafeMediaDataOrHttpUrl,
   PROFILE_AVATAR_PRESETS,
   PROFILE_WALLPAPER_PRESETS,
+  RASTER_IMAGE_FILE_ACCEPT,
+  readRasterImageFileAsDataUrl,
+  toSafeCssBackgroundImageUrl,
   type ProfileSurfaceTheme,
   type UserProfile,
 } from '@/src/lib/profiles';
@@ -57,29 +60,6 @@ interface ProfileEditorSheetProps {
   onCancel: () => void;
   onDelete?: () => void;
   onOpenMalSync?: () => void;
-}
-
-function readImageFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Invalid image type'));
-      return;
-    }
-    if (file.size > 1_800_000) {
-      reject(new Error('Image too large'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Failed to read file'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
 }
 
 function getCleanHttpDraft(url: string | null | undefined): string {
@@ -186,7 +166,7 @@ export function ProfileEditorSheet({
   const handleAvatarUpload = async (file: File | null) => {
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file);
+      const dataUrl = await readRasterImageFileAsDataUrl(file);
       setAvatarUrl(dataUrl);
       setAvatarUrlInput('');
       setMediaNotice(null);
@@ -204,7 +184,7 @@ export function ProfileEditorSheet({
   const handleWallpaperUpload = async (file: File | null) => {
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file);
+      const dataUrl = await readRasterImageFileAsDataUrl(file);
       setWallpaperUrl(dataUrl);
       setWallpaperUrlInput('');
       setMediaNotice(null);
@@ -281,14 +261,14 @@ export function ProfileEditorSheet({
       <input
         ref={avatarFileRef}
         type="file"
-        accept="image/*"
+        accept={RASTER_IMAGE_FILE_ACCEPT}
         onChange={(e) => void handleAvatarUpload(e.target.files?.[0] ?? null)}
         className="sr-only"
       />
       <input
         ref={wallpaperFileRef}
         type="file"
-        accept="image/*"
+        accept={RASTER_IMAGE_FILE_ACCEPT}
         onChange={(e) =>
           void handleWallpaperUpload(e.target.files?.[0] ?? null)
         }
@@ -311,9 +291,9 @@ export function ProfileEditorSheet({
             transition={{ duration: 0.28, ease: EASE_OUT }}
             className="absolute inset-0 bg-cover bg-center will-change-[opacity,transform]"
             style={{
-              backgroundImage: wallpaperUrl
-                ? `url("${wallpaperUrl}")`
-                : getWallpaperPresetCss(wallpaperPreset),
+              backgroundImage:
+                toSafeCssBackgroundImageUrl(wallpaperUrl) ??
+                getWallpaperPresetCss(wallpaperPreset),
             }}
           />
         </AnimatePresence>
@@ -497,9 +477,9 @@ export function ProfileEditorSheet({
                     <span
                       className="h-7 w-11 shrink-0 rounded-lg bg-cover bg-center ring-1 ring-[var(--cover-ring)]"
                       style={{
-                        backgroundImage: wallpaperUrl
-                          ? `url("${wallpaperUrl}")`
-                          : getWallpaperPresetCss(wallpaperPreset),
+                        backgroundImage:
+                          toSafeCssBackgroundImageUrl(wallpaperUrl) ??
+                          getWallpaperPresetCss(wallpaperPreset),
                       }}
                     />
                     <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-tertiary)]" />

@@ -61,7 +61,11 @@ export function CinemaChaptersMenu({
         shortcutHint: 'Shift + ← / → alterna capítulos · Shift + B marca cena',
         opBadge: 'OP',
         edBadge: 'ED',
+        recapBadge: 'Resumo',
         customBadge: 'Marcado',
+        sourceMkv: 'MKV',
+        sourceAniSkip: 'AniSkip',
+        sourceEstimated: 'Estimado',
       }
     : isJa
       ? {
@@ -77,7 +81,11 @@ export function CinemaChaptersMenu({
           shortcutHint: 'Shift + ← / → チャプター移動 · Shift + B シーン保存',
           opBadge: 'OP',
           edBadge: 'ED',
+          recapBadge: 'あらすじ',
           customBadge: '保存済み',
+          sourceMkv: 'MKV',
+          sourceAniSkip: 'AniSkip',
+          sourceEstimated: '推定',
         }
       : {
           title: 'Chapters',
@@ -92,8 +100,22 @@ export function CinemaChaptersMenu({
           shortcutHint: 'Shift + ← / → jump chapters · Shift + B mark scene',
           opBadge: 'OP',
           edBadge: 'ED',
+          recapBadge: 'Recap',
           customBadge: 'Saved',
+          sourceMkv: 'MKV',
+          sourceAniSkip: 'AniSkip',
+          sourceEstimated: 'Estimated',
         };
+
+  const primarySource = chapters.find((c) => !c.isCustom)?.source ?? null;
+  const sourceCaption =
+    primarySource === 'container'
+      ? copy.sourceMkv
+      : primarySource === 'aniskip'
+        ? copy.sourceAniSkip
+        : primarySource === 'estimated'
+          ? copy.sourceEstimated
+          : null;
 
   const handleConfirmBookmark = () => {
     onBookmarkCurrentMoment(bookmarkTitle.trim() || undefined);
@@ -130,13 +152,21 @@ export function CinemaChaptersMenu({
 
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
-            <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <p className="text-[13px] font-semibold text-white tracking-[-0.01em]">
                 {copy.title}
               </p>
               <span className="text-[11.5px] font-medium text-white/50 tabular-nums">
                 {chapters.length}
               </span>
+              {sourceCaption && (
+                <span
+                  data-testid="cinema-chapters-source"
+                  className="text-[11px] font-medium text-white/55"
+                >
+                  · {sourceCaption}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -209,7 +239,7 @@ export function CinemaChaptersMenu({
           )}
 
           {/* Chapters List */}
-          <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+          <div className="replay-popover-scroll overscroll-contain flex-1 overflow-y-auto p-1.5 space-y-0.5">
             {chapters.length === 0 ? (
               <div className="px-3 py-6 text-center space-y-1">
                 <p className="text-[12.5px] font-medium text-white/80">
@@ -247,9 +277,11 @@ export function CinemaChaptersMenu({
                     ? copy.opBadge
                     : chapter.kind === 'outro'
                       ? copy.edBadge
-                      : chapter.isCustom
-                        ? copy.customBadge
-                        : null;
+                      : chapter.kind === 'recap'
+                        ? copy.recapBadge
+                        : chapter.isCustom
+                          ? copy.customBadge
+                          : null;
 
                 return (
                   <div

@@ -6,6 +6,7 @@ export type ApiRateLimitTier =
   | 'metadata'
   | 'media_burst'
   | 'media_strict'
+  | 'subtitle_translate'
   | 'import_ai';
 
 export interface RateLimitPolicy {
@@ -38,7 +39,12 @@ export const API_RATE_LIMIT_POLICIES: Record<ApiRateLimitTier, RateLimitPolicy> 
   media_strict: {
     tier: 'media_strict',
     windowMs: 60_000,
-    maxRequests: 36,
+    maxRequests: 72,
+  },
+  subtitle_translate: {
+    tier: 'subtitle_translate',
+    windowMs: 60_000,
+    maxRequests: 90,
   },
   import_ai: {
     tier: 'import_ai',
@@ -62,10 +68,23 @@ export function classifyApiRateLimitTier(
   }
 
   if (
+    cleanPath === '/subtitles/translate' ||
+    cleanPath === '/api/subtitles/translate'
+  ) {
+    return 'subtitle_translate';
+  }
+
+  if (
     cleanPath.startsWith('/import/') ||
     cleanPath.startsWith('/api/import/') ||
     cleanPath.startsWith('/ai/') ||
     cleanPath.startsWith('/api/ai/') ||
+    cleanPath === '/recommendations/query' ||
+    cleanPath === '/api/recommendations/query' ||
+    cleanPath === '/catalog/resolve-covers' ||
+    cleanPath === '/api/catalog/resolve-covers' ||
+    cleanPath === '/mal/favorites' ||
+    cleanPath === '/api/mal/favorites' ||
     cleanPath === '/auth/mal/sync' ||
     cleanPath === '/api/auth/mal/sync' ||
     cleanPath === '/auth/mal/url' ||
@@ -79,8 +98,12 @@ export function classifyApiRateLimitTier(
     cleanPath.startsWith('/api/drive/transcode/') ||
     cleanPath === '/drive/stream-ticket' ||
     cleanPath === '/api/drive/stream-ticket' ||
+    cleanPath === '/drive/subtitle-autosync' ||
+    cleanPath === '/api/drive/subtitle-autosync' ||
     cleanPath.startsWith('/drive/probe/') ||
-    cleanPath.startsWith('/api/drive/probe/')
+    cleanPath.startsWith('/api/drive/probe/') ||
+    cleanPath.startsWith('/drive/subtitle/') ||
+    cleanPath.startsWith('/api/drive/subtitle/')
   ) {
     return 'media_strict';
   }
@@ -134,8 +157,30 @@ export function createRateLimiterStore(options: RateLimiterOptions = {}) {
   const nowFn = options.now ?? (() => Date.now());
   const policies: Record<ApiRateLimitTier, RateLimitPolicy> = {
     ...API_RATE_LIMIT_POLICIES,
-    ...(options.policies ?? {}),
   };
+  if (options.policies) {
+    for (const [tierKey, rawOverride] of Object.entries(options.policies)) {
+      if (!rawOverride) continue;
+      const tier = tierKey as ApiRateLimitTier;
+      const base = API_RATE_LIMIT_POLICIES[tier];
+      if (!base) continue;
+      const safeWindowMs =
+        Number.isFinite(rawOverride.windowMs) && rawOverride.windowMs >= 1000
+          ? Math.floor(rawOverride.windowMs)
+          : base.windowMs;
+      const safeMaxRequests =
+        rawOverride.maxRequests === Number.POSITIVE_INFINITY
+          ? Number.POSITIVE_INFINITY
+          : Number.isFinite(rawOverride.maxRequests)
+            ? Math.max(0, Math.floor(rawOverride.maxRequests))
+            : base.maxRequests;
+      policies[tier] = {
+        tier,
+        windowMs: safeWindowMs,
+        maxRequests: safeMaxRequests,
+      };
+    }
+  }
 
   const buckets = new Map<string, BucketEntry>();
 
@@ -168,6 +213,16 @@ export function createRateLimiterStore(options: RateLimiterOptions = {}) {
         limit: 0,
         remaining: 0,
         resetAfterSeconds: 0,
+      };
+    }
+
+    if (policy.maxRequests <= 0) {
+      return {
+        allowed: false,
+        tier,
+        limit: 0,
+        remaining: 0,
+        resetAfterSeconds: Math.max(1, Math.ceil(policy.windowMs / 1000)),
       };
     }
 

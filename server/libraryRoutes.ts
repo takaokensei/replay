@@ -88,6 +88,172 @@ export function sanitizeIncomingGameBody(
   return { input };
 }
 
+export const MAX_PATCH_FIELD_LENGTHS = {
+  title: 120,
+  developer: 120,
+  platform: 80,
+  genre: 80,
+  accentTone: 32,
+  summary: 2000,
+  notes: 8000,
+  externalId: 80,
+} as const;
+
+export function sanitizeIncomingGamePatch(
+  body: Record<string, unknown>
+): { patch?: Partial<GameFormInput>; error?: string } {
+  const patch: Partial<GameFormInput> = {};
+
+  if (body.title !== undefined) {
+    const title = String(body.title).trim();
+    if (!title || title.length > MAX_PATCH_FIELD_LENGTHS.title) {
+      return { error: 'Título inválido.' };
+    }
+    patch.title = title;
+  }
+
+  if (body.developer !== undefined) {
+    const dev = String(body.developer).trim();
+    if (!dev || dev.length > MAX_PATCH_FIELD_LENGTHS.developer) {
+      return { error: 'Desenvolvedora inválida.' };
+    }
+    patch.developer = dev;
+  }
+
+  if (body.platform !== undefined) {
+    const platform = String(body.platform).trim();
+    if (platform.length > MAX_PATCH_FIELD_LENGTHS.platform) {
+      return { error: 'Plataforma inválida.' };
+    }
+    patch.platform = platform;
+  }
+
+  if (body.genre !== undefined) {
+    const genre = String(body.genre).trim();
+    if (genre.length > MAX_PATCH_FIELD_LENGTHS.genre) {
+      return { error: 'Gênero inválido.' };
+    }
+    patch.genre = genre;
+  }
+
+  if (body.releaseYear !== undefined) {
+    const year = Number(body.releaseYear);
+    if (!Number.isInteger(year) || year < 1970 || year > 2035) {
+      return { error: 'Ano de lançamento inválido.' };
+    }
+    patch.releaseYear = year;
+  }
+
+  if (body.status !== undefined) {
+    const status = String(body.status) as GameStatus;
+    if (!GAME_STATUS_LIST.includes(status)) {
+      return { error: 'Status inválido.' };
+    }
+    patch.status = status;
+  }
+
+  if (body.rating !== undefined) {
+    if (body.rating === null || body.rating === '') {
+      patch.rating = null;
+    } else {
+      const rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        return { error: 'Avaliação deve ser entre 1 e 5.' };
+      }
+      patch.rating = rating;
+    }
+  }
+
+  if (body.hoursPlayed !== undefined) {
+    const hours = Number(body.hoursPlayed);
+    if (!Number.isFinite(hours) || hours < 0 || hours > 99999) {
+      return { error: 'Horas jogadas inválidas.' };
+    }
+    patch.hoursPlayed = Math.round(hours);
+  }
+
+  if (body.isFavorite !== undefined) {
+    patch.isFavorite = Boolean(body.isFavorite);
+  }
+
+  if (body.coverUrl !== undefined) {
+    const coverUrl =
+      body.coverUrl === null || body.coverUrl === ''
+        ? null
+        : String(body.coverUrl).trim();
+    if (!isSafeCoverUrl(coverUrl)) {
+      return { error: 'URL de capa inválida.' };
+    }
+    patch.coverUrl = coverUrl;
+  }
+
+  if (body.accentTone !== undefined) {
+    const tone = String(body.accentTone).trim();
+    if (tone.length > MAX_PATCH_FIELD_LENGTHS.accentTone) {
+      return { error: 'Tom de destaque inválido.' };
+    }
+    patch.accentTone = tone || 'slate';
+  }
+
+  if (body.summary !== undefined) {
+    const summary = String(body.summary);
+    if (summary.length > MAX_PATCH_FIELD_LENGTHS.summary) {
+      return { error: 'Sinopse excede o limite permitido.' };
+    }
+    patch.summary = summary;
+  }
+
+  if (body.notes !== undefined) {
+    const notes = String(body.notes);
+    if (notes.length > MAX_PATCH_FIELD_LENGTHS.notes) {
+      return { error: 'Notas excedem o limite permitido.' };
+    }
+    patch.notes = notes;
+  }
+
+  if (body.sessions !== undefined) {
+    patch.sessions = sanitizeSessions(body.sessions);
+  }
+  if (body.goals !== undefined) {
+    patch.goals = sanitizeGoals(body.goals);
+  }
+  if (body.achievements !== undefined) {
+    patch.achievements = sanitizeAchievements(body.achievements);
+  }
+  if (body.mediaType !== undefined) {
+    patch.mediaType = body.mediaType === 'anime' ? 'anime' : 'game';
+  }
+
+  if (body.episodesWatched !== undefined) {
+    const ep = Number(body.episodesWatched);
+    if (!Number.isFinite(ep) || ep < 0 || ep > 99999) {
+      return { error: 'Número de episódios inválido.' };
+    }
+    patch.episodesWatched = Math.round(ep);
+  }
+
+  if (body.totalEpisodes !== undefined) {
+    if (body.totalEpisodes === null || body.totalEpisodes === '') {
+      patch.totalEpisodes = null;
+    } else {
+      const totalEp = Number(body.totalEpisodes);
+      if (!Number.isFinite(totalEp) || totalEp < 1 || totalEp > 99999) {
+        return { error: 'Total de episódios inválido.' };
+      }
+      patch.totalEpisodes = Math.round(totalEp);
+    }
+  }
+
+  if (body.externalId !== undefined) {
+    patch.externalId =
+      body.externalId === null || body.externalId === ''
+        ? null
+        : String(body.externalId).trim().slice(0, MAX_PATCH_FIELD_LENGTHS.externalId);
+  }
+
+  return { patch };
+}
+
 async function resolveDbUser(req: AuthRequest) {
   if (!req.user?.uid) {
     throw new Error('Usuário não autenticado.');
@@ -232,137 +398,24 @@ export function registerLibraryRoutes(app: Express): void {
         return;
       }
 
-      const body = req.body ?? {};
-      const patch: Partial<GameFormInput> = {};
-
-      if (body.title !== undefined) {
-        const title = String(body.title).trim();
-        if (!title || title.length > 120) {
-          res.status(400).json({ error: 'Título inválido.' });
-          return;
-        }
-        patch.title = title;
-      }
-
-      if (body.developer !== undefined) {
-        const dev = String(body.developer).trim();
-        if (!dev) {
-          res.status(400).json({ error: 'Desenvolvedora inválida.' });
-          return;
-        }
-        patch.developer = dev;
-      }
-
-      if (body.platform !== undefined) patch.platform = String(body.platform);
-      if (body.genre !== undefined) patch.genre = String(body.genre);
-
-      if (body.releaseYear !== undefined) {
-        const year = Number(body.releaseYear);
-        if (!Number.isInteger(year) || year < 1970 || year > 2032) {
-          res.status(400).json({ error: 'Ano de lançamento inválido.' });
-          return;
-        }
-        patch.releaseYear = year;
-      }
-
-      if (body.status !== undefined) {
-        const status = String(body.status) as GameStatus;
-        if (!GAME_STATUS_LIST.includes(status)) {
-          res.status(400).json({ error: 'Status inválido.' });
-          return;
-        }
-        patch.status = status;
-      }
-
-      if (body.rating !== undefined) {
-        if (body.rating === null || body.rating === '') {
-          patch.rating = null;
-        } else {
-          const rating = Number(body.rating);
-          if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-            res.status(400).json({ error: 'Avaliação deve ser entre 1 e 5.' });
-            return;
-          }
-          patch.rating = rating;
-        }
-      }
-
-      if (body.hoursPlayed !== undefined) {
-        const hours = Number(body.hoursPlayed);
-        if (!Number.isFinite(hours) || hours < 0 || hours > 99999) {
-          res.status(400).json({ error: 'Horas jogadas inválidas.' });
-          return;
-        }
-        patch.hoursPlayed = Math.round(hours);
-      }
-
-      if (body.isFavorite !== undefined) {
-        patch.isFavorite = Boolean(body.isFavorite);
-      }
-
-      if (body.coverUrl !== undefined) {
-        const coverUrl =
-          body.coverUrl === null || body.coverUrl === ''
-            ? null
-            : String(body.coverUrl);
-        if (!isSafeCoverUrl(coverUrl)) {
-          res.status(400).json({ error: 'URL de capa inválida.' });
-          return;
-        }
-        patch.coverUrl = coverUrl;
-      }
-
-      if (body.accentTone !== undefined) {
-        patch.accentTone = String(body.accentTone);
-      }
-      if (body.summary !== undefined) {
-        patch.summary = String(body.summary);
-      }
-      if (body.notes !== undefined) {
-        patch.notes = String(body.notes);
-      }
-      if (body.sessions !== undefined) {
-        patch.sessions = sanitizeSessions(body.sessions);
-      }
-      if (body.goals !== undefined) {
-        patch.goals = sanitizeGoals(body.goals);
-      }
-      if (body.achievements !== undefined) {
-        patch.achievements = sanitizeAchievements(body.achievements);
-      }
-      if (body.mediaType !== undefined) {
-        patch.mediaType = body.mediaType === 'anime' ? 'anime' : 'game';
-      }
-      if (body.episodesWatched !== undefined) {
-        const ep = Number(body.episodesWatched);
-        if (!Number.isFinite(ep) || ep < 0 || ep > 99999) {
-          res.status(400).json({ error: 'Número de episódios inválido.' });
-          return;
-        }
-        patch.episodesWatched = Math.round(ep);
-      }
-      if (body.totalEpisodes !== undefined) {
-        if (body.totalEpisodes === null || body.totalEpisodes === '') {
-          patch.totalEpisodes = null;
-        } else {
-          const totalEp = Number(body.totalEpisodes);
-          if (!Number.isFinite(totalEp) || totalEp < 1 || totalEp > 99999) {
-            res.status(400).json({ error: 'Total de episódios inválido.' });
-            return;
-          }
-          patch.totalEpisodes = Math.round(totalEp);
-        }
-      }
-      if (body.externalId !== undefined) {
-        patch.externalId =
-          body.externalId === null || body.externalId === ''
-            ? null
-            : String(body.externalId).trim().slice(0, 80);
+      const rawBody =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const sanitized = sanitizeIncomingGamePatch(rawBody);
+      if (!sanitized.patch) {
+        res.status(400).json({ error: sanitized.error || 'Dados inválidos.' });
+        return;
       }
 
       const dbUser = await resolveDbUser(req);
       const profileId = resolveRequestProfileId(req);
-      const updated = await updateGameForUser(dbUser.id, gameId, patch, profileId);
+      const updated = await updateGameForUser(
+        dbUser.id,
+        gameId,
+        sanitized.patch,
+        profileId
+      );
       if (!updated) {
         res.status(404).json({ error: 'Título não encontrado.' });
         return;

@@ -1,5 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  getSafeSessionStorage,
+  isDynamicImportError,
+  shouldAttemptChunkReload,
+} from '@/src/lib/lazy-retry';
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -8,36 +13,61 @@ interface AppErrorBoundaryProps {
 interface AppErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
-function getRecoveryCopy() {
+function getRecoveryCopy(isChunkError: boolean) {
   const lang =
     typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : 'pt-br';
   if (lang.startsWith('ja')) {
-    return {
-      title: '問題が発生しました',
-      description:
-        'REPLAY の表示中に予期しないエラーが発生しました。アプリを再読み込みしても解決しない場合は、ローカル設定をリセットできます。',
-      reload: '再読み込み',
-      reset: '表示設定をリセット',
-    };
+    return isChunkError
+      ? {
+          title: 'アプリが更新されました',
+          description:
+            '新しいバージョンが読み込まれたため、画面の再読み込みが必要です。ライブラリデータはそのまま保持されます。',
+          reload: '今すぐ再読み込み',
+          reset: '表示設定をリセット',
+        }
+      : {
+          title: '問題が発生しました',
+          description:
+            'REPLAY の表示中に予期しないエラーが発生しました。アプリを再読み込みしても解決しない場合は、ローカル設定をリセットできます。',
+          reload: '再読み込み',
+          reset: '表示設定をリセット',
+        };
   }
   if (lang.startsWith('en')) {
-    return {
-      title: 'Something went wrong',
-      description:
-        'REPLAY ran into an unexpected display error. Reload the app to continue — your library data remains safely stored.',
-      reload: 'Reload REPLAY',
-      reset: 'Reset local view cache',
-    };
+    return isChunkError
+      ? {
+          title: 'REPLAY was updated',
+          description:
+            'A newer version of the app was loaded while this tab was open. Reload to continue — your library data remains safely stored.',
+          reload: 'Reload REPLAY',
+          reset: 'Reset local view cache',
+        }
+      : {
+          title: 'Something went wrong',
+          description:
+            'REPLAY ran into an unexpected display error. Reload the app to continue — your library data remains safely stored.',
+          reload: 'Reload REPLAY',
+          reset: 'Reset local view cache',
+        };
   }
-  return {
-    title: 'Algo inesperado aconteceu',
-    description:
-      'O REPLAY encontrou um erro ao renderizar esta tela. Recarregue o aplicativo para continuar — seus dados permanecem salvos.',
-    reload: 'Recarregar REPLAY',
-    reset: 'Limpar cache de visualização',
-  };
+  return isChunkError
+    ? {
+        title: 'O REPLAY foi atualizado',
+        description:
+          'Uma versão mais recente foi aplicada enquanto esta aba estava aberta. Recarregue para continuar — seus dados permanecem salvos.',
+        reload: 'Recarregar REPLAY',
+        reset: 'Limpar cache de visualização',
+      }
+    : {
+        title: 'Algo inesperado aconteceu',
+        description:
+          'O REPLAY encontrou um erro ao renderizar esta tela. Recarregue o aplicativo para continuar — seus dados permanecem salvos.',
+        reload: 'Recarregar REPLAY',
+        reset: 'Limpar cache de visualização',
+      };
 }
 
 export class AppErrorBoundary extends Component<
@@ -47,16 +77,26 @@ export class AppErrorBoundary extends Component<
   state: AppErrorBoundaryState = {
     hasError: false,
     errorMessage: '',
+    isChunkError: false,
   };
 
   static getDerivedStateFromError(error: Error): AppErrorBoundaryState {
     return {
       hasError: true,
       errorMessage: error?.message || 'Unexpected rendering error',
+      isChunkError: isDynamicImportError(error),
     };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (
+      isDynamicImportError(error) &&
+      typeof window !== 'undefined' &&
+      shouldAttemptChunkReload(getSafeSessionStorage())
+    ) {
+      window.location.reload();
+      return;
+    }
     console.error('[REPLAY] Render boundary caught an error:', error, info.componentStack);
   }
 
@@ -85,7 +125,32 @@ export class AppErrorBoundary extends Component<
     } catch {
       // Ignore storage access errors
     }
-    window.location.reload();
+    const cleanupTasks: Promise<unknown>[] = [];
+    if ('serviceWorker' in navigator) {
+      cleanupTasks.push(
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
+          .catch(() => undefined)
+      );
+    }
+    if ('caches' in window) {
+      cleanupTasks.push(
+        window.caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((k) => k.startsWith('replay-shell'))
+                .map((k) => window.caches.delete(k))
+            )
+          )
+          .catch(() => undefined)
+      );
+    }
+    void Promise.all(cleanupTasks).finally(() => {
+      window.location.reload();
+    });
   };
 
   render(): ReactNode {
@@ -93,7 +158,7 @@ export class AppErrorBoundary extends Component<
       return this.props.children;
     }
 
-    const copy = getRecoveryCopy();
+    const copy = getRecoveryCopy(this.state.isChunkError);
 
     return (
       <div

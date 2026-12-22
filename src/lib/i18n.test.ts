@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_LOCALE,
   SUPPORTED_LOCALES,
-  TRANSLATIONS,
+  getLoadedLocaleDictionary,
   getLocaleDescriptor,
   interpolate,
+  isLocaleDictionaryLoaded,
+  loadLocaleDictionary,
   resolveLocale,
   translateGenre,
 } from './i18n.ts';
@@ -25,6 +27,7 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ''): string[] {
 
 test('DEFAULT_LOCALE is English and SUPPORTED_LOCALES ships EN, JA, and PT-BR', () => {
   assert.equal(DEFAULT_LOCALE, 'en');
+  assert.equal(isLocaleDictionaryLoaded('en'), true);
   assert.deepEqual(
     SUPPORTED_LOCALES.map((item) => item.code),
     ['en', 'ja', 'pt-BR']
@@ -46,30 +49,29 @@ test('resolveLocale handles BCP-47 tags and falls back safely to English', () =>
   assert.equal(resolveLocale(''), 'en');
 });
 
-test('all locale dictionaries have exact recursive key parity and non-empty strings', () => {
-  const enKeys = collectLeafKeys(
-    TRANSLATIONS.en as unknown as Record<string, unknown>
-  );
+test('all lazily loaded locale dictionaries have exact recursive key parity and cache cleanly', async () => {
+  const enDict = await loadLocaleDictionary('en');
+  const enKeys = collectLeafKeys(enDict as unknown as Record<string, unknown>);
   assert.ok(enKeys.length > 80);
 
   for (const descriptor of SUPPORTED_LOCALES) {
-    const dict = TRANSLATIONS[descriptor.code] as unknown as Record<
-      string,
-      unknown
-    >;
-    const keys = collectLeafKeys(dict);
+    const dict = await loadLocaleDictionary(descriptor.code);
+    assert.equal(isLocaleDictionaryLoaded(descriptor.code), true);
+    assert.equal(getLoadedLocaleDictionary(descriptor.code), dict);
+
+    const keys = collectLeafKeys(dict as unknown as Record<string, unknown>);
     assert.deepEqual(
       keys,
       enKeys,
       `Translation keys mismatch for locale ${descriptor.code}`
     );
-    assert.ok(TRANSLATIONS[descriptor.code].media.anime.length > 0);
-    assert.ok(TRANSLATIONS[descriptor.code].profile.viewProfile.length > 0);
-    assert.ok(TRANSLATIONS[descriptor.code].animeStatuses.playing.label.length > 0);
+    assert.ok(dict.media.anime.length > 0);
+    assert.ok(dict.profile.viewProfile.length > 0);
+    assert.ok(dict.animeStatuses.playing.label.length > 0);
   }
 });
 
-test('interpolate and translateGenre produce expected localized outputs', () => {
+test('interpolate and translateGenre produce expected localized outputs even synchronously', () => {
   assert.equal(
     interpolate('Imported from {source}', { source: 'Steam' }),
     'Imported from Steam'

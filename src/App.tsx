@@ -1,6 +1,5 @@
 import {
   Suspense,
-  lazy,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -44,6 +43,8 @@ import { useAppUpdater } from '@/src/hooks/useAppUpdater';
 import { useQuickSync } from '@/src/hooks/useQuickSync';
 import { useBatchSelection } from '@/src/hooks/useBatchSelection';
 import { useAnimeMetadataEnrichment } from '@/src/hooks/useAnimeMetadataEnrichment';
+import { useCloudWorkspaceSync } from '@/src/hooks/useCloudWorkspaceSync';
+import { useGlobalShortcuts } from '@/src/hooks/useGlobalShortcuts';
 import { Sidebar } from '@/src/components/Sidebar';
 import { MobileTabBar } from '@/src/components/MobileTabBar';
 import { WindowTitlebar } from '@/src/components/WindowTitlebar';
@@ -57,107 +58,25 @@ import {
 } from '@/src/components/LibraryEmptyState';
 import type { VisualStudioTab } from '@/src/components/ProfileVisualStudioDialog';
 import { ActionToast } from '@/src/components/ActionToast';
+import { TrophyUnlockBanner } from '@/src/components/TrophyUnlockBanner';
 import { BatchSelectionBar } from '@/src/components/BatchSelectionBar';
 import { OfflineIndicator } from '@/src/components/OfflineIndicator';
 import { LiveSessionCapsule } from '@/src/components/LiveSessionCapsule';
+import { CinemaPreviewOverlay } from '@/src/components/CinemaPreviewOverlay';
 import type { RecapPeriod } from '@/src/lib/activity-recap';
+import {
+  computeLibraryMilestones,
+  type LibraryMilestone,
+  type LibraryMilestonesResult,
+} from '@/src/lib/milestones';
+import {
+  createAchievementUnlockEvent,
+  createMilestoneUnlockEvent,
+  diffNewlyUnlockedMilestones,
+  type TrophyUnlockEvent,
+} from '@/src/lib/trophy-unlock';
 
-const GameDetailView = lazy(() =>
-  import('@/src/components/GameDetailView').then((m) => ({
-    default: m.GameDetailView,
-  }))
-);
-const ProfileView = lazy(() =>
-  import('@/src/components/ProfileView').then((m) => ({
-    default: m.ProfileView,
-  }))
-);
-const GameFormDialog = lazy(() =>
-  import('@/src/components/GameFormDialog').then((m) => ({
-    default: m.GameFormDialog,
-  }))
-);
-const SpotlightPalette = lazy(() =>
-  import('@/src/components/SpotlightPalette').then((m) => ({
-    default: m.SpotlightPalette,
-  }))
-);
-const KeyboardShortcutsDialog = lazy(() =>
-  import('@/src/components/KeyboardShortcutsDialog').then((m) => ({
-    default: m.KeyboardShortcutsDialog,
-  }))
-);
-const QuickLookDialog = lazy(() =>
-  import('@/src/components/QuickLookDialog').then((m) => ({
-    default: m.QuickLookDialog,
-  }))
-);
-const SmartListDialog = lazy(() =>
-  import('@/src/components/SmartListDialog').then((m) => ({
-    default: m.SmartListDialog,
-  }))
-);
-const CustomCollectionPickerDialog = lazy(() =>
-  import('@/src/components/CustomCollectionPickerDialog').then((m) => ({
-    default: m.CustomCollectionPickerDialog,
-  }))
-);
-const UpdateDialog = lazy(() =>
-  import('@/src/components/UpdateDialog').then((m) => ({
-    default: m.UpdateDialog,
-  }))
-);
-const RecommendationConciergeDialog = lazy(() =>
-  import('@/src/components/RecommendationConciergeDialog').then((m) => ({
-    default: m.RecommendationConciergeDialog,
-  }))
-);
-const AnimeCinemaPlayer = lazy(() =>
-  import('@/src/components/AnimeCinemaPlayer').then((m) => ({
-    default: m.AnimeCinemaPlayer,
-  }))
-);
-
-const ImportExportDialog = lazy(() =>
-  import('@/src/components/ImportExportDialog').then((m) => ({
-    default: m.ImportExportDialog,
-  }))
-);
-const ProfileSwitcherModal = lazy(() =>
-  import('@/src/components/ProfileSwitcherModal').then((m) => ({
-    default: m.ProfileSwitcherModal,
-  }))
-);
-const ProfileVisualStudioDialog = lazy(() =>
-  import('@/src/components/ProfileVisualStudioDialog').then((m) => ({
-    default: m.ProfileVisualStudioDialog,
-  }))
-);
-const AnimeWatchDriveModal = lazy(() =>
-  import('@/src/components/AnimeWatchDriveModal').then((m) => ({
-    default: m.AnimeWatchDriveModal,
-  }))
-);
-const OnboardingWizard = lazy(() =>
-  import('@/src/components/OnboardingWizard').then((m) => ({
-    default: m.OnboardingWizard,
-  }))
-);
-const SystemSettingsDialog = lazy(() =>
-  import('@/src/components/SystemSettingsDialog').then((m) => ({
-    default: m.SystemSettingsDialog,
-  }))
-);
-const ReplayRecapDialog = lazy(() =>
-  import('@/src/components/ReplayRecapDialog').then((m) => ({
-    default: m.ReplayRecapDialog,
-  }))
-);
-const QuickSyncDialog = lazy(() =>
-  import('@/src/components/QuickSyncDialog').then((m) => ({
-    default: m.QuickSyncDialog,
-  }))
-);
+import { lazyWithRetry } from '@/src/lib/lazy-retry';
 import {
   createSmartList,
   deleteSmartList,
@@ -198,12 +117,25 @@ import {
   savePlayerPreferences,
 } from '@/src/lib/player-prefs';
 import {
+  buildAnimeWatchDatesMap,
   getCompletionDateKey,
+  loadActivityDates,
   loadCompletionDates,
   mergeCompletionDates,
+  saveActivityDates,
   saveCompletionDates,
   type CompletionDateMap,
 } from '@/src/lib/completion-dates';
+import {
+  buildMalPatchFromGameMutation,
+  deleteAnimeFromMal,
+  extractMalId,
+  pushAnimeUpdateToMal,
+} from '@/src/lib/mal-two-way-sync';
+import {
+  buildHierarchicalTasteProfile,
+  deriveCuratorIdentity,
+} from '@/src/lib/recommender-engine';
 import { Button } from '@/src/components/ui/button';
 import { TooltipProvider } from '@/src/components/ui/tooltip';
 import {
@@ -272,19 +204,6 @@ import {
   buildUnifiedSearchResults,
   type UnifiedSearchHit,
 } from '@/src/lib/unified-search';
-import type { CinemaEpisodeItem } from '@/src/components/AnimeCinemaPlayer';
-import {
-  EPISODE_RESUME_CHANGE_EVENT,
-  loadAllEpisodeResumes,
-  replaceAllEpisodeResumes,
-} from '@/src/lib/player-prefs';
-import {
-  computeWorkspaceFingerprint,
-  loadUserWorkspaceFromCloud,
-  mergeCloudWorkspaceWithLocal,
-  saveUserWorkspaceToCloud,
-  type CloudWorkspaceData,
-} from '@/src/lib/workspace-cloud-sync';
 import {
   canAddFavoriteAnime,
   computeMalFavoritePatches,
@@ -335,6 +254,102 @@ import {
 import { useSpatialNavigation } from '@/src/hooks/useSpatialNavigation';
 import { TvRemoteHintBar } from '@/src/components/TvRemoteHintBar';
 import { APPLE_EASE } from '@/src/lib/motion';
+
+const GameDetailView = lazyWithRetry(() =>
+  import('@/src/components/GameDetailView').then((m) => ({
+    default: m.GameDetailView,
+  }))
+);
+const ProfileView = lazyWithRetry(() =>
+  import('@/src/components/ProfileView').then((m) => ({
+    default: m.ProfileView,
+  }))
+);
+const GameFormDialog = lazyWithRetry(() =>
+  import('@/src/components/GameFormDialog').then((m) => ({
+    default: m.GameFormDialog,
+  }))
+);
+const SpotlightPalette = lazyWithRetry(() =>
+  import('@/src/components/SpotlightPalette').then((m) => ({
+    default: m.SpotlightPalette,
+  }))
+);
+const KeyboardShortcutsDialog = lazyWithRetry(() =>
+  import('@/src/components/KeyboardShortcutsDialog').then((m) => ({
+    default: m.KeyboardShortcutsDialog,
+  }))
+);
+const QuickLookDialog = lazyWithRetry(() =>
+  import('@/src/components/QuickLookDialog').then((m) => ({
+    default: m.QuickLookDialog,
+  }))
+);
+const SmartListDialog = lazyWithRetry(() =>
+  import('@/src/components/SmartListDialog').then((m) => ({
+    default: m.SmartListDialog,
+  }))
+);
+const CustomCollectionPickerDialog = lazyWithRetry(() =>
+  import('@/src/components/CustomCollectionPickerDialog').then((m) => ({
+    default: m.CustomCollectionPickerDialog,
+  }))
+);
+const UpdateDialog = lazyWithRetry(() =>
+  import('@/src/components/UpdateDialog').then((m) => ({
+    default: m.UpdateDialog,
+  }))
+);
+const RecommendationConciergeDialog = lazyWithRetry(() =>
+  import('@/src/components/RecommendationConciergeDialog').then((m) => ({
+    default: m.RecommendationConciergeDialog,
+  }))
+);
+const AnimeCinemaPlayer = lazyWithRetry(() =>
+  import('@/src/components/AnimeCinemaPlayer').then((m) => ({
+    default: m.AnimeCinemaPlayer,
+  }))
+);
+const ImportExportDialog = lazyWithRetry(() =>
+  import('@/src/components/ImportExportDialog').then((m) => ({
+    default: m.ImportExportDialog,
+  }))
+);
+const ProfileSwitcherModal = lazyWithRetry(() =>
+  import('@/src/components/ProfileSwitcherModal').then((m) => ({
+    default: m.ProfileSwitcherModal,
+  }))
+);
+const ProfileVisualStudioDialog = lazyWithRetry(() =>
+  import('@/src/components/ProfileVisualStudioDialog').then((m) => ({
+    default: m.ProfileVisualStudioDialog,
+  }))
+);
+const AnimeWatchDriveModal = lazyWithRetry(() =>
+  import('@/src/components/AnimeWatchDriveModal').then((m) => ({
+    default: m.AnimeWatchDriveModal,
+  }))
+);
+const OnboardingWizard = lazyWithRetry(() =>
+  import('@/src/components/OnboardingWizard').then((m) => ({
+    default: m.OnboardingWizard,
+  }))
+);
+const SystemSettingsDialog = lazyWithRetry(() =>
+  import('@/src/components/SystemSettingsDialog').then((m) => ({
+    default: m.SystemSettingsDialog,
+  }))
+);
+const ReplayRecapDialog = lazyWithRetry(() =>
+  import('@/src/components/ReplayRecapDialog').then((m) => ({
+    default: m.ReplayRecapDialog,
+  }))
+);
+const QuickSyncDialog = lazyWithRetry(() =>
+  import('@/src/components/QuickSyncDialog').then((m) => ({
+    default: m.QuickSyncDialog,
+  }))
+);
 
 function readScrollOffset(container: HTMLElement | null): number {
   if (container) return container.scrollTop;
@@ -403,15 +418,72 @@ function ReplayShell() {
     pgSync,
     flushPgQueue,
     clearPgQueue,
-    addGame,
+    addGame: rawAddGame,
     updateGame: rawUpdateGame,
     syncFavoriteStates,
-    deleteGame,
+    deleteGame: rawDeleteGame,
     deleteProfileLibrary,
     importGames,
     exportLibraryJson,
     exportLibraryCsv,
   } = useLibrary(activeProfile.id);
+
+  // Floating macOS Liquid Glass Trophy / Milestone Unlock celebration banner
+  const [trophyBannerEvent, setTrophyBannerEvent] =
+    useState<TrophyUnlockEvent | null>(null);
+  const milestoneSnapshotRef = useRef<{
+    profileId: string;
+    hydrated: boolean;
+    result: LibraryMilestonesResult | null;
+  }>({ profileId: activeProfile.id, hydrated: false, result: null });
+
+  const handleCelebrateAchievement = useCallback(
+    (achievement: Parameters<typeof createAchievementUnlockEvent>[0], gameTitle: string) => {
+      setTrophyBannerEvent(createAchievementUnlockEvent(achievement, gameTitle));
+    },
+    []
+  );
+
+  const handleCelebrateMilestone = useCallback((milestone: LibraryMilestone) => {
+    setTrophyBannerEvent(createMilestoneUnlockEvent(milestone));
+  }, []);
+
+  useEffect(() => {
+    const snap = milestoneSnapshotRef.current;
+    if (snap.profileId !== activeProfile.id) {
+      milestoneSnapshotRef.current = {
+        profileId: activeProfile.id,
+        hydrated: false,
+        result: null,
+      };
+    }
+    if (loading) return;
+
+    const currentMilestones = computeLibraryMilestones(games, locale);
+    const prevSnap = milestoneSnapshotRef.current;
+    if (!prevSnap.hydrated || !prevSnap.result) {
+      milestoneSnapshotRef.current = {
+        profileId: activeProfile.id,
+        hydrated: true,
+        result: currentMilestones,
+      };
+      return;
+    }
+
+    const newlyUnlocked = diffNewlyUnlockedMilestones(
+      prevSnap.result,
+      currentMilestones
+    );
+    milestoneSnapshotRef.current = {
+      profileId: activeProfile.id,
+      hydrated: true,
+      result: currentMilestones,
+    };
+
+    if (newlyUnlocked.length > 0) {
+      setTrophyBannerEvent(createMilestoneUnlockEvent(newlyUnlocked[0]));
+    }
+  }, [activeProfile.id, games, loading, locale]);
 
   const [favoriteCharacters, setFavoriteCharacters] = useState<
     FavoriteCharacterItem[]
@@ -541,10 +613,15 @@ function ReplayShell() {
   const [activeDragPayload, setActiveDragPayload] =
     useState<LibraryDragPayload | null>(null);
 
-  // Verified completion dates (from MAL OAuth / AniList / local completions)
+  // Verified completion & watch-activity dates (from MAL OAuth / AniList / local tracking)
   const [completionDates, setCompletionDates] = useState<CompletionDateMap>(() =>
     loadCompletionDates(activeProfile.id)
   );
+  const [activityDates, setActivityDates] = useState<CompletionDateMap>(() =>
+    loadActivityDates(activeProfile.id)
+  );
+  const malConnectedRef = useRef(false);
+  const malRefreshStatusRef = useRef<(() => Promise<unknown>) | null>(null);
 
   useEffect(() => {
     setCustomCollections(loadCustomCollections(activeProfile.id));
@@ -553,26 +630,120 @@ function ReplayShell() {
     setCustomSmartLists(loadSmartLists(activeProfile.id));
     setActiveSmartListId(null);
     setCompletionDates(loadCompletionDates(activeProfile.id));
+    setActivityDates(loadActivityDates(activeProfile.id));
   }, [activeProfile.id]);
 
-  // Wrap rawUpdateGame so local user transitions into 'completed' record today's verified date
+  // Wrap rawUpdateGame so local progress records dates AND pushes changes back to MAL when connected
   const updateGame = useCallback(
     async (id: number, patch: Partial<GameFormInput>) => {
-      if (patch.status === 'completed') {
-        const existing = games.find((g) => g.id === id);
-        if (existing && existing.status !== 'completed') {
-          const todayIso = new Date().toISOString().slice(0, 10);
-          const key = getCompletionDateKey(existing);
+      const existing = games.find((g) => g.id === id);
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      if (existing) {
+        const key = getCompletionDateKey(existing);
+        if (patch.status === 'completed' && existing.status !== 'completed') {
+          setCompletionDates((prev) => {
+            const next = mergeCompletionDates(prev, { [key]: todayIso });
+            saveCompletionDates(activeProfile.id, next);
+            return next;
+          });
+          setActivityDates((prev) => {
+            const next = mergeCompletionDates(prev, { [key]: todayIso });
+            saveActivityDates(activeProfile.id, next);
+            return next;
+          });
+        } else if (
+          existing.mediaType === 'anime' &&
+          patch.episodesWatched !== undefined &&
+          patch.episodesWatched !== existing.episodesWatched &&
+          patch.episodesWatched > 0
+        ) {
+          setActivityDates((prev) => {
+            const next = mergeCompletionDates(prev, { [key]: todayIso });
+            saveActivityDates(activeProfile.id, next);
+            return next;
+          });
+        }
+      }
+
+      const updated = await rawUpdateGame(id, patch);
+
+      if (existing && malConnectedRef.current) {
+        const malSync = buildMalPatchFromGameMutation(existing, patch, todayIso);
+        if (malSync) {
+          void pushAnimeUpdateToMal(malSync.malId, malSync.payload).then((res) => {
+            if (res.unauthorized) {
+              void malRefreshStatusRef.current?.();
+            }
+          });
+        }
+      }
+
+      return updated;
+    },
+    [games, rawUpdateGame, activeProfile.id]
+  );
+
+  // Wrap addGame so newly added MAL anime also sync to MyAnimeList when connected
+  const addGame = useCallback(
+    async (input: GameFormInput) => {
+      const created = await rawAddGame(input);
+      const todayIso = new Date().toISOString().slice(0, 10);
+      if (input.mediaType === 'anime') {
+        const key = getCompletionDateKey(created);
+        if (input.status === 'completed') {
           setCompletionDates((prev) => {
             const next = mergeCompletionDates(prev, { [key]: todayIso });
             saveCompletionDates(activeProfile.id, next);
             return next;
           });
         }
+        if ((input.episodesWatched ?? 0) > 0) {
+          setActivityDates((prev) => {
+            const next = mergeCompletionDates(prev, { [key]: todayIso });
+            saveActivityDates(activeProfile.id, next);
+            return next;
+          });
+        }
+        if (malConnectedRef.current) {
+          const malId = extractMalId(input.externalId);
+          if (malId) {
+            void pushAnimeUpdateToMal(malId, {
+              status: input.status,
+              episodesWatched: input.episodesWatched ?? 0,
+              rating: input.rating ?? null,
+              ...(input.status === 'completed' ? { finishDate: todayIso } : {}),
+            }).then((res) => {
+              if (res.unauthorized) {
+                void malRefreshStatusRef.current?.();
+              }
+            });
+          }
+        }
       }
-      return rawUpdateGame(id, patch);
+      return created;
     },
-    [games, rawUpdateGame, activeProfile.id]
+    [rawAddGame, activeProfile.id]
+  );
+
+  // Wrap deleteGame so deleting a MAL anime also removes it from MyAnimeList when connected
+  const deleteGame = useCallback(
+    async (id: number) => {
+      const existing = games.find((g) => g.id === id);
+      const deleted = await rawDeleteGame(id);
+      if (existing?.mediaType === 'anime' && malConnectedRef.current) {
+        const malId = extractMalId(existing.externalId);
+        if (malId) {
+          void deleteAnimeFromMal(malId).then((res) => {
+            if (res.unauthorized) {
+              void malRefreshStatusRef.current?.();
+            }
+          });
+        }
+      }
+      return deleted;
+    },
+    [games, rawDeleteGame]
   );
 
   const {
@@ -596,6 +767,7 @@ function ReplayShell() {
     rawUpdateGame,
     importGames,
     setCompletionDates,
+    setActivityDates,
     showToast,
     format,
     messages: {
@@ -606,6 +778,9 @@ function ReplayShell() {
       malPopupBlocked: t.quickSync.malPopupBlocked,
     },
   });
+
+  malConnectedRef.current = malOAuth.status.connected;
+  malRefreshStatusRef.current = malOAuth.refreshStatus;
 
   const [selectedGameId, setSelectedGameId] = useState<number | null>(
     () => initialUrlState.itemId ?? null
@@ -631,9 +806,6 @@ function ReplayShell() {
   } | null>(null);
   const [editingGame, setEditingGame] = useState<GameItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GameItem | null>(null);
-  const cloudWorkspaceReadyRef = useRef<string | null>(null);
-  const cloudWorkspaceDocExistsRef = useRef<boolean>(false);
-  const lastCloudFingerprintRef = useRef<string>('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -810,40 +982,6 @@ function ReplayShell() {
     setDriveIndexSnapshot(loadDriveIndexSnapshot(activeProfile.id));
   }, [activeProfile.id]);
 
-  const buildLocalCloudWorkspaceSnapshot = useCallback((): CloudWorkspaceData => {
-    const favoriteCharactersByProfile: Record<string, FavoriteCharacterItem[]> = {};
-    const driveIndexByProfile: Record<string, DriveIndexSnapshot> = {};
-    for (const p of profiles) {
-      const chars =
-        p.id === activeProfile.id
-          ? favoriteCharacters
-          : loadFavoriteCharacters(p.id);
-      if (chars.length > 0) {
-        favoriteCharactersByProfile[p.id] = chars;
-      }
-      const idx =
-        p.id === activeProfile.id
-          ? driveIndexSnapshot
-          : loadDriveIndexSnapshot(p.id);
-      if (idx) {
-        driveIndexByProfile[p.id] = idx;
-      }
-    }
-    const driveLinks = Object.fromEntries(
-      loadAllLinkedDriveSourcesMap().entries()
-    );
-    const episodeResumes = loadAllEpisodeResumes();
-    return {
-      activeProfileId: activeProfile.id,
-      profiles,
-      favoriteCharactersByProfile,
-      driveLinks,
-      driveIndexByProfile,
-      episodeResumes,
-    };
-  }, [profiles, activeProfile.id, favoriteCharacters, driveIndexSnapshot]);
-
-  const [resumeSyncVersion, setResumeSyncVersion] = useState(0);
   const [cinemaPreviewOpen, setCinemaPreviewOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -853,248 +991,107 @@ function ReplayShell() {
     }
   });
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResumeChange = () => setResumeSyncVersion((v) => v + 1);
-    window.addEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
-    return () =>
-      window.removeEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
+  const bumpDriveLinkVersion = useCallback(() => {
+    setDriveLinkVersion((v) => v + 1);
   }, []);
 
-  // Hydrate workspace metadata (profiles, favorite characters, Drive links & index) from Firestore on sign-in
-  useEffect(() => {
-    if (authLoading) return;
-    if (!user?.uid || !user.emailVerified) {
-      cloudWorkspaceReadyRef.current = null;
-      cloudWorkspaceDocExistsRef.current = false;
-      lastCloudFingerprintRef.current = '';
-      return;
-    }
-
-    let cancelled = false;
-    const uid = user.uid;
-    void loadUserWorkspaceFromCloud(uid)
-      .then((res) => {
-        if (cancelled) return;
-        if (res.offline) {
-          return;
-        }
-        cloudWorkspaceDocExistsRef.current = res.exists;
-        if (res.exists && res.data) {
-          const localSnap = buildLocalCloudWorkspaceSnapshot();
-          const merged = mergeCloudWorkspaceWithLocal(res.data, localSnap);
-          const savedProfiles = saveProfiles(merged.profiles);
-          setProfiles(savedProfiles);
-          saveActiveProfileId(merged.activeProfileId);
-          setActiveProfileId(merged.activeProfileId);
-          for (const [pid, chars] of Object.entries(
-            merged.favoriteCharactersByProfile
-          )) {
-            saveFavoriteCharacters(chars, pid);
-          }
-          for (const [pid, snap] of Object.entries(
-            merged.driveIndexByProfile
-          )) {
-            saveDriveIndexSnapshot(snap, pid);
-          }
-          for (const [animeKey, src] of Object.entries(merged.driveLinks)) {
-            saveLinkedDriveSource(animeKey, src);
-          }
-          if (merged.episodeResumes) {
-            replaceAllEpisodeResumes(merged.episodeResumes);
-          }
-          setFavoriteCharacters(
-            merged.favoriteCharactersByProfile[merged.activeProfileId] ?? []
-          );
-          setDriveIndexSnapshot(
-            merged.driveIndexByProfile[merged.activeProfileId] ?? null
-          );
-          setDriveLinkVersion((v) => v + 1);
-          lastCloudFingerprintRef.current = computeWorkspaceFingerprint(merged);
-        }
-        cloudWorkspaceReadyRef.current = uid;
-      })
-      .catch(() => {
-        // Keep offline-first local state if Firestore is unreachable
-      });
-
-    return () => {
-      cancelled = true;
-    };
-    // Intentionally scoped to authentication identity changes only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, user?.emailVerified, authLoading]);
-
-  // Debounced cloud write when profiles, favorite characters, or Drive links change while authenticated
-  useEffect(() => {
-    if (authLoading || !user?.uid || !user.emailVerified) return;
-    if (cloudWorkspaceReadyRef.current !== user.uid) return;
-
-    const uid = user.uid;
-    const snapshot = buildLocalCloudWorkspaceSnapshot();
-    const fingerprint = computeWorkspaceFingerprint(snapshot);
-    if (fingerprint === lastCloudFingerprintRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void saveUserWorkspaceToCloud(
-        uid,
-        snapshot,
-        cloudWorkspaceDocExistsRef.current
-      )
-        .then((saved) => {
-          if (!saved) return;
-          cloudWorkspaceDocExistsRef.current = true;
-          lastCloudFingerprintRef.current = fingerprint;
-        })
-        .catch(() => {
-          // Graceful offline fallback; next change will retry
-        });
-    }, 1500);
-
-    return () => window.clearTimeout(timer);
-  }, [
+  useCloudWorkspaceSync({
+    userUid: user?.uid,
+    userEmailVerified: Boolean(user?.emailVerified),
     authLoading,
-    user?.uid,
-    user?.emailVerified,
     profiles,
-    activeProfile.id,
+    activeProfileId: activeProfile.id,
     favoriteCharacters,
     driveIndexSnapshot,
     driveLinkVersion,
-    resumeSyncVersion,
-    buildLocalCloudWorkspaceSnapshot,
-  ]);
+    setProfiles,
+    setActiveProfileId,
+    setFavoriteCharacters,
+    setDriveIndexSnapshot,
+    bumpDriveLinkVersion,
+  });
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
-        e.preventDefault();
-        setSidebarCollapsed((prev) => !prev);
-        return;
-      }
+  const hasBlockingOverlay =
+    formOpen ||
+    importExportOpen ||
+    spotlightOpen ||
+    profileHubOpen ||
+    settingsOpen ||
+    recapOpen ||
+    smartListDialogOpen ||
+    quickLookItemId !== null ||
+    onboardingOpen ||
+    visualStudioOpen ||
+    quickSyncOpen ||
+    aiCuratorOpen ||
+    cinemaPreviewOpen ||
+    quickDriveTarget !== null ||
+    pickerCollectionId !== null ||
+    deleteTarget !== null ||
+    updater.dialogOpen;
 
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setSpotlightOpen(false);
-        setProfileHubMode('switcher');
-        setProfileHubOpen(true);
-        return;
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
-        e.preventDefault();
-        setSpotlightOpen(false);
-        setQuickLookItemId(null);
-        setSettingsOpen((prev) => !prev);
-        return;
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (!profileHubOpen) {
+  useGlobalShortcuts({
+    state: {
+      hasBlockingOverlay,
+      shortcutsOpen,
+      profileHubOpen,
+      cinemaOpen: cinemaPreviewOpen,
+      hasSelectedGame: selectedGameId !== null,
+      profileOpen,
+    },
+    onAction: (action) => {
+      switch (action) {
+        case 'toggleSidebar':
+          setSidebarCollapsed((prev) => !prev);
+          break;
+        case 'openProfileSwitcher':
+          setSpotlightOpen(false);
+          setProfileHubMode('switcher');
+          setProfileHubOpen(true);
+          break;
+        case 'toggleSettings':
+          setSpotlightOpen(false);
+          setQuickLookItemId(null);
+          setSettingsOpen((prev) => !prev);
+          break;
+        case 'toggleSpotlight':
           setSpotlightOpen((prev) => !prev);
-        }
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target?.isContentEditable;
-
-      const modalBlocked =
-        formOpen ||
-        importExportOpen ||
-        spotlightOpen ||
-        profileHubOpen ||
-        shortcutsOpen ||
-        settingsOpen ||
-        recapOpen ||
-        smartListDialogOpen ||
-        quickLookItemId !== null;
-
-      if (
-        e.key === '?' &&
-        !isEditable &&
-        !formOpen &&
-        !importExportOpen &&
-        !spotlightOpen &&
-        !profileHubOpen &&
-        !settingsOpen &&
-        !recapOpen &&
-        !smartListDialogOpen &&
-        quickLookItemId === null
-      ) {
-        e.preventDefault();
-        setShortcutsOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.key === 'Escape' && !isEditable && !modalBlocked) {
-        if (selectedGameId !== null) {
-          e.preventDefault();
+          break;
+        case 'toggleShortcuts':
+          setShortcutsOpen((prev) => !prev);
+          break;
+        case 'closeDetail':
           setSelectedGameId(null);
-          return;
-        }
-        if (profileOpen) {
-          e.preventDefault();
+          break;
+        case 'closeProfile':
           setProfileOpen(false);
-          return;
-        }
-      }
-
-      if (e.key === '/' && !isEditable && !modalBlocked) {
-        e.preventDefault();
-        if (selectedGameId !== null || profileOpen) {
+          break;
+        case 'openSpotlightSearch':
           setSpotlightOpen(true);
-        } else {
+          break;
+        case 'focusSearch':
           window.requestAnimationFrame(() => {
             searchInputRef.current?.focus();
           });
-        }
-        return;
-      }
-
-      if (!isEditable && !modalBlocked && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.key === '1') {
-          e.preventDefault();
+          break;
+        case 'switchMediaGames':
           setActiveMediaType('game');
           setSelectedGameId(null);
           setProfileOpen(false);
-          return;
-        }
-        if (e.key === '2') {
-          e.preventDefault();
+          break;
+        case 'switchMediaAnime':
           setActiveMediaType('anime');
           setSelectedGameId(null);
           setProfileOpen(false);
-          return;
-        }
-        if (e.key.toLowerCase() === 'n') {
-          e.preventDefault();
+          break;
+        case 'newItem':
           setEditingGame(null);
           setFormPreset(null);
           setFormOpen(true);
-          return;
-        }
+          break;
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    formOpen,
-    importExportOpen,
-    spotlightOpen,
-    profileHubOpen,
-    shortcutsOpen,
-    settingsOpen,
-    recapOpen,
-    smartListDialogOpen,
-    quickLookItemId,
-    selectedGameId,
-    profileOpen,
-  ]);
+    },
+  });
 
   const mediaScopedItems = useMemo(
     () => games.filter((item) => getItemMediaType(item) === activeMediaType),
@@ -1131,6 +1128,20 @@ function ReplayShell() {
     driveAvailableIds,
     malUsername: activeProfile.malUsername,
   });
+
+  const quickDriveContext = useMemo(() => {
+    if (!quickDriveTarget) return null;
+    const mid = extractMalIdFromExternalId(quickDriveTarget.game.externalId);
+    const animeKey = mid ? `mal-${mid}` : `item-${quickDriveTarget.game.id}`;
+    return {
+      animeKey,
+      backdropUrl:
+        (mid ? animeBannerMap[mid] : null) ??
+        quickDriveTarget.game.coverUrl ??
+        null,
+      linkedSource: loadLinkedDriveSource(animeKey),
+    };
+  }, [animeBannerMap, driveLinkVersion, quickDriveTarget]);
 
   const driveUnlinkedAutoMatchCount = useMemo(() => {
     let count = 0;
@@ -1186,10 +1197,12 @@ function ReplayShell() {
     [isPt, showToast]
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const unifiedSearchResults = useMemo(
     () =>
       buildUnifiedSearchResults({
-        query: searchQuery,
+        query: deferredSearchQuery,
         allItems: games,
         activeMediaType,
         favoriteCharacters,
@@ -1197,7 +1210,7 @@ function ReplayShell() {
         driveMatchesByItemId,
       }),
     [
-      searchQuery,
+      deferredSearchQuery,
       games,
       activeMediaType,
       favoriteCharacters,
@@ -1299,8 +1312,6 @@ function ReplayShell() {
     return result;
   }, [mediaSmartLists, mediaScopedItems]);
 
-  const deferredSearchQuery = useDeferredValue(searchQuery);
-
   const allGamesById = useMemo(() => {
     const map = new Map<number, GameItem>();
     for (let i = 0; i < games.length; i += 1) {
@@ -1327,6 +1338,14 @@ function ReplayShell() {
     });
     return map;
   }, [driveMatchesByItemId]);
+
+  const animeWatchDatesByItemId = useMemo(
+    () =>
+      activeMediaType === 'anime'
+        ? buildAnimeWatchDatesMap(mediaScopedItems, completionDates, activityDates)
+        : new Map<number, { isoDate: string; kind: 'completed' | 'watched' }>(),
+    [activeMediaType, mediaScopedItems, completionDates, activityDates]
+  );
 
   const handleOpenQuickLook = useCallback((item: GameItem) => {
     setQuickLookItemId(item.id);
@@ -1435,6 +1454,15 @@ function ReplayShell() {
     activeCollection !== 'all' ||
     Boolean(activeCustomCollection) ||
     Boolean(activeSmartList);
+
+  const curatorLabel = useMemo(
+    () =>
+      deriveCuratorIdentity(
+        buildHierarchicalTasteProfile(games, onboardingState.tasteProfile),
+        locale
+      ).name,
+    [games, onboardingState.tasteProfile, locale]
+  );
 
   const handleSelectGame = useCallback((item: GameItem) => {
     if (!wasShowingDetailRef.current) {
@@ -1821,6 +1849,17 @@ function ReplayShell() {
     [games, liveSession?.gameId]
   );
 
+  const hasMainContinueShelf =
+    !loading &&
+    activeCollection === 'all' &&
+    !activeCustomCollectionId &&
+    !activeSmartListId &&
+    !hasActiveFilters &&
+    uiPrefs.showContinueShelf &&
+    (activeMediaType === 'anime'
+      ? continueWatchingAnime.length > 0
+      : continuePlayingGames.length > 0);
+
   const quickLookItem = useMemo(() => {
     if (quickLookItemId === null) return null;
     return allGamesById.get(quickLookItemId) ?? null;
@@ -1838,78 +1877,112 @@ function ReplayShell() {
     setGenreFilter(genre);
   }, []);
 
-  const handleSelectMediaType = (nextMedia: MediaType) => {
-    if (nextMedia === activeMediaType && !selectedGameId && !profileOpen) {
-      setPendingMediaTab(null);
-      return;
-    }
+  const handleSelectMediaType = useCallback(
+    (nextMedia: MediaType) => {
+      if (nextMedia === activeMediaType && !selectedGameId && !profileOpen) {
+        setPendingMediaTab(null);
+        return;
+      }
+      savedLibraryScrollRef.current = 0;
+      // Move the segmented thumb immediately on frame 0 while React prepares the library swap smoothly
+      setPendingMediaTab(nextMedia);
+      startTransition(() => {
+        setActiveMediaType(nextMedia);
+        setActiveCustomCollectionId(null);
+        setActiveSmartListId(null);
+        setProfileOpen(false);
+        setIsDetailExiting(false);
+        setSelectedGameId(null);
+        setPlatformFilter('all');
+        setGenreFilter('all');
+        setSearchQuery('');
+        if (nextMedia === 'game') {
+          setSortBy((prev) => (prev === 'mal_score' ? 'rating' : prev));
+          setActiveCollection((prev) => (prev === 'drive' ? 'all' : prev));
+        }
+        setPendingMediaTab(null);
+      });
+    },
+    [activeMediaType, selectedGameId, profileOpen]
+  );
+
+  const handleSelectCollection = useCallback((collection: SidebarCollection) => {
     savedLibraryScrollRef.current = 0;
-    // Move the segmented thumb immediately on frame 0 while React prepares the library swap smoothly
-    setPendingMediaTab(nextMedia);
     startTransition(() => {
-      setActiveMediaType(nextMedia);
       setActiveCustomCollectionId(null);
       setActiveSmartListId(null);
+      setActiveCollection(collection);
       setProfileOpen(false);
       setIsDetailExiting(false);
       setSelectedGameId(null);
-      setPlatformFilter('all');
-      setGenreFilter('all');
-      setSearchQuery('');
-      if (nextMedia === 'game') {
-        if (sortBy === 'mal_score') setSortBy('rating');
-        if (activeCollection === 'drive') setActiveCollection('all');
-      }
-      setPendingMediaTab(null);
     });
-  };
+  }, []);
 
-  const handleSelectCollection = (collection: SidebarCollection) => {
+  const handleSelectCustomCollection = useCallback((collectionId: string) => {
     savedLibraryScrollRef.current = 0;
-    setActiveCustomCollectionId(null);
-    setActiveSmartListId(null);
-    setActiveCollection(collection);
-    setProfileOpen(false);
-    setIsDetailExiting(false);
-    setSelectedGameId(null);
-  };
+    startTransition(() => {
+      setActiveSmartListId(null);
+      setActiveCustomCollectionId(collectionId);
+      setActiveCollection('all');
+      setProfileOpen(false);
+      setIsDetailExiting(false);
+      setSelectedGameId(null);
+    });
+  }, []);
 
-  const handleSelectCustomCollection = (collectionId: string) => {
+  const handleSelectSmartList = useCallback((smartListId: string) => {
     savedLibraryScrollRef.current = 0;
-    setActiveSmartListId(null);
-    setActiveCustomCollectionId(collectionId);
-    setActiveCollection('all');
-    setProfileOpen(false);
-    setIsDetailExiting(false);
-    setSelectedGameId(null);
-  };
+    startTransition(() => {
+      setActiveCustomCollectionId(null);
+      setActiveSmartListId(smartListId);
+      setActiveCollection('all');
+      setProfileOpen(false);
+      setIsDetailExiting(false);
+      setSelectedGameId(null);
+    });
+  }, []);
 
-  const handleSelectSmartList = (smartListId: string) => {
-    savedLibraryScrollRef.current = 0;
-    setActiveCustomCollectionId(null);
-    setActiveSmartListId(smartListId);
-    setActiveCollection('all');
-    setProfileOpen(false);
-    setIsDetailExiting(false);
-    setSelectedGameId(null);
-  };
+  const handlePlatformFilterChange = useCallback((value: string) => {
+    startTransition(() => {
+      setPlatformFilter(value);
+    });
+  }, []);
 
-  const handleOpenCreateSmartList = (draft?: {
-    name?: string;
-    icon?: SmartListIconId;
-    rules?: SmartListRules;
-  }) => {
-    setEditingSmartList(null);
-    setSmartListDraft(draft ?? null);
-    setSmartListDialogOpen(true);
-  };
+  const handleGenreFilterChange = useCallback((value: string) => {
+    startTransition(() => {
+      setGenreFilter(value);
+    });
+  }, []);
 
-  const handleOpenEditSmartList = (list: SmartList) => {
+  const handleSortByChange = useCallback((value: string) => {
+    startTransition(() => {
+      setSortBy(value as SortOption);
+    });
+  }, []);
+
+  const handleOpenCreateSmartList = useCallback(
+    (draft?: {
+      name?: string;
+      icon?: SmartListIconId;
+      rules?: SmartListRules;
+    }) => {
+      setEditingSmartList(null);
+      setSmartListDraft(draft ?? null);
+      setSmartListDialogOpen(true);
+    },
+    []
+  );
+
+  const handleOpenCreateSmartListBlank = useCallback(() => {
+    handleOpenCreateSmartList();
+  }, [handleOpenCreateSmartList]);
+
+  const handleOpenEditSmartList = useCallback((list: SmartList) => {
     if (list.isBuiltIn) return;
     setEditingSmartList(list);
     setSmartListDraft(null);
     setSmartListDialogOpen(true);
-  };
+  }, []);
 
   const handleSaveSmartList = (payload: {
     id?: string;
@@ -1956,22 +2029,25 @@ function ReplayShell() {
     );
   };
 
-  const handleDeleteSmartList = (smartListId: string) => {
-    const target = customSmartLists.find((item) => item.id === smartListId);
-    const next = deleteSmartList(customSmartLists, smartListId);
-    setCustomSmartLists(next);
-    saveSmartLists(activeProfile.id, next);
-    if (activeSmartListId === smartListId) {
-      setActiveSmartListId(null);
-    }
-    if (target) {
-      showToast(
-        isPt
-          ? `Lista inteligente “${target.name}” removida.`
-          : `Removed Smart List “${target.name}”.`
-      );
-    }
-  };
+  const handleDeleteSmartList = useCallback(
+    (smartListId: string) => {
+      const target = customSmartLists.find((item) => item.id === smartListId);
+      const next = deleteSmartList(customSmartLists, smartListId);
+      setCustomSmartLists(next);
+      saveSmartLists(activeProfile.id, next);
+      if (activeSmartListId === smartListId) {
+        setActiveSmartListId(null);
+      }
+      if (target) {
+        showToast(
+          isPt
+            ? `Lista inteligente “${target.name}” removida.`
+            : `Removed Smart List “${target.name}”.`
+        );
+      }
+    },
+    [customSmartLists, activeProfile.id, activeSmartListId, isPt, showToast]
+  );
 
   const handleOpenSaveCurrentFiltersAsSmartList = () => {
     const rules: SmartListRules = {};
@@ -2136,39 +2212,64 @@ function ReplayShell() {
     [games, updateGame, collectionLabels, isPt, showToast]
   );
 
-  const handleCreateCustomCollection = (name: string) => {
-    const { collections: next, created } = createCustomCollection(
+  const handleCreateCustomCollection = useCallback(
+    (name: string) => {
+      const { collections: next, created } = createCustomCollection(
+        customCollections,
+        { name, mediaType: activeMediaType }
+      );
+      if (!created) return;
+      setCustomCollections(next);
+      saveCustomCollections(activeProfile.id, next);
+      setActiveSmartListId(null);
+      setActiveCustomCollectionId(created.id);
+      setProfileOpen(false);
+      setSelectedGameId(null);
+      showToast(format(t.customLists.createdToast, { name: created.name }));
+    },
+    [
       customCollections,
-      { name, mediaType: activeMediaType }
-    );
-    if (!created) return;
-    setCustomCollections(next);
-    saveCustomCollections(activeProfile.id, next);
-    setActiveSmartListId(null);
-    setActiveCustomCollectionId(created.id);
-    setProfileOpen(false);
-    setSelectedGameId(null);
-    showToast(format(t.customLists.createdToast, { name: created.name }));
-  };
+      activeMediaType,
+      activeProfile.id,
+      showToast,
+      format,
+      t.customLists.createdToast,
+    ]
+  );
 
-  const handleRenameCustomCollection = (collectionId: string, newName: string) => {
-    const next = renameCustomCollection(customCollections, collectionId, newName);
-    setCustomCollections(next);
-    saveCustomCollections(activeProfile.id, next);
-  };
+  const handleRenameCustomCollection = useCallback(
+    (collectionId: string, newName: string) => {
+      setCustomCollections((prev) => {
+        const next = renameCustomCollection(prev, collectionId, newName);
+        saveCustomCollections(activeProfile.id, next);
+        return next;
+      });
+    },
+    [activeProfile.id]
+  );
 
-  const handleDeleteCustomCollection = (collectionId: string) => {
-    const target = customCollections.find((c) => c.id === collectionId);
-    const next = deleteCustomCollection(customCollections, collectionId);
-    setCustomCollections(next);
-    saveCustomCollections(activeProfile.id, next);
-    if (activeCustomCollectionId === collectionId) {
-      setActiveCustomCollectionId(null);
-    }
-    if (target) {
-      showToast(format(t.customLists.removedToast, { name: target.name }));
-    }
-  };
+  const handleDeleteCustomCollection = useCallback(
+    (collectionId: string) => {
+      const target = customCollections.find((c) => c.id === collectionId);
+      const next = deleteCustomCollection(customCollections, collectionId);
+      setCustomCollections(next);
+      saveCustomCollections(activeProfile.id, next);
+      if (activeCustomCollectionId === collectionId) {
+        setActiveCustomCollectionId(null);
+      }
+      if (target) {
+        showToast(format(t.customLists.removedToast, { name: target.name }));
+      }
+    },
+    [
+      customCollections,
+      activeProfile.id,
+      activeCustomCollectionId,
+      showToast,
+      format,
+      t.customLists.removedToast,
+    ]
+  );
 
   const handleToggleItemInCustomCollection = useCallback(
     (collectionId: string, itemId: number) => {
@@ -2218,11 +2319,40 @@ function ReplayShell() {
     setFormOpen(true);
   };
 
-  const handleOpenNewGameWithPreset = (preset: Partial<GameFormInput>) => {
-    setEditingGame(null);
-    setFormPreset(preset);
-    setFormOpen(true);
-  };
+  const handleOpenNewGameWithPreset = useCallback(
+    (preset: Partial<GameFormInput>) => {
+      setEditingGame(null);
+      setFormPreset(preset);
+      setFormOpen(true);
+    },
+    []
+  );
+
+  const handleSidebarNewGameWithPreset = useCallback(
+    (preset: Partial<GameFormInput>) => {
+      handleOpenNewGameWithPreset({
+        ...preset,
+        mediaType: activeMediaType,
+      });
+    },
+    [handleOpenNewGameWithPreset, activeMediaType]
+  );
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => !prev);
+  }, []);
+
+  const handleOpenAiCurator = useCallback(() => {
+    setAiCuratorOpen(true);
+  }, []);
+
+  const handleOpenKeyboardShortcuts = useCallback(() => {
+    setShortcutsOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
 
   const handleOpenEditGame = useCallback((game: GameItem) => {
     setEditingGame(game);
@@ -2290,6 +2420,7 @@ function ReplayShell() {
   }, [activeDetailId, profileOpen, isLibraryHidden, hasCustomTitlebar]);
 
   const isSwitcherCoveringApp = profileHubOpen && profileHubMode === 'switcher';
+  const isShellObscured = profileHubOpen || cinemaPreviewOpen;
 
   return (
       <div
@@ -2301,6 +2432,8 @@ function ReplayShell() {
       >
         <a
           href="#main-content"
+          aria-hidden={isShellObscured || undefined}
+          tabIndex={isShellObscured ? -1 : undefined}
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:inline-flex focus:h-9 focus:items-center focus:rounded-full focus:bg-[var(--accent)] focus:px-4 focus:text-[13px] focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white/80"
         >
           {t.library.skipToContent}
@@ -2318,8 +2451,8 @@ function ReplayShell() {
         <motion.div
           ref={hasCustomTitlebar ? scrollContainerRef : undefined}
           data-replay-scroll-container={hasCustomTitlebar ? 'true' : undefined}
-          aria-hidden={profileHubOpen || undefined}
-          inert={profileHubOpen ? true : undefined}
+          aria-hidden={isShellObscured || undefined}
+          inert={isShellObscured ? true : undefined}
           initial={false}
           animate={
             isSwitcherCoveringApp
@@ -2336,21 +2469,13 @@ function ReplayShell() {
         >
           <Sidebar
             collapsed={sidebarCollapsed}
-            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            onToggleCollapse={handleToggleSidebar}
             activeMediaType={displayedMediaType}
             onSelectMediaType={handleSelectMediaType}
             activeCollection={activeCollection}
             onSelectCollection={handleSelectCollection}
             counts={counts}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            onOpenImportExport={() => setImportExportOpen(true)}
-            onOpenNewGameWithPreset={(preset) =>
-              handleOpenNewGameWithPreset({
-                ...preset,
-                mediaType: activeMediaType,
-              })
-            }
+            onOpenNewGameWithPreset={handleSidebarNewGameWithPreset}
             customCollections={customCollections}
             activeCustomCollectionId={activeCustomCollectionId}
             onSelectCustomCollection={handleSelectCustomCollection}
@@ -2361,23 +2486,22 @@ function ReplayShell() {
             smartListCounts={smartListCounts}
             activeSmartListId={activeSmartListId}
             onSelectSmartList={handleSelectSmartList}
-            onOpenCreateSmartList={() => handleOpenCreateSmartList()}
+            onOpenCreateSmartList={handleOpenCreateSmartListBlank}
             onEditSmartList={handleOpenEditSmartList}
             onDeleteSmartList={handleDeleteSmartList}
             activeDragPayload={activeDragPayload}
-            onDropOnCollection={(collection, payload) => {
-              void handleDropOnCollection(collection, payload);
-            }}
+            onDropOnCollection={handleDropOnCollection}
             onDropOnCustomCollection={handleDropOnCustomCollection}
-            onOpenAiCurator={() => setAiCuratorOpen(true)}
-            onOpenKeyboardShortcuts={() => setShortcutsOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAiCurator={handleOpenAiCurator}
+            curatorLabel={curatorLabel}
+            onOpenKeyboardShortcuts={handleOpenKeyboardShortcuts}
+            onOpenSettings={handleOpenSettings}
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
             <Toolbar
               sidebarCollapsed={sidebarCollapsed}
-              onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+              onToggleSidebar={handleToggleSidebar}
               activeMediaType={displayedMediaType}
               onSelectMediaType={handleSelectMediaType}
               activeCollection={activeCollection}
@@ -2486,40 +2610,42 @@ function ReplayShell() {
               onExitComplete={() => setIsDetailExiting(false)}
             >
               {selectedGame ? (
-                <Suspense
-                  key={`detail-${selectedGame.id}`}
-                  fallback={
-                    <div
-                      className="mx-auto max-w-[1160px] px-4 py-8 sm:px-7"
-                      aria-busy="true"
-                    >
-                      <div className="flex flex-col gap-6 md:flex-row">
-                        <div className="replay-skeleton-shimmer aspect-[3/4] w-[180px] shrink-0 rounded-2xl sm:w-[220px]" />
-                        <div className="flex-1 space-y-4 pt-2">
-                          <div className="replay-skeleton-shimmer h-8 w-2/3 rounded-lg" />
-                          <div className="replay-skeleton-shimmer h-4 w-1/3 rounded-md" />
-                          <div className="replay-skeleton-shimmer h-24 w-full rounded-xl" />
+                <div key={`detail-${selectedGame.id}`} className="w-full">
+                  <Suspense
+                    fallback={
+                      <div
+                        className="mx-auto max-w-[1160px] px-4 py-8 sm:px-7"
+                        aria-busy="true"
+                      >
+                        <div className="flex flex-col gap-6 md:flex-row">
+                          <div className="replay-skeleton-shimmer aspect-[3/4] w-[180px] shrink-0 rounded-2xl sm:w-[220px]" />
+                          <div className="flex-1 space-y-4 pt-2">
+                            <div className="replay-skeleton-shimmer h-8 w-2/3 rounded-lg" />
+                            <div className="replay-skeleton-shimmer h-4 w-1/3 rounded-md" />
+                            <div className="replay-skeleton-shimmer h-24 w-full rounded-xl" />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  }
-                >
-                  <GameDetailView
-                    game={selectedGame}
-                    allGames={games}
-                    profileId={activeProfile.id}
-                    activeProfileWallpaperUrl={activeProfile.wallpaperUrl}
-                    driveIndexSnapshot={driveIndexSnapshot}
-                    favoriteCharacters={favoriteCharacters}
-                    onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
-                    onApplyProfileWallpaper={handleApplyProfileWallpaper}
-                    onUpdate={updateGame}
-                    activeSessionGameId={liveSession?.gameId ?? null}
-                    onStartSession={handleStartPlaySession}
-                    onEdit={() => handleOpenEditGame(selectedGame)}
-                    onRequestDelete={() => setDeleteTarget(selectedGame)}
-                  />
-                </Suspense>
+                    }
+                  >
+                    <GameDetailView
+                      game={selectedGame}
+                      allGames={games}
+                      profileId={activeProfile.id}
+                      activeProfileWallpaperUrl={activeProfile.wallpaperUrl}
+                      driveIndexSnapshot={driveIndexSnapshot}
+                      favoriteCharacters={favoriteCharacters}
+                      onToggleFavoriteCharacter={handleToggleFavoriteCharacter}
+                      onApplyProfileWallpaper={handleApplyProfileWallpaper}
+                      onUpdate={updateGame}
+                      activeSessionGameId={liveSession?.gameId ?? null}
+                      onStartSession={handleStartPlaySession}
+                      onCelebrateAchievement={handleCelebrateAchievement}
+                      onEdit={() => handleOpenEditGame(selectedGame)}
+                      onRequestDelete={() => setDeleteTarget(selectedGame)}
+                    />
+                  </Suspense>
+                </div>
               ) : profileOpen ? (
                 <ContextMenu key={`profile-${activeProfile.id}`}>
                   <ContextMenuTrigger asChild>
@@ -2586,6 +2712,7 @@ function ReplayShell() {
                             setRecapInitialPeriod(yr ?? new Date().getFullYear());
                             setRecapOpen(true);
                           }}
+                          onCelebrateMilestone={handleCelebrateMilestone}
                         />
                       </Suspense>
                     </div>
@@ -2891,7 +3018,7 @@ function ReplayShell() {
                               <div className="shrink-0 sm:min-w-[118px] sm:max-w-[144px]">
                                 <Select
                                   value={platformFilter}
-                                  onValueChange={setPlatformFilter}
+                                  onValueChange={handlePlatformFilterChange}
                                 >
                                   <SelectTrigger
                                     aria-label={
@@ -2931,7 +3058,7 @@ function ReplayShell() {
                               <div className="shrink-0 sm:min-w-[108px] sm:max-w-[136px]">
                                 <Select
                                   value={genreFilter}
-                                  onValueChange={setGenreFilter}
+                                  onValueChange={handleGenreFilterChange}
                                 >
                                   <SelectTrigger
                                     aria-label={t.library.filterGenre}
@@ -2961,9 +3088,7 @@ function ReplayShell() {
                               <div className="shrink-0 sm:min-w-[144px] sm:max-w-[168px]">
                                 <Select
                                   value={sortBy}
-                                  onValueChange={(value) =>
-                                    setSortBy(value as SortOption)
-                                  }
+                                  onValueChange={handleSortByChange}
                                 >
                                   <SelectTrigger
                                     aria-label={
@@ -3280,18 +3405,23 @@ function ReplayShell() {
                           sidebarCollapsed
                         )}
                       >
-                        {windowedGames.map((game) => {
+                        {windowedGames.map((game, idx) => {
                           const itemMalId = extractMalIdFromExternalId(game.externalId);
                           const stableDriveMatch =
                             driveCardMatchesByItemId.get(game.id) ?? null;
+                          const itemWatchDate =
+                            animeWatchDatesByItemId.get(game.id) ?? null;
                           return (
                             <GameCard
                               key={game.id}
+                              index={virtualWindow.startIndex + idx}
+                              hasContinueShelf={hasMainContinueShelf}
                               game={game}
                               malScore={itemMalId ? malScoresMap[itemMalId] ?? null : null}
                               highlightMalScore={
                                 sortBy === 'mal_score' || sortBy === 'rating'
                               }
+                              watchDate={itemWatchDate}
                               driveMatch={stableDriveMatch}
                               showDriveFolderCaption={activeCollection === 'drive'}
                               onSelect={handleSelectGame}
@@ -3703,65 +3833,43 @@ function ReplayShell() {
             />
           )}
 
-          {quickDriveTarget && (
+          {quickDriveTarget && quickDriveContext && (
             <AnimeWatchDriveModal
-            open={Boolean(quickDriveTarget)}
-            onOpenChange={(open) => {
-              if (!open) setQuickDriveTarget(null);
-            }}
-            animeKey={(() => {
-              const mid = extractMalIdFromExternalId(
-                quickDriveTarget.game.externalId
-              );
-              return mid ? `mal-${mid}` : `item-${quickDriveTarget.game.id}`;
-            })()}
-            animeTitle={quickDriveTarget.game.title}
-            coverUrl={quickDriveTarget.game.coverUrl}
-            backdropUrl={(() => {
-              const mid = extractMalIdFromExternalId(
-                quickDriveTarget.game.externalId
-              );
-              return (
-                (mid ? animeBannerMap[mid] : null) ??
-                quickDriveTarget.game.coverUrl ??
-                null
-              );
-            })()}
-            summary={quickDriveTarget.game.notes || null}
-            releaseYear={quickDriveTarget.game.releaseYear}
-            rating={quickDriveTarget.game.rating}
-            studio={quickDriveTarget.game.developer}
-            genre={quickDriveTarget.game.genre}
-            episodesWatched={quickDriveTarget.game.episodesWatched ?? 0}
-            totalEpisodes={quickDriveTarget.game.totalEpisodes ?? null}
-            linkedSource={(() => {
-              const mid = extractMalIdFromExternalId(
-                quickDriveTarget.game.externalId
-              );
-              const key = mid
-                ? `mal-${mid}`
-                : `item-${quickDriveTarget.game.id}`;
-              return loadLinkedDriveSource(key);
-            })()}
-            onLinkedSourceChange={(source: LinkedDriveSource | null) => {
-              setDriveLinkVersion((v) => v + 1);
-              if (source) {
-                showToast(
-                  isPt
-                    ? `Pasta "${source.name}" vinculada a ${quickDriveTarget.game.title}.`
-                    : `Linked "${source.name}" to ${quickDriveTarget.game.title}.`
-                );
-              }
-            }}
-            onMarkEpisodeWatched={(nextEp) => {
-              void updateGame(quickDriveTarget.game.id, {
-                episodesWatched: nextEp,
-              });
-            }}
-            profileId={activeProfile.id}
-            driveIndexSnapshot={driveIndexSnapshot}
-            initialBrowse={quickDriveTarget.mode === 'browse'}
-          />
+              open={Boolean(quickDriveTarget)}
+              onOpenChange={(open) => {
+                if (!open) setQuickDriveTarget(null);
+              }}
+              animeKey={quickDriveContext.animeKey}
+              animeTitle={quickDriveTarget.game.title}
+              coverUrl={quickDriveTarget.game.coverUrl}
+              backdropUrl={quickDriveContext.backdropUrl}
+              summary={quickDriveTarget.game.notes || null}
+              releaseYear={quickDriveTarget.game.releaseYear}
+              rating={quickDriveTarget.game.rating}
+              studio={quickDriveTarget.game.developer}
+              genre={quickDriveTarget.game.genre}
+              episodesWatched={quickDriveTarget.game.episodesWatched ?? 0}
+              totalEpisodes={quickDriveTarget.game.totalEpisodes ?? null}
+              linkedSource={quickDriveContext.linkedSource}
+              onLinkedSourceChange={(source: LinkedDriveSource | null) => {
+                setDriveLinkVersion((v) => v + 1);
+                if (source) {
+                  showToast(
+                    isPt
+                      ? `Pasta "${source.name}" vinculada a ${quickDriveTarget.game.title}.`
+                      : `Linked "${source.name}" to ${quickDriveTarget.game.title}.`
+                  );
+                }
+              }}
+              onMarkEpisodeWatched={(nextEp) => {
+                void updateGame(quickDriveTarget.game.id, {
+                  episodesWatched: nextEp,
+                });
+              }}
+              profileId={activeProfile.id}
+              driveIndexSnapshot={driveIndexSnapshot}
+              initialBrowse={quickDriveTarget.mode === 'browse'}
+            />
           )}
         </Suspense>
 
@@ -4058,59 +4166,23 @@ function ReplayShell() {
           elevated={selectedIds.size > 0 || Boolean(liveSession)}
         />
 
+        {/* Apple Game Center / macOS Tahoe Trophy & Milestone Unlock Banner */}
+        <TrophyUnlockBanner
+          event={trophyBannerEvent}
+          onDismiss={() => setTrophyBannerEvent(null)}
+        />
+
         {/* Calm Offline Status Pill (shown only when navigator.onLine === false) */}
         <OfflineIndicator />
 
-        {cinemaPreviewOpen && (
-          <Suspense fallback={null}>
-            {(() => {
-              const sampleAnime =
-                games.find((g) => getItemMediaType(g) === 'anime') ?? games[0] ?? null;
-              const previewEpisodes: CinemaEpisodeItem[] = [
-                {
-                  id: 'preview-ep-01',
-                  name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 01.mkv`,
-                  source: 'local',
-                  sizeBytes: 1_180_000_000,
-                  episodeNumber: 1,
-                  previewDurationSeconds: 1440,
-                  previewInitialSeconds: 98,
-                  previewSubtitleLine: isPt
-                    ? '“A jornada importa tanto quanto o destino.”'
-                    : '“The journey matters just as much as the destination.”',
-                },
-                {
-                  id: 'preview-ep-02',
-                  name: `${sampleAnime?.title ?? 'Sousou no Frieren'} - Episódio 02.mkv`,
-                  source: 'local',
-                  sizeBytes: 1_210_000_000,
-                  episodeNumber: 2,
-                  previewDurationSeconds: 1440,
-                  previewInitialSeconds: 1350,
-                  previewSubtitleLine: isPt
-                    ? '“Até nos momentos silenciosos, a memória permanece.”'
-                    : '“Even in quiet moments, the memory remains.”',
-                },
-              ];
-              return (
-                <AnimeCinemaPlayer
-                  open={cinemaPreviewOpen}
-                  onClose={() => setCinemaPreviewOpen(false)}
-                  animeTitle={sampleAnime?.title ?? 'Sousou no Frieren'}
-                  coverUrl={sampleAnime?.coverUrl ?? null}
-                  episodes={previewEpisodes}
-                  activeEpisode={previewEpisodes[0]}
-                  onSelectEpisode={() => {}}
-                  driveAccessToken={null}
-                  profileId={activeProfile.id}
-                  episodesWatched={sampleAnime?.episodesWatched ?? 0}
-                  totalEpisodes={sampleAnime?.totalEpisodes ?? 28}
-                  onMarkEpisodeWatched={() => {}}
-                />
-              );
-            })()}
-          </Suspense>
-        )}
+        <CinemaPreviewOverlay
+          open={cinemaPreviewOpen}
+          onClose={() => setCinemaPreviewOpen(false)}
+          games={games}
+          profileId={activeProfile.id}
+          isPt={isPt}
+          PlayerComponent={AnimeCinemaPlayer}
+        />
       </div>
   );
 }

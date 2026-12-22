@@ -22,7 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '@firebase/auth';
 import {
   Dialog,
   DialogContent,
@@ -103,11 +103,13 @@ function MacSwitch({
   onChange,
   ariaLabel,
   testId,
+  uiSound,
 }: {
   checked: boolean;
   onChange: () => void;
   ariaLabel: string;
   testId?: string;
+  uiSound?: 'none' | 'click' | 'select' | 'toggleOn' | 'toggleOff' | 'confirm';
 }) {
   return (
     <button
@@ -116,6 +118,7 @@ function MacSwitch({
       aria-checked={checked}
       aria-label={ariaLabel}
       data-testid={testId}
+      data-ui-sound={uiSound}
       onClick={onChange}
       className={cn(
         'relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]',
@@ -934,14 +937,16 @@ export function SystemSettingsDialog({
                     control={
                       <MacSwitch
                         checked={uiPrefs.soundEffectsEnabled}
+                        uiSound="none"
                         onChange={() => {
                           const nextEnabled = !uiPrefs.soundEffectsEnabled;
                           onUpdateUiPrefs({
                             soundEffectsEnabled: nextEnabled,
                           });
-                          if (nextEnabled) {
-                            triggerAppleUiSound('toggleOn', true);
-                          }
+                          triggerAppleUiSound(
+                            nextEnabled ? 'toggleOn' : 'toggleOff',
+                            true
+                          );
                         }}
                         ariaLabel={copy.appearance.soundEffects}
                         testId="settings-sound-effects-switch"

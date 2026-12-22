@@ -197,7 +197,7 @@ export const LibraryContinueShelves = memo(function LibraryContinueShelves({
               </button>
             </div>
             <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pb-1.5 -mx-1 px-1 snap-x snap-mandatory">
-              {continueWatchingAnime.map((anime) => {
+              {continueWatchingAnime.map((anime, idx) => {
                 const malId = extractMalIdFromExternalId(anime.externalId);
                 const mediaKey = buildMediaWallpaperKey({
                   id: anime.id,
@@ -228,6 +228,7 @@ export const LibraryContinueShelves = memo(function LibraryContinueShelves({
                 return (
                   <ContinueWatchingCard
                     key={anime.id}
+                    index={idx}
                     anime={anime}
                     widescreenArt={widescreenArt}
                     nextAiringLabel={nextAiringLabel}

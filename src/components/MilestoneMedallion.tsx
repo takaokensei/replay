@@ -1,9 +1,11 @@
 import { useId } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import type {
   LibraryMilestone,
   MilestoneIconKey,
   MilestoneShape,
 } from '@/src/lib/milestones';
+import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '@/src/lib/motion';
 import { cn } from '@/src/lib/utils';
 
 type MedallionFinish = 'titanium' | 'silver' | 'sapphire' | 'platinum';
@@ -378,21 +380,25 @@ function renderSculptedEmblem(
 interface MilestoneMedallionProps {
   milestone: LibraryMilestone;
   active?: boolean;
+  celebrating?: boolean;
   className?: string;
 }
 
 /**
  * Apple Fitness / Game Center-inspired sculptural metallic award medallion.
- * Uses faceted bevel gradients, distinct silhouettes per category, a perimeter
- * progression arc, bespoke symbolic SVG artwork per achievement, and a hover
- * light-sweep gleam while respecting REPLAY's neutral metal + Apple Blue palette.
+ * Uses faceted bevel gradients, distinct silhouettes per category, an animated
+ * Framer Motion perimeter progression arc, bespoke symbolic SVG artwork per
+ * achievement, and spring unlock micro-interactions while respecting REPLAY's
+ * neutral metal + Apple Blue palette.
  */
 export function MilestoneMedallion({
   milestone,
   active = false,
+  celebrating = false,
   className,
 }: MilestoneMedallionProps) {
   const uid = useId().replace(/:/g, '');
+  const prefersReducedMotion = useReducedMotion() ?? false;
   const finish = resolveFinish(milestone);
   const palette = FINISH_PALETTES[finish];
   const outerPath = getOuterShapePath(milestone.shape);
@@ -406,16 +412,38 @@ export function MilestoneMedallion({
     (1 - Math.max(0, Math.min(100, milestone.progressPercent)) / 100);
 
   return (
-    <div
+    <motion.div
+      animate={
+        celebrating && !prefersReducedMotion
+          ? { scale: [1, 1.14, 0.97, 1.04], rotate: [0, -6, 4, 0] }
+          : active && !prefersReducedMotion
+            ? { scale: 1.07, y: -2, rotate: 0 }
+            : { scale: 1, y: 0, rotate: 0 }
+      }
+      whileHover={prefersReducedMotion ? undefined : { scale: 1.07, y: -2 }}
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+      transition={
+        celebrating && !prefersReducedMotion
+          ? { duration: 0.52, ease: APPLE_EASE }
+          : APPLE_SPRING_SNAPPY
+      }
       className={cn(
-        'relative inline-flex h-[58px] w-[58px] shrink-0 items-center justify-center select-none transition-transform duration-250 ease-[cubic-bezier(0.23,1,0.32,1)]',
-        active
-          ? 'scale-[1.07] -translate-y-0.5'
-          : 'group-hover/award:scale-[1.06] group-hover/award:-translate-y-0.5 group-focus-visible/award:scale-[1.06]',
+        'relative inline-flex h-[58px] w-[58px] shrink-0 items-center justify-center select-none',
         className
       )}
       aria-hidden="true"
     >
+      {/* Concentric Apple Blue optical unlock ring burst */}
+      {celebrating && !prefersReducedMotion && (
+        <motion.span
+          aria-hidden="true"
+          initial={{ scale: 0.72, opacity: 0.78 }}
+          animate={{ scale: 1.52, opacity: 0 }}
+          transition={{ duration: 0.65, ease: APPLE_EASE }}
+          className="pointer-events-none absolute inset-0 rounded-full border-2 border-[var(--accent)]"
+        />
+      )}
+
       <svg
         viewBox="0 0 64 64"
         className={cn(
@@ -457,7 +485,7 @@ export function MilestoneMedallion({
           strokeWidth="1.5"
           className="text-[var(--border-hairline)] opacity-75"
         />
-        <circle
+        <motion.circle
           cx="32"
           cy="32"
           r={ringRadius}
@@ -466,9 +494,18 @@ export function MilestoneMedallion({
           strokeWidth="1.75"
           strokeLinecap="round"
           strokeDasharray={ringCircumference}
-          strokeDashoffset={progressOffset}
+          initial={
+            prefersReducedMotion
+              ? { strokeDashoffset: progressOffset }
+              : { strokeDashoffset: ringCircumference }
+          }
+          animate={{ strokeDashoffset: progressOffset }}
+          transition={
+            prefersReducedMotion
+              ? { duration: 0 }
+              : { duration: 0.72, ease: APPLE_EASE }
+          }
           transform="rotate(-90 32 32)"
-          className="transition-[stroke-dashoffset] duration-300 ease-out"
         />
 
         {/* Metallic outer bevel */}
@@ -487,7 +524,7 @@ export function MilestoneMedallion({
           strokeWidth="0.9"
         />
 
-        {/* Diagonal optical facet plane + hover gleam */}
+        {/* Diagonal optical facet plane + hover/celebration gleam */}
         <g clipPath={`url(#${uid}-clip)`}>
           <path d="M0 0 L64 0 L28 64 L0 64 Z" fill={`url(#${uid}-sheen)`} />
           <path
@@ -505,7 +542,7 @@ export function MilestoneMedallion({
             fill="rgba(255,255,255,0.34)"
             className={cn(
               'transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]',
-              active
+              active || celebrating
                 ? 'translate-x-[96px]'
                 : '-translate-x-[16px] group-hover/award:translate-x-[96px] group-focus-visible/award:translate-x-[96px]'
             )}
@@ -536,6 +573,6 @@ export function MilestoneMedallion({
           )}
         </g>
       </svg>
-    </div>
+    </motion.div>
   );
 }

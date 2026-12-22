@@ -81,8 +81,10 @@ export interface StorageLike {
 
 const PREFS_STORAGE_KEY = 'replay:player-prefs:v1';
 const RESUME_STORAGE_KEY = 'replay:player-resume:v1';
+const SUBTITLE_OFFSET_STORAGE_KEY = 'replay:subtitle-offsets:v1';
 export const EPISODE_RESUME_CHANGE_EVENT = 'replay:episode-resume-changed';
 const MAX_RESUME_ENTRIES = 120;
+const MAX_SUBTITLE_OFFSET_ENTRIES = 160;
 const MIN_RESUME_SECONDS = 8;
 const COMPLETION_RATIO_THRESHOLD = 0.92;
 
@@ -395,6 +397,77 @@ export function clearEpisodeResume(
   if (episodeKey in map) {
     delete map[episodeKey];
     writeResumeMap(map, storage);
+  }
+}
+
+interface StoredSubtitleOffsetEntry {
+  offsetSeconds: number;
+  updatedAt: number;
+}
+
+function readSubtitleOffsetMap(
+  storage?: StorageLike | null
+): Record<string, StoredSubtitleOffsetEntry> {
+  const store = getBrowserStorage(storage);
+  if (!store) return {};
+  try {
+    const raw = store.getItem(SUBTITLE_OFFSET_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, StoredSubtitleOffsetEntry>;
+  } catch {
+    return {};
+  }
+}
+
+export function loadEpisodeSubtitleOffset(
+  episodeKey: string,
+  storage?: StorageLike | null
+): number {
+  if (!episodeKey.trim()) return 0;
+  const entry = readSubtitleOffsetMap(storage)[episodeKey];
+  const val = Number(entry?.offsetSeconds);
+  if (!Number.isFinite(val)) return 0;
+  const clamped = Math.max(-15, Math.min(15, Math.round(val * 20) / 20));
+  return Object.is(clamped, -0) ? 0 : clamped;
+}
+
+export function saveEpisodeSubtitleOffset(
+  episodeKey: string,
+  offsetSeconds: number,
+  storage?: StorageLike | null,
+  now = Date.now()
+): void {
+  if (!episodeKey.trim() || !Number.isFinite(offsetSeconds)) return;
+  const store = getBrowserStorage(storage);
+  if (!store) return;
+
+  const map = readSubtitleOffsetMap(storage);
+  const rounded = Math.max(-15, Math.min(15, Math.round(offsetSeconds * 20) / 20));
+  const clean = Object.is(rounded, -0) ? 0 : rounded;
+
+  if (Math.abs(clean) < 0.01) {
+    if (episodeKey in map) {
+      delete map[episodeKey];
+    }
+  } else {
+    map[episodeKey] = { offsetSeconds: clean, updatedAt: now };
+  }
+
+  const entries = Object.entries(map)
+    .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+    .slice(0, MAX_SUBTITLE_OFFSET_ENTRIES);
+
+  try {
+    store.setItem(
+      SUBTITLE_OFFSET_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {
+    // Ignore storage quota errors
   }
 }
 

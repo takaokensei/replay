@@ -7,6 +7,8 @@ export type MediaWallpaperSource =
   | 'wallhaven'
   | 'mal'
   | 'steam'
+  | 'microsoft'
+  | 'gog'
   | 'custom'
   | 'upload';
 
@@ -49,6 +51,8 @@ const HIGH_RES_URL_PATTERNS = [
   /\/library_hero\.jpg/i,
   /\/page_bg_generated_v6b\.jpg/i,
   /\/maxresdefault\.jpg(?:$|\?)/i,
+  /store-images\.s-microsoft\.com\/image\//i,
+  /images\.gog-statics\.com\//i,
 ];
 
 /**
@@ -145,6 +149,10 @@ export function assessWallpaperQuality(
       score += 24;
     } else if (item.source === 'steam') {
       score += /library_hero/i.test(url) ? 28 : 18;
+    } else if (item.source === 'microsoft') {
+      score += 28;
+    } else if (item.source === 'gog') {
+      score += 24;
     } else if (item.source === 'anilist') {
       score += /\/banner\//i.test(url) ? 20 : 12;
     } else if (isUserOwned) {
@@ -212,7 +220,8 @@ export interface MediaWallpaperRecord {
 }
 
 const WALLPAPER_STORE_KEY = 'replay:media-wallpapers:v1';
-const WALLPAPER_API_CACHE_KEY = 'replay:anime-wallpapers-api-cache:v2';
+const WALLPAPER_API_CACHE_KEY = 'replay:anime-wallpapers-api-cache:v3';
+const GAME_WALLPAPER_API_CACHE_KEY = 'replay:game-wallpapers-api-cache:v1';
 const WALLPAPER_API_TTL_MS = 24 * 60 * 60_000; // 24 hours
 const MAX_CUSTOM_PER_ITEM = 16;
 const MAX_API_CACHE_ENTRIES = 60;
@@ -522,6 +531,76 @@ export function saveCachedAnimeWallpapers(
       }
     }
     store.setItem(WALLPAPER_API_CACHE_KEY, JSON.stringify(cleaned));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function normalizeGameWallpaperCacheKey(
+  title: string,
+  appId?: number | null
+): string {
+  const clean = title
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return `${appId && appId > 0 ? appId : 0}:${clean}`;
+}
+
+export function getCachedGameWallpapers(
+  cacheKey: string | null | undefined,
+  storage?: StorageLike | null
+): MediaWallpaperItem[] | null {
+  if (!cacheKey) return null;
+  const store = getStorage(storage);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(GAME_WALLPAPER_API_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, ApiWallpaperCacheEntry>;
+    const entry = parsed?.[cacheKey];
+    if (!entry || !Array.isArray(entry.items) || entry.expiresAt <= Date.now()) {
+      return null;
+    }
+    return entry.items;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedGameWallpapers(
+  cacheKey: string,
+  items: MediaWallpaperItem[],
+  storage?: StorageLike | null
+): void {
+  if (!cacheKey) return;
+  const store = getStorage(storage);
+  if (!store) return;
+  try {
+    const raw = store.getItem(GAME_WALLPAPER_API_CACHE_KEY);
+    const parsed = raw
+      ? (JSON.parse(raw) as Record<string, ApiWallpaperCacheEntry>)
+      : {};
+    const now = Date.now();
+    const cleaned: Record<string, ApiWallpaperCacheEntry> = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (entry && entry.expiresAt > now) {
+        cleaned[key] = entry;
+      }
+    }
+    cleaned[cacheKey] = {
+      items,
+      expiresAt: now + WALLPAPER_API_TTL_MS,
+    };
+    const keys = Object.keys(cleaned);
+    if (keys.length > MAX_API_CACHE_ENTRIES) {
+      for (const oldKey of keys.slice(0, keys.length - MAX_API_CACHE_ENTRIES)) {
+        delete cleaned[oldKey];
+      }
+    }
+    store.setItem(GAME_WALLPAPER_API_CACHE_KEY, JSON.stringify(cleaned));
   } catch {
     // Ignore quota errors
   }

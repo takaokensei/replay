@@ -6,6 +6,8 @@ import {
   computeAnnualGoalStats,
   computeShiftSelectRange,
   formatNextAiringCountdown,
+  resolveQuickSyncUsernameForProfile,
+  shouldCommitQuickSyncResult,
 } from './library-features.ts';
 
 function makeItem(overrides: Partial<GameItem>): GameItem {
@@ -213,4 +215,17 @@ test('computeAnnualGoalStats counts verified yearly completions and excludes und
   assert.equal(stats.availableYears.includes(2025), true);
   assert.equal(stats.availableYears.includes(2026), true);
   assert.equal(stats.maxMonthTotal, 2);
+});
+
+test('resolveQuickSyncUsernameForProfile clears stale username on profiles without MAL handle', () => {
+  assert.equal(resolveQuickSyncUsernameForProfile('  cauavitor  '), 'cauavitor');
+  assert.equal(resolveQuickSyncUsernameForProfile(null), '');
+  assert.equal(resolveQuickSyncUsernameForProfile(undefined), '');
+  assert.equal(resolveQuickSyncUsernameForProfile('   '), '');
+});
+
+test('shouldCommitQuickSyncResult rejects stale writes after a profile switch', () => {
+  assert.equal(shouldCommitQuickSyncResult('profile-a', 'profile-a'), true);
+  assert.equal(shouldCommitQuickSyncResult('profile-a', 'profile-b'), false);
+  assert.equal(shouldCommitQuickSyncResult('', 'profile-a'), false);
 });

@@ -5,14 +5,17 @@ import {
   computeSessionLogHours,
   formatSessionClock,
   getElapsedSessionMs,
+  isLiveSessionForProfile,
   isSessionRunning,
   loadLivePlaySession,
   pausePlaySession,
+  resolveLiveSessionTarget,
   resumePlaySession,
   saveLivePlaySession,
   startPlaySession,
   type StorageLike,
 } from './session-timer.ts';
+import type { GameItem } from './games-logic.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -97,4 +100,64 @@ test('saveLivePlaySession and loadLivePlaySession round-trip cleanly and handle 
 
   saveLivePlaySession(null, storage);
   assert.equal(loadLivePlaySession(storage), null);
+});
+
+test('isLiveSessionForProfile and resolveLiveSessionTarget prevent cross-profile corruption and missing-game silent loss', () => {
+  const session = startPlaySession(
+    { id: 1, title: 'Elden Ring', coverUrl: null },
+    'profile-a',
+    10_000
+  );
+
+  const profileBGame: GameItem = {
+    id: 1,
+    mediaType: 'game',
+    title: 'Hollow Knight',
+    platform: 'PC',
+    genre: 'Metroidvania',
+    status: 'playing',
+    rating: 5,
+    hoursPlayed: 12,
+    releaseYear: 2017,
+    developer: 'Team Cherry',
+    coverUrl: null,
+    summary: '',
+    notes: '',
+    isFavorite: false,
+    accentTone: 'slate',
+    sessions: [],
+    goals: [],
+    achievements: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  assert.equal(isLiveSessionForProfile(session, 'profile-a'), true);
+  assert.equal(isLiveSessionForProfile(session, 'profile-b'), false);
+  assert.equal(isLiveSessionForProfile(null, 'profile-a'), false);
+
+  // Even when Profile B has a game with the exact same local numeric ID (id: 1),
+  // resolveLiveSessionTarget rejects with profile-mismatch.
+  const mismatch = resolveLiveSessionTarget(
+    session,
+    'profile-b',
+    new Map([[1, profileBGame]])
+  );
+  assert.deepEqual(mismatch, { ok: false, reason: 'profile-mismatch' });
+
+  // When on the owning profile but the game was deleted, report game-not-found
+  // instead of silently discarding the session.
+  const missing = resolveLiveSessionTarget(session, 'profile-a', new Map());
+  assert.deepEqual(missing, { ok: false, reason: 'game-not-found' });
+
+  // When on the owning profile and the game exists, resolve cleanly.
+  const matched = resolveLiveSessionTarget(
+    session,
+    'profile-a',
+    new Map([[1, { ...profileBGame, title: 'Elden Ring' }]])
+  );
+  assert.equal(matched.ok, true);
+  if (matched.ok) {
+    assert.equal(matched.game.title, 'Elden Ring');
+  }
 });

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { createInitialSeedGames } from './games-logic.ts';
 import {
   buildReplayExportPayload,
+  MAX_IMPORT_TEXT_CHARS,
   parseImportFileContent,
   parseRawImportText,
   partitionImportCandidates,
+  sanitizeCsvFormulaCell,
   serializeGamesToCsv,
 } from './import-export.ts';
 
@@ -138,3 +140,240 @@ test('generic anime CSV honors defaultMediaType=anime and imports >300 rows with
   assert.equal(parsed.games[0].genre, 'Fantasia');
   assert.equal(parsed.games[0].status, 'playing');
 });
+
+test('Playnite Portuguese TAB-delimited export parses developers, playtime seconds, statuses, stripped HTML, and Steam covers', () => {
+  const header = [
+    'Nome',
+    'Nome de classificação',
+    'Classificação indicativa',
+    'Categorias',
+    'Descrição',
+    'Desenvolvedores',
+    'Distribuidoras',
+    'Favorito',
+    'Oculto',
+    'Características',
+    'Id do jogo',
+    'Gêneros',
+    'Local de instalação',
+    'Tamanho da Instalação',
+    'Instalado',
+    'Data de lançamento',
+    'Adicionado',
+    'Última sessão',
+    'Data de modificação',
+    'Atividade Recente',
+    'Roms',
+    'Estado de conclusão',
+    'Links',
+    'Manual',
+    'Notas',
+    'Plataformas',
+    'Vezes jogado',
+    'Tempo de jogo',
+    'PluginId',
+    'Fontes',
+    'Regiões',
+    'Série',
+    'Marcadores',
+    'Avaliação da comunidade',
+    'Avaliação da crítica',
+    'Avaliação do usuário',
+    'Versão',
+    'Id',
+    '',
+    '',
+  ].join('\t');
+
+  const row1 = [
+    'Bleach: Rebirth of Souls',
+    '',
+    '',
+    '',
+    'Awaken the blade within you and reverse your fate in BLEACH Rebirth of Souls!',
+    'Tamsoft',
+    'Bandai Namco Entertainment',
+    'False',
+    'False',
+    'Multiplayer, Single Player',
+    '617db6b1-9eab-4708-b670-eaf6d5d4c4d4',
+    'Fighting',
+    'L:\\gaymes\\BLEACH - Rebirth of Souls',
+    '77905281024',
+    'False',
+    '21/03/2025',
+    '22/03/2025 12:30:36',
+    '15/12/2025 03:54:22',
+    '15/12/2025 04:01:03',
+    '15/12/2025 03:54:22',
+    '',
+    'Played',
+    'Steam:https://store.steampowered.com/app/1689620/BLEACH_Rebirth_of_Souls/',
+    '',
+    '',
+    '',
+    '114',
+    '97446',
+    '00000000-0000-0000-0000-000000000000',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '600430a3-ccbc-477d-88ec-862aa4540cc9',
+    '',
+    '',
+  ].join('\t');
+
+  const row2 = [
+    'Brawlhalla',
+    '',
+    'PEGI 7',
+    '',
+    '<img class="bb_img" src="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/291550/extras/1.gif?t=1731092134" /><br><img class="bb_img" src="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/291550/extras/2.gif?t=1731092134" />',
+    'Blue Mammoth Games',
+    'Blue Mammoth Games',
+    'False',
+    'False',
+    'Co-Operative, Multiplayer, Single Player',
+    '291550',
+    'Arcade, Fighting, Indie, Platform',
+    'L:\\SteamLibrary\\steamapps\\common\\Brawlhalla',
+    '1610334208',
+    'True',
+    '30/04/2014',
+    '29/11/2024 23:40:32',
+    '09/12/2026 15:39:23',
+    '29/11/2024 23:40:39',
+    '09/12/2026 15:39:23',
+    '',
+    'Played',
+    'Twitter:https://twitter.com/brawlhalla, Steam:https://store.steampowered.com/app/291550, Wikipedia:https://en.wikipedia.org/wiki/Brawlhalla',
+    '',
+    '',
+    'PC (Windows)',
+    '4',
+    '4980',
+    'cb91dfc9-b977-43bf-8e70-55f46e410fab',
+    'Steam',
+    '',
+    '',
+    '',
+    '66',
+    '75',
+    '',
+    '',
+    'a6bec68f-379f-4a75-bfea-28915f5b39c9',
+    '',
+    '',
+  ].join('\t');
+
+  const row3 = [
+    'Crimson Snow',
+    '',
+    '',
+    '',
+    'Story driven horror game with Christmas theme. It has a dialogue system and multiple endings.',
+    'Steppe Hare Studio',
+    'Steppe Hare Studio',
+    'False',
+    'False',
+    'Single Player',
+    '207d6e38-6e20-4aea-90ea-0b6022cb8710',
+    'Adventure, Indie',
+    'L:\\gaymes\\Crimson Snow',
+    '10526474240',
+    'False',
+    '07/12/2022',
+    '24/01/2025 18:51:19',
+    '',
+    '15/12/2025 03:26:52',
+    '24/01/2025 18:51:19',
+    '',
+    'Not Played',
+    'Steam:https://store.steampowered.com/app/2067790/Crimson_Snow, Twitter:https://twitter.com/steppehare',
+    '',
+    '',
+    '',
+    '0',
+    '5400',
+    '00000000-0000-0000-0000-000000000000',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '940f4095-13f8-44d9-bf32-7192485f7ca2',
+  ].join('\t');
+
+  const tsv = [header, row1, row2, row3].join('\n');
+  const parsed = parseImportFileContent(tsv, 'playnite-export.csv');
+
+  assert.equal(parsed.format, 'playnite-csv');
+  assert.equal(parsed.formatLabel, 'Playnite (CSV/TSV)');
+  assert.equal(parsed.games.length, 3);
+
+  const [bleach, brawlhalla, crimson] = parsed.games;
+
+  assert.equal(bleach.title, 'Bleach: Rebirth of Souls');
+  assert.equal(bleach.developer, 'Tamsoft');
+  assert.equal(bleach.genre, 'Ação');
+  assert.equal(bleach.releaseYear, 2025);
+  assert.equal(bleach.status, 'playing');
+  assert.equal(bleach.hoursPlayed, 27);
+  assert.equal(bleach.externalId, 'steam:1689620');
+  assert.ok(bleach.coverUrl?.includes('/1689620/library_600x900_2x.jpg'));
+
+  assert.equal(brawlhalla.title, 'Brawlhalla');
+  assert.equal(brawlhalla.developer, 'Blue Mammoth Games');
+  assert.equal(brawlhalla.platform, 'PC');
+  assert.equal(brawlhalla.releaseYear, 2014);
+  assert.equal(brawlhalla.status, 'playing');
+  assert.equal(brawlhalla.hoursPlayed, 1);
+  assert.equal(brawlhalla.summary, '');
+  assert.equal(brawlhalla.rating, null);
+  assert.equal(brawlhalla.externalId, 'steam:291550');
+  assert.ok(brawlhalla.coverUrl?.includes('/291550/library_600x900_2x.jpg'));
+
+  assert.equal(crimson.title, 'Crimson Snow');
+  assert.equal(crimson.developer, 'Steppe Hare Studio');
+  assert.equal(crimson.genre, 'Aventura');
+  assert.equal(crimson.releaseYear, 2022);
+  assert.equal(crimson.status, 'wishlist');
+  assert.equal(crimson.hoursPlayed, 2);
+  assert.equal(crimson.externalId, 'steam:2067790');
+  assert.ok(crimson.coverUrl?.includes('/2067790/library_600x900_2x.jpg'));
+});
+
+test('CSV export neutralizes spreadsheet formula triggers and import parser enforces max text size', () => {
+  assert.equal(sanitizeCsvFormulaCell('=HYPERLINK("https://evil.example")'), '\'=HYPERLINK("https://evil.example")');
+  assert.equal(sanitizeCsvFormulaCell('+1+1'), '\'+1+1');
+  assert.equal(sanitizeCsvFormulaCell('-2+3'), '\'-2+3');
+  assert.equal(sanitizeCsvFormulaCell('@SUM(A1:A2)'), '\'@SUM(A1:A2)');
+  assert.equal(sanitizeCsvFormulaCell('   =CMD()'), '\'   =CMD()');
+  assert.equal(sanitizeCsvFormulaCell('Elden Ring'), 'Elden Ring');
+
+  const seed = createInitialSeedGames()[0];
+  const csv = serializeGamesToCsv([
+    {
+      ...seed,
+      title: '=HYPERLINK("https://evil.example","Click")',
+      notes: '+cmd|\' /C calc\'!A0',
+    },
+  ]);
+  assert.ok(csv.includes('"\'=HYPERLINK(""https://evil.example"",""Click"")"'));
+  assert.ok(csv.includes('\'+cmd|\' /C calc\'!A0'));
+
+  assert.throws(
+    () => parseImportFileContent('a'.repeat(MAX_IMPORT_TEXT_CHARS + 1), 'huge.json'),
+    /muito grande/i
+  );
+});
+
+

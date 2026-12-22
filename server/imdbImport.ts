@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 import {
   ANIME_GENRES,
   GENRES,
+  isSafeCoverUrl,
   type GameFormInput,
   type GameStatus,
   type MediaType,
@@ -99,11 +100,11 @@ export function parseImdbTarget(rawInput: string): ParsedImdbTarget | null {
 export function optimizeImdbPosterUrl(rawUrl?: string | null): string | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith('https://')) return null;
-  if (trimmed.includes('._V1_.jpg')) {
-    return trimmed.replace('._V1_.jpg', '._V1_QL75_UX480_.jpg');
-  }
-  return trimmed;
+  if (!trimmed.startsWith('https://') || !isSafeCoverUrl(trimmed)) return null;
+  const optimized = trimmed.includes('._V1_.jpg')
+    ? trimmed.replace('._V1_.jpg', '._V1_QL75_UX480_.jpg')
+    : trimmed;
+  return isSafeCoverUrl(optimized) ? optimized : null;
 }
 
 export function mapImdbGenresToReplayGenre(

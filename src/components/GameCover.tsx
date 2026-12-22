@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { buildSteamHeaderFallbackUrl } from '@/src/lib/games-logic';
-import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
+import { buildNextSteamCoverFallbackUrl } from '@/src/lib/games-logic';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  type ImageLoadingMode,
+} from '@/src/lib/image-cache';
 import { APPLE_SPRING_GENTLE } from '@/src/lib/motion';
 import { useI18n } from '@/src/hooks/useI18n';
 import { cn } from '@/src/lib/utils';
@@ -15,6 +19,10 @@ interface GameCoverProps {
   className?: string;
   layoutId?: string;
   compact?: boolean;
+  /** Above-the-fold LCP cover: loads eagerly with fetchPriority="high". */
+  priority?: boolean;
+  /** Fine-grained loading tier: 'priority' (eager+high), 'eager' (eager), or 'lazy'. */
+  loadingMode?: ImageLoadingMode;
 }
 
 const SLEEVE_PALETTES: Record<
@@ -95,7 +103,11 @@ export function GameCover({
   className,
   layoutId,
   compact = false,
+  priority = false,
+  loadingMode,
 }: GameCoverProps) {
+  const effectiveLoadingMode: ImageLoadingMode =
+    loadingMode ?? (priority ? 'priority' : 'lazy');
   const { locale } = useI18n();
   const officialCoverAlt =
     locale === 'pt-BR'
@@ -138,7 +150,7 @@ export function GameCover({
 
   const handleImageError = () => {
     if (activeSrc) {
-      const steamFallback = buildSteamHeaderFallbackUrl(activeSrc);
+      const steamFallback = buildNextSteamCoverFallbackUrl(activeSrc);
       if (steamFallback && steamFallback !== activeSrc) {
         setActiveSrc(steamFallback);
         setImageLoaded(isImageUrlLoaded(steamFallback));
@@ -182,8 +194,11 @@ export function GameCover({
             ref={imgRef}
             src={activeSrc}
             alt={officialCoverAlt}
+            width={400}
+            height={600}
             referrerPolicy="no-referrer"
-            loading="lazy"
+            loading={effectiveLoadingMode === 'lazy' ? 'lazy' : 'eager'}
+            fetchPriority={effectiveLoadingMode === 'priority' ? 'high' : undefined}
             decoding="async"
             onLoad={() => {
               markImageUrlLoaded(activeSrc);

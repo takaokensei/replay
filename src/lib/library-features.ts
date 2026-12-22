@@ -358,3 +358,25 @@ export function buildNonDestructiveQuickSyncPlan(
 
   return { updates, newItems, unchangedCount };
 }
+
+/**
+ * Resolves the Quick Sync username for the active profile so switching from a
+ * profile with a linked MAL username to one without a username never bleeds
+ * the previous profile's username into the new profile.
+ */
+export function resolveQuickSyncUsernameForProfile(
+  malUsername: string | null | undefined
+): string {
+  return typeof malUsername === 'string' ? malUsername.trim() : '';
+}
+
+/**
+ * Guards async Quick Sync writes so a slow fetch started on Profile A can
+ * never mutate Profile B's library or completion dates after a profile switch.
+ */
+export function shouldCommitQuickSyncResult(
+  requestProfileId: string,
+  activeProfileId: string
+): boolean {
+  return Boolean(requestProfileId && requestProfileId === activeProfileId);
+}

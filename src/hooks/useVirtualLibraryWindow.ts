@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   computeVirtualWindow,
   estimateGridRowPitch,
+  isSameVirtualWindowSlice,
   resolveGridColumns,
   VIRTUAL_LIST_ROW_HEIGHT_PX,
+  VIRTUALIZATION_THRESHOLD,
   type VirtualWindowSlice,
 } from '@/src/lib/library-virtualizer';
 import type { GridDensity } from '@/src/lib/ui-prefs';
@@ -17,9 +19,57 @@ interface UseVirtualLibraryWindowOptions {
   enabled?: boolean;
 }
 
+interface ViewportMetrics {
+  viewportWidth: number;
+  viewportHeight: number;
+  containerWidth: number;
+  scrollTop: number;
+  listTopOffset: number;
+}
+
+function deriveSlice(
+  metrics: ViewportMetrics,
+  params: {
+    enabled: boolean;
+    totalItems: number;
+    viewMode: 'grid' | 'list';
+    gridDensity: GridDensity;
+    sidebarCollapsed: boolean;
+  }
+): VirtualWindowSlice {
+  const columns =
+    params.viewMode === 'list'
+      ? 1
+      : resolveGridColumns(
+          metrics.viewportWidth,
+          params.gridDensity,
+          params.sidebarCollapsed
+        );
+  const rowPitchPx =
+    params.viewMode === 'list'
+      ? VIRTUAL_LIST_ROW_HEIGHT_PX
+      : estimateGridRowPitch(
+          metrics.containerWidth,
+          metrics.viewportWidth,
+          columns,
+          params.gridDensity
+        );
+
+  return computeVirtualWindow({
+    totalItems: params.enabled ? params.totalItems : 0,
+    columns,
+    rowPitchPx,
+    scrollTop: metrics.scrollTop,
+    viewportHeight: metrics.viewportHeight,
+    listTopOffset: metrics.listTopOffset,
+  });
+}
+
 /**
  * Tracks viewport dimensions, container width, and rAF-throttled scroll position
  * to compute a smooth virtualized window for large (500+) game/anime libraries.
+ * Only attaches scroll/resize observers when the list exceeds VIRTUALIZATION_THRESHOLD
+ * and only triggers a React re-render when the mounted item range or spacer height changes.
  */
 export function useVirtualLibraryWindow({
   totalItems,
@@ -33,7 +83,7 @@ export function useVirtualLibraryWindow({
   slice: VirtualWindowSlice;
 } {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [metrics, setMetrics] = useState(() => ({
+  const [metrics, setMetrics] = useState<ViewportMetrics>(() => ({
     viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1440,
     viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 900,
     containerWidth: 1080,
@@ -41,8 +91,24 @@ export function useVirtualLibraryWindow({
     listTopOffset: 0,
   }));
 
+  const shouldVirtualize = enabled && totalItems > VIRTUALIZATION_THRESHOLD;
+  const latestParamsRef = useRef({
+    enabled,
+    totalItems,
+    viewMode,
+    gridDensity,
+    sidebarCollapsed,
+  });
+  latestParamsRef.current = {
+    enabled,
+    totalItems,
+    viewMode,
+    gridDensity,
+    sidebarCollapsed,
+  };
+
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
+    if (!shouldVirtualize || typeof window === 'undefined') return;
 
     let rafId: number | null = null;
 
@@ -82,23 +148,21 @@ export function useVirtualLibraryWindow({
         }
       }
 
+      const next: ViewportMetrics = {
+        viewportWidth,
+        viewportHeight,
+        containerWidth,
+        scrollTop,
+        listTopOffset,
+      };
+
       setMetrics((prev) => {
-        if (
-          Math.abs(prev.scrollTop - scrollTop) < 16 &&
-          Math.abs(prev.containerWidth - containerWidth) < 8 &&
-          prev.viewportWidth === viewportWidth &&
-          Math.abs(prev.viewportHeight - viewportHeight) < 8 &&
-          Math.abs(prev.listTopOffset - listTopOffset) < 16
-        ) {
+        const prevSlice = deriveSlice(prev, latestParamsRef.current);
+        const nextSlice = deriveSlice(next, latestParamsRef.current);
+        if (isSameVirtualWindowSlice(prevSlice, nextSlice)) {
           return prev;
         }
-        return {
-          viewportWidth,
-          viewportHeight,
-          containerWidth,
-          scrollTop,
-          listTopOffset,
-        };
+        return next;
       });
     };
 
@@ -108,6 +172,8 @@ export function useVirtualLibraryWindow({
     };
 
     measure();
+    // Schedule one follow-up frame after layout settles (e.g. post-skeleton mount)
+    const settleRafId = window.requestAnimationFrame(measure);
 
     const scrollEl = scrollContainerRef.current;
     scrollEl?.addEventListener('scroll', scheduleMeasure, { passive: true });
@@ -122,52 +188,33 @@ export function useVirtualLibraryWindow({
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(settleRafId);
       scrollEl?.removeEventListener('scroll', scheduleMeasure);
       window.removeEventListener('scroll', scheduleMeasure);
       window.removeEventListener('resize', scheduleMeasure);
       resizeObserver?.disconnect();
     };
-  }, [enabled, scrollContainerRef, sidebarCollapsed, viewMode, gridDensity]);
+  }, [shouldVirtualize, scrollContainerRef, sidebarCollapsed, viewMode, gridDensity]);
 
-  const slice = useMemo(() => {
-    const columns =
-      viewMode === 'list'
-        ? 1
-        : resolveGridColumns(
-            metrics.viewportWidth,
-            gridDensity,
-            sidebarCollapsed
-          );
-    const rowPitchPx =
-      viewMode === 'list'
-        ? VIRTUAL_LIST_ROW_HEIGHT_PX
-        : estimateGridRowPitch(
-            metrics.containerWidth,
-            metrics.viewportWidth,
-            columns,
-            gridDensity
-          );
-
-    return computeVirtualWindow({
-      totalItems: enabled ? totalItems : 0,
-      columns,
-      rowPitchPx,
-      scrollTop: metrics.scrollTop,
-      viewportHeight: metrics.viewportHeight,
-      listTopOffset: metrics.listTopOffset,
-    });
-  }, [
-    enabled,
-    totalItems,
-    viewMode,
-    gridDensity,
-    sidebarCollapsed,
-    metrics.viewportWidth,
-    metrics.viewportHeight,
-    metrics.containerWidth,
-    metrics.scrollTop,
-    metrics.listTopOffset,
-  ]);
+  const slice = useMemo(
+    () =>
+      deriveSlice(metrics, {
+        enabled,
+        totalItems,
+        viewMode,
+        gridDensity,
+        sidebarCollapsed,
+      }),
+    [
+      enabled,
+      totalItems,
+      viewMode,
+      gridDensity,
+      sidebarCollapsed,
+      metrics,
+    ]
+  );
 
   return { stageRef, slice };
 }
+

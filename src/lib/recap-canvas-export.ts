@@ -7,12 +7,16 @@ import {
   type ReplayRecapData,
 } from '@/src/lib/activity-recap';
 
+import type { RecapGenreShare } from '@/src/lib/recap-insights';
+
 export interface RenderRecapPngOptions {
   recap: ReplayRecapData;
   profileName: string;
   format: RecapCardFormat;
   cardTheme: RecapCardTheme;
   locale: AppLocale;
+  personaTitle?: string;
+  genreShares?: readonly RecapGenreShare[];
 }
 
 const FONT_STACK =
@@ -177,7 +181,7 @@ function drawCoverThumb(
 export async function renderReplayRecapPngBlob(
   options: RenderRecapPngOptions
 ): Promise<Blob> {
-  const { recap, profileName, format, cardTheme, locale } = options;
+  const { recap, profileName, format, cardTheme, locale, personaTitle, genreShares } = options;
   const { width, height } = getRecapExportDimensions(format);
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -227,6 +231,8 @@ export async function renderReplayRecapPngBlob(
           topGenre: 'Top genre',
           topStudio: 'Top studio',
           topPlatform: 'Top platform',
+          persona: 'Your persona',
+          genreDna: 'Genre balance',
           footerNote: 'Personal Library Archive',
         }
       : locale === 'ja'
@@ -241,6 +247,8 @@ export async function renderReplayRecapPngBlob(
             topGenre: '最多ジャンル',
             topStudio: '最多スタジオ',
             topPlatform: '主要プラットフォーム',
+            persona: 'あなたのペルソナ',
+            genreDna: 'ジャンル構成',
             footerNote: 'パーソナルライブラリ',
           }
         : {
@@ -254,6 +262,8 @@ export async function renderReplayRecapPngBlob(
             topGenre: 'Gênero principal',
             topStudio: 'Estúdio destaque',
             topPlatform: 'Plataforma principal',
+            persona: 'Sua persona',
+            genreDna: 'DNA de gêneros',
             footerNote: 'Acervo Pessoal',
           };
 
@@ -485,6 +495,47 @@ export async function renderReplayRecapPngBlob(
       ctx.fillText(monthInitials[idx] ?? '', bx + barW / 2, barAreaY + barAreaH + 42);
     });
     ctx.textAlign = 'left';
+
+    // Persona & Genre DNA Strip (below monthly rhythm)
+    const shares = (genreShares ?? []).slice(0, 4);
+    if (personaTitle || shares.length > 0) {
+      const dnaTopY = barAreaY + barAreaH + 114;
+      ctx.fillStyle = palette.border;
+      ctx.fillRect(innerX, dnaTopY - 28, innerW, 2);
+
+      if (personaTitle) {
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `600 24px ${FONT_STACK}`;
+        ctx.fillText(labels.persona, innerX, dnaTopY + 12);
+
+        ctx.fillStyle = palette.accent;
+        ctx.font = `700 40px ${FONT_STACK}`;
+        ctx.fillText(truncateCanvasText(ctx, personaTitle, innerW), innerX, dnaTopY + 62);
+      }
+
+      if (shares.length > 0) {
+        const barTop = dnaTopY + (personaTitle ? 94 : 18);
+        const sumPct = shares.reduce((s, g) => s + g.percent, 0) || 100;
+        const segColors = isDark
+          ? ['#0A84FF', 'rgba(10, 132, 255, 0.56)', 'rgba(245, 245, 247, 0.36)', 'rgba(245, 245, 247, 0.18)']
+          : ['#007AFF', 'rgba(0, 122, 255, 0.52)', 'rgba(29, 29, 31, 0.34)', 'rgba(29, 29, 31, 0.16)'];
+        const segGap = 8;
+        const usableW = innerW - segGap * Math.max(0, shares.length - 1);
+        let bx = innerX;
+        shares.forEach((g, idx) => {
+          const sw = Math.max(18, Math.round((g.percent / sumPct) * usableW));
+          drawRoundedRect(ctx, bx, barTop, sw, 18, 9);
+          ctx.fillStyle = segColors[idx] ?? segColors[3];
+          ctx.fill();
+          bx += sw + segGap;
+        });
+
+        const legend = shares.map((g) => `${g.name} ${g.percent}%`).join('  ·  ');
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `500 24px ${FONT_STACK}`;
+        ctx.fillText(truncateCanvasText(ctx, legend, innerW), innerX, barTop + 52);
+      }
+    }
   } else {
     // ── WIDESCREEN 16:9 (2560 × 1440) TWO-COLUMN EDITORIAL LAYOUT ──
     const contentTop = headerBottomY + 68;
@@ -530,6 +581,47 @@ export async function renderReplayRecapPngBlob(
       ctx.font = `700 46px ${FONT_STACK}`;
       ctx.fillText(kpi.value, cx + 30, cy + 112);
     });
+
+    // Persona & Genre DNA Strip below 2x2 KPI Grid
+    const shares = (genreShares ?? []).slice(0, 4);
+    if (personaTitle || shares.length > 0) {
+      const dnaTopY = gridY + cellH * 2 + 24 + 54;
+      ctx.fillStyle = palette.border;
+      ctx.fillRect(innerX, dnaTopY - 22, leftW, 2);
+
+      if (personaTitle) {
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `600 21px ${FONT_STACK}`;
+        ctx.fillText(labels.persona, innerX, dnaTopY + 10);
+
+        ctx.fillStyle = palette.accent;
+        ctx.font = `700 32px ${FONT_STACK}`;
+        ctx.fillText(truncateCanvasText(ctx, personaTitle, leftW), innerX, dnaTopY + 50);
+      }
+
+      if (shares.length > 0) {
+        const barTop = dnaTopY + (personaTitle ? 72 : 12);
+        const sumPct = shares.reduce((s, g) => s + g.percent, 0) || 100;
+        const segColors = isDark
+          ? ['#0A84FF', 'rgba(10, 132, 255, 0.56)', 'rgba(245, 245, 247, 0.36)', 'rgba(245, 245, 247, 0.18)']
+          : ['#007AFF', 'rgba(0, 122, 255, 0.52)', 'rgba(29, 29, 31, 0.34)', 'rgba(29, 29, 31, 0.16)'];
+        const segGap = 6;
+        const usableW = leftW - segGap * Math.max(0, shares.length - 1);
+        let bx = innerX;
+        shares.forEach((g, idx) => {
+          const sw = Math.max(14, Math.round((g.percent / sumPct) * usableW));
+          drawRoundedRect(ctx, bx, barTop, sw, 14, 7);
+          ctx.fillStyle = segColors[idx] ?? segColors[3];
+          ctx.fill();
+          bx += sw + segGap;
+        });
+
+        const legend = shares.map((g) => `${g.name} ${g.percent}%`).join('  ·  ');
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `500 20px ${FONT_STACK}`;
+        ctx.fillText(truncateCanvasText(ctx, legend, leftW), innerX, barTop + 42);
+      }
+    }
 
     // Right Column: Top 3 Posters + 12-Month Rhythm Strip
     ctx.fillStyle = palette.textSecondary;

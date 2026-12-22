@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  allocateOfflineTempId,
   buildPgQueueStorageKey,
   derivePgSyncSnapshot,
   enqueuePgMutation,
+  isLibraryScopeCurrent,
   isNetworkOrOfflineError,
   markPgMutationRetry,
   removePgMutation,
@@ -258,4 +260,40 @@ test('removePgMutation, markPgMutationRetry, sanitizePgQueuePayload, and storage
     'replay:pg-offline-queue:v1:uid-123'
   );
   assert.equal(buildPgQueueStorageKey(null), 'replay:pg-offline-queue:v1');
+});
+
+test('allocateOfflineTempId avoids same-millisecond collisions across rapid offline creates', () => {
+  const fixedNow = 1_750_000_000_000;
+  const first = allocateOfflineTempId([], fixedNow);
+  const second = allocateOfflineTempId([first], fixedNow);
+  const third = allocateOfflineTempId([first, second, 12, 42], fixedNow);
+
+  assert.equal(first, -fixedNow);
+  assert.equal(second, -fixedNow - 1);
+  assert.equal(third, -fixedNow - 2);
+  assert.equal(new Set([first, second, third]).size, 3);
+});
+
+test('isLibraryScopeCurrent rejects stale async commits after profile or user switch', () => {
+  assert.equal(
+    isLibraryScopeCurrent(
+      { userId: 'u1', profileId: 'default' },
+      { userId: 'u1', profileId: 'default' }
+    ),
+    true
+  );
+  assert.equal(
+    isLibraryScopeCurrent(
+      { userId: 'u1', profileId: 'default' },
+      { userId: 'u1', profileId: 'alt-profile' }
+    ),
+    false
+  );
+  assert.equal(
+    isLibraryScopeCurrent(
+      { userId: 'u1', profileId: 'default' },
+      { userId: null, profileId: 'default' }
+    ),
+    false
+  );
 });

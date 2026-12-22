@@ -46,6 +46,9 @@ describe('IMDb import target parser & mapper', () => {
       optimizeImdbPosterUrl('https://m.media-amazon.com/images/M/ABC._V1_.jpg'),
       'https://m.media-amazon.com/images/M/ABC._V1_QL75_UX480_.jpg'
     );
+    assert.equal(optimizeImdbPosterUrl('http://m.media-amazon.com/images/M/ABC.jpg'), null);
+    assert.equal(optimizeImdbPosterUrl('https://user:pass@m.media-amazon.com/a.jpg'), null);
+    assert.equal(optimizeImdbPosterUrl('javascript:alert(1)'), null);
     assert.equal(
       mapImdbGenresToReplayGenre(['Animation', 'Sci-Fi', 'Drama'], 'anime'),
       'Ficção Científica'

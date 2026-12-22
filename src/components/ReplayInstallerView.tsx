@@ -37,7 +37,7 @@ declare global {
   }
 }
 
-const DEFAULT_VERSION = '1.2.0';
+const DEFAULT_VERSION = '1.3.0';
 const DEFAULT_PAYLOAD_BYTES = 48 * 1024 * 1024;
 
 function isRunningInTauri(): boolean {
@@ -523,10 +523,10 @@ export function ReplayInstallerView() {
         </header>
 
         {/* Body */}
-        <div className="flex flex-1 flex-col justify-between px-7 pt-2 pb-6">
+        <div className="flex flex-1 flex-col justify-between px-7 pt-1 pb-5">
           {/* Hero Emblem + Title */}
           <div className="flex flex-col items-center text-center">
-            <div className="relative mb-4 flex h-[72px] w-[72px] items-center justify-center">
+            <div className="relative mb-3 flex h-[68px] w-[68px] items-center justify-center">
               <AnimatePresence mode="wait">
                 {phase === 'complete' ? (
                   <motion.div
@@ -598,7 +598,7 @@ export function ReplayInstallerView() {
           </div>
 
           {/* Center Panel */}
-          <div className="my-5 flex-1 flex flex-col justify-center">
+          <div className="my-3.5 flex-1 flex flex-col justify-center">
             <AnimatePresence mode="wait">
               {/* INSTALL IDLE OPTIONS */}
               {phase === 'idle' && context.mode === 'install' && (

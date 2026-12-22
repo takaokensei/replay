@@ -88,8 +88,11 @@ import {
 } from '@/src/lib/persistent-cache';
 import {
   buildMediaWallpaperKey,
+  getCachedGameWallpapers,
   getSelectedMediaWallpaperUrl,
   mergeMediaWallpapers,
+  normalizeGameWallpaperCacheKey,
+  saveCachedGameWallpapers,
   type MediaWallpaperItem,
 } from '@/src/lib/wallpapers';
 import {
@@ -100,6 +103,7 @@ import {
   STATUS_META,
   type AnimeDetailsPayload,
   type CatalogGameDetails,
+  type GameAchievement,
   type GameFormInput,
   type GameGoal,
   type GameItem,
@@ -142,6 +146,7 @@ interface GameDetailViewProps {
   ) => Promise<GameItem | null>;
   activeSessionGameId?: number | null;
   onStartSession?: (game: GameItem) => void;
+  onCelebrateAchievement?: (achievement: GameAchievement, gameTitle: string) => void;
   onEdit?: () => void;
   onRequestDelete?: () => void;
 }
@@ -166,6 +171,7 @@ export function GameDetailView({
   onUpdate,
   activeSessionGameId = null,
   onStartSession,
+  onCelebrateAchievement,
   onEdit,
   onRequestDelete,
 }: GameDetailViewProps) {
@@ -215,9 +221,22 @@ export function GameDetailView({
     [isAnime, directAppId, game.title]
   );
 
+  const gameWallpaperCacheKey = useMemo(
+    () =>
+      isAnime ? null : normalizeGameWallpaperCacheKey(game.title, directAppId),
+    [isAnime, game.title, directAppId]
+  );
+
   // Enriched Official Media (Steam for games, AniList/Tenrai/MAL for anime)
   const [steamDetails, setSteamDetails] = useState<CatalogGameDetails | null>(
     () => (!isAnime ? getCachedGameDetails(gameDetailsCacheKey) : null)
+  );
+  const [resolvedGameWallpapers, setResolvedGameWallpapers] = useState<
+    MediaWallpaperItem[]
+  >(() =>
+    !isAnime && gameWallpaperCacheKey
+      ? getCachedGameWallpapers(gameWallpaperCacheKey) ?? []
+      : []
   );
   const [animeDetails, setAnimeDetails] = useState<AnimeDetailsPayload | null>(
     () => (isAnime ? getCachedAnimeDetails(malId) : null)
@@ -415,11 +434,53 @@ export function GameDetailView({
     setAnimeDetails(null);
     setLoadingAnimeDetails(false);
 
+    const cachedWallpapers = gameWallpaperCacheKey
+      ? getCachedGameWallpapers(gameWallpaperCacheKey)
+      : null;
+    setResolvedGameWallpapers(cachedWallpapers ?? []);
+
+    // Automatically fetch multi-source HD wallpapers (Microsoft Store / Steam / GOG / Wallhaven)
+    // whenever a game lacks a direct Steam hero so non-Steam games like Genshin Impact get a crisp hero banner
+    if ((!cachedWallpapers || cachedWallpapers.length === 0) && game.title.trim().length >= 2) {
+      void (async () => {
+        try {
+          const wpParams = new URLSearchParams();
+          wpParams.set('title', game.title.trim());
+          if (directAppId) wpParams.set('appId', String(directAppId));
+          const wpRes = await fetch(
+            buildApiUrl(`/api/catalog/wallpapers?${wpParams.toString()}`),
+            { signal: controller.signal }
+          );
+          if (!wpRes.ok) return;
+          const wpData = (await wpRes.json()) as {
+            wallpapers?: MediaWallpaperItem[];
+          };
+          if (
+            !controller.signal.aborted &&
+            Array.isArray(wpData.wallpapers) &&
+            wpData.wallpapers.length > 0
+          ) {
+            const decorated = wpData.wallpapers.map((item) => ({
+              ...item,
+              mediaTitle: game.title,
+            }));
+            if (gameWallpaperCacheKey) {
+              saveCachedGameWallpapers(gameWallpaperCacheKey, decorated);
+            }
+            setResolvedGameWallpapers(decorated);
+            setHeroSrcIndex(0);
+          }
+        } catch {
+          // Silent graceful degradation if offline or aborted
+        }
+      })();
+    }
+
     const cachedGame = getCachedGameDetails(gameDetailsCacheKey);
     if (cachedGame) {
       setSteamDetails(cachedGame);
       setLoadingMedia(false);
-      return;
+      return () => controller.abort();
     }
 
     setLoadingMedia(true);
@@ -492,7 +553,15 @@ export function GameDetailView({
     })();
 
     return () => controller.abort();
-  }, [game.id, game.title, directAppId, isAnime, malId, gameDetailsCacheKey]);
+  }, [
+    game.id,
+    game.title,
+    directAppId,
+    isAnime,
+    malId,
+    gameDetailsCacheKey,
+    gameWallpaperCacheKey,
+  ]);
 
   // Lightbox keyboard navigation
   useEffect(() => {
@@ -592,6 +661,12 @@ export function GameDetailView({
         aspect: 'wide',
       });
     }
+    for (const wp of resolvedGameWallpapers) {
+      items.push({
+        ...wp,
+        mediaTitle: game.title,
+      });
+    }
     return mergeMediaWallpapers([items]);
   }, [
     animeDetails?.bannerUrl,
@@ -601,6 +676,7 @@ export function GameDetailView({
     game.title,
     isAnime,
     locale,
+    resolvedGameWallpapers,
     steamDetails,
   ]);
 
@@ -611,6 +687,7 @@ export function GameDetailView({
         isAnime,
         animeBannerUrl: animeDetails?.bannerUrl,
         animeWallpapers: animeDetails?.wallpapers,
+        gameWallpapers: resolvedGameWallpapers,
         coverUrl: game.coverUrl,
         directSteamAppId: directAppId,
         steamHeroUrl: steamDetails?.heroUrl,
@@ -621,6 +698,7 @@ export function GameDetailView({
       selectedWallpaperUrl,
       animeDetails?.bannerUrl,
       animeDetails?.wallpapers,
+      resolvedGameWallpapers,
       directAppId,
       game.coverUrl,
       isAnime,
@@ -899,6 +977,7 @@ export function GameDetailView({
                     releaseYear={game.releaseYear}
                     coverUrl={game.coverUrl}
                     accentTone={game.accentTone}
+                    priority
                     className="replay-hero-poster-shadow rounded-[18px]"
                   />
                 </div>
@@ -1393,17 +1472,27 @@ export function GameDetailView({
               />
             ) : (
               <>
-                <GameAchievementsSection achievements={game.achievements ?? []} />
+                <GameAchievementsSection
+                  achievements={game.achievements ?? []}
+                  gameTitle={game.title}
+                  gamePlatform={game.platform}
+                  onUnlockAchievement={async (achievement) => {
+                    const nextAchievements = [
+                      achievement,
+                      ...(game.achievements ?? []),
+                    ];
+                    await onUpdate(game.id, { achievements: nextAchievements });
+                  }}
+                  onCelebrateAchievement={(achievement) =>
+                    onCelebrateAchievement?.(achievement, game.title)
+                  }
+                />
 
                 {/* Official Gallery (Uniform 16:9 Cinema Frames + Apple Photos Lightbox) */}
                 {(loadingMedia || (steamDetails?.screenshots?.length ?? 0) > 0) && (
                   <section
                     aria-labelledby="gallery-heading"
-                    className={cn(
-                      'space-y-4',
-                      (game.achievements?.length ?? 0) > 0 &&
-                        'border-t border-[var(--border-hairline)] pt-8'
-                    )}
+                    className="space-y-4 border-t border-[var(--border-hairline)] pt-8"
                   >
                     <div className="flex items-baseline justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -2485,6 +2574,7 @@ export function GameDetailView({
         mediaTitle={game.title}
         isAnime={isAnime}
         malId={malId}
+        steamAppId={directAppId ?? steamDetails?.appId ?? null}
         seedWallpapers={seedGalleryWallpapers}
         activeBannerUrl={activeHeroUrl}
         activeProfileWallpaperUrl={activeProfileWallpaperUrl}

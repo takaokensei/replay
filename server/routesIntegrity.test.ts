@@ -29,6 +29,7 @@ function createRouteRecorder() {
   const mockApp = {
     get: record('GET'),
     post: record('POST'),
+    put: record('PUT'),
     patch: record('PATCH'),
     delete: record('DELETE'),
     head: record('HEAD'),
@@ -63,7 +64,9 @@ test('all modular server routers register expected endpoints without duplicates'
 
   const expectedCoreRoutes = [
     'GET /api/catalog/search',
+    'POST /api/catalog/resolve-covers',
     'GET /api/catalog/details/:appId',
+    'GET /api/catalog/wallpapers',
     'GET /api/anime/search',
     'GET /api/anime/details/:malId',
     'GET /api/anime/wallpapers/:malId',
@@ -96,6 +99,8 @@ test('all modular server routers register expected endpoints without duplicates'
     'GET /auth/mal/callback',
     'POST /api/auth/mal/logout',
     'POST /api/auth/mal/sync',
+    'PUT /api/auth/mal/list/:malId',
+    'DELETE /api/auth/mal/list/:malId',
   ];
 
   for (const route of expectedCoreRoutes) {

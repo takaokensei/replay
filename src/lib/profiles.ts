@@ -67,7 +67,7 @@ export const PROFILE_WALLPAPER_PRESETS: readonly ProfileWallpaperPreset[] = [
 ] as const;
 
 export const PROFILE_AVATAR_PRESETS: readonly ProfileAvatarPreset[] = [
-  { id: 'blue', label: 'Apple Blue', initials: 'R', bg: '#0A84FF', fg: '#FFFFFF' },
+  { id: 'blue', label: 'Apple Blue', initials: 'R', bg: '#0070E0', fg: '#FFFFFF' },
   { id: 'graphite', label: 'Graphite', initials: 'G', bg: '#3A3A3C', fg: '#F5F5F7' },
   { id: 'slate', label: 'Nord Slate', initials: 'N', bg: '#4C566A', fg: '#ECEFF4' },
   { id: 'stone', label: 'Warm Stone', initials: 'S', bg: '#57534E', fg: '#FAFAF9' },
@@ -89,19 +89,86 @@ function getStorage(storage?: StorageLike | null): StorageLike | null {
   }
 }
 
+export const MAX_UPLOADED_IMAGE_BYTES = 1_800_000;
+export const ALLOWED_RASTER_IMAGE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+] as const;
+export const RASTER_IMAGE_FILE_ACCEPT = ALLOWED_RASTER_IMAGE_MIME_TYPES.join(',');
+
+const SAFE_RASTER_DATA_URL_PATTERN =
+  /^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+const UNSAFE_MEDIA_URL_CHAR_PATTERN = /[\u0000-\u001F\u007F"'\\]/;
+const MAX_MEDIA_HTTP_URL_LENGTH = 2048;
+
+export function isAllowedRasterImageMimeType(mimeType: string | null | undefined): boolean {
+  if (!mimeType) return false;
+  const normalized = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return (ALLOWED_RASTER_IMAGE_MIME_TYPES as readonly string[]).includes(normalized);
+}
+
 export function isSafeMediaDataOrHttpUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('data:image/')) {
-    return trimmed.length <= 2_500_000;
+  if (trimmed.toLowerCase().startsWith('data:')) {
+    return trimmed.length <= 2_500_000 && SAFE_RASTER_DATA_URL_PATTERN.test(trimmed);
+  }
+  if (
+    trimmed.length > MAX_MEDIA_HTTP_URL_LENGTH ||
+    UNSAFE_MEDIA_URL_CHAR_PATTERN.test(trimmed)
+  ) {
+    return false;
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
+}
+
+export function toSafeCssBackgroundImageUrl(
+  url: string | null | undefined
+): string | undefined {
+  if (!isSafeMediaDataOrHttpUrl(url)) return undefined;
+  const safe = (url ?? '').trim().replace(/["\\]/g, (ch) => encodeURIComponent(ch));
+  return `url("${safe}")`;
+}
+
+export function readRasterImageFileAsDataUrl(
+  file: File,
+  maxBytes = MAX_UPLOADED_IMAGE_BYTES
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedRasterImageMimeType(file.type)) {
+      reject(new Error('invalid_type'));
+      return;
+    }
+    if (!Number.isFinite(file.size) || file.size <= 0 || file.size > maxBytes) {
+      reject(new Error(file.size > maxBytes ? 'too_large' : 'invalid_type'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && isSafeMediaDataOrHttpUrl(reader.result)) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('read_failed'));
+      }
+    };
+    reader.onerror = () => reject(new Error('read_failed'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function createDefaultProfile(name = 'Principal'): UserProfile {

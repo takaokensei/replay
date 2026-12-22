@@ -45,6 +45,44 @@ export function isSessionRunning(session: LivePlaySession | null): boolean {
   return Boolean(session && session.resumedAtMs !== null);
 }
 
+export function isLiveSessionForProfile(
+  session: LivePlaySession | null,
+  activeProfileId: string
+): session is LivePlaySession {
+  return Boolean(
+    session &&
+      activeProfileId &&
+      session.profileId === activeProfileId
+  );
+}
+
+export type LiveSessionTargetResolution =
+  | { ok: true; game: GameItem }
+  | { ok: false; reason: 'no-session' | 'profile-mismatch' | 'game-not-found' };
+
+/**
+ * Resolves the target game for finishing a live play session while enforcing
+ * strict profile ownership so switching profiles can never overwrite another
+ * profile's game or silently discard a session for a missing game.
+ */
+export function resolveLiveSessionTarget(
+  session: LivePlaySession | null,
+  activeProfileId: string,
+  gamesById: ReadonlyMap<number, GameItem>
+): LiveSessionTargetResolution {
+  if (!session) {
+    return { ok: false, reason: 'no-session' };
+  }
+  if (!isLiveSessionForProfile(session, activeProfileId)) {
+    return { ok: false, reason: 'profile-mismatch' };
+  }
+  const game = gamesById.get(session.gameId);
+  if (!game) {
+    return { ok: false, reason: 'game-not-found' };
+  }
+  return { ok: true, game };
+}
+
 export function getElapsedSessionMs(
   session: LivePlaySession | null,
   nowMs: number = Date.now()

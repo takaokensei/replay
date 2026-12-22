@@ -2,10 +2,15 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { GameCover } from '@/src/components/GameCover';
 import { QuickEpisodeControl } from '@/src/components/QuickEpisodeControl';
 import type { GameItem } from '@/src/lib/games-logic';
-import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  resolveLibraryImageHints,
+} from '@/src/lib/image-cache';
 
 export interface ContinueWatchingCardProps {
   anime: GameItem;
+  index?: number;
   widescreenArt: string | null;
   nextAiringLabel?: string | null;
   isPt: boolean;
@@ -17,6 +22,7 @@ export interface ContinueWatchingCardProps {
 
 export const ContinueWatchingCard = memo(function ContinueWatchingCard({
   anime,
+  index,
   widescreenArt,
   nextAiringLabel,
   isPt,
@@ -25,6 +31,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
   onSetEpisodeProgress,
   onWatchDrive,
 }: ContinueWatchingCardProps) {
+  const imgHints = resolveLibraryImageHints({
+    surface: 'continue-shelf',
+    index,
+  });
   const watched = anime.episodesWatched ?? 0;
   const total = anime.totalEpisodes ?? null;
   const pct =
@@ -87,7 +97,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
               ref={bannerRef}
               src={widescreenArt}
               alt={anime.title}
-              loading="eager"
+              width={640}
+              height={360}
+              loading={imgHints.loading}
+              fetchPriority={imgHints.fetchPriority}
               decoding="async"
               referrerPolicy="no-referrer"
               data-art-kind="widescreen"
@@ -107,7 +120,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
             <img
               src={anime.coverUrl}
               alt={anime.title}
-              loading="lazy"
+              width={640}
+              height={360}
+              loading={imgHints.loading}
+              fetchPriority={imgHints.fetchPriority}
               decoding="async"
               referrerPolicy="no-referrer"
               data-art-kind="fallback-crop"

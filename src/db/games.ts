@@ -1,6 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
-import { db } from './index.ts';
-import { games, type DbGame } from './schema.ts';
+import { pool } from './index.ts';
 import {
   ALL_INITIAL_SEEDS,
   parseJsonArraySafe,
@@ -17,32 +15,140 @@ import {
   sanitizeProfileId,
 } from '../lib/profile-library.ts';
 
-function mapDbGameToItem(row: DbGame): GameItem {
+interface GameRow {
+  id: number;
+  user_id: number;
+  profile_id: string;
+  title: string;
+  developer: string;
+  platform: string;
+  genre: string;
+  release_year: number;
+  status: string;
+  rating: number | null;
+  hours_played: number;
+  is_favorite: boolean;
+  cover_url: string | null;
+  accent_tone: string;
+  summary: string;
+  notes: string;
+  sessions_json: string;
+  goals_json: string;
+  achievements_json: string;
+  media_type: string;
+  episodes_watched: number;
+  total_episodes: number | null;
+  external_id: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+const GAME_SELECT_COLUMNS = `
+  id, user_id, profile_id, title, developer, platform, genre, release_year,
+  status, rating, hours_played, is_favorite, cover_url, accent_tone, summary,
+  notes, sessions_json, goals_json, achievements_json, media_type,
+  episodes_watched, total_episodes, external_id, created_at, updated_at
+`;
+
+const GAME_INSERT_COLUMNS = `
+  user_id, profile_id, title, developer, platform, genre, release_year,
+  status, rating, hours_played, is_favorite, cover_url, accent_tone, summary,
+  notes, sessions_json, goals_json, achievements_json, media_type,
+  episodes_watched, total_episodes, external_id, created_at, updated_at
+`;
+
+function toIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function mapGameRowToItem(row: GameRow): GameItem {
   return {
     id: row.id,
     title: row.title,
     developer: row.developer,
     platform: row.platform,
     genre: row.genre,
-    releaseYear: row.releaseYear,
+    releaseYear: row.release_year,
     status: row.status as GameStatus,
     rating: row.rating,
-    hoursPlayed: row.hoursPlayed,
-    isFavorite: row.isFavorite,
-    coverUrl: row.coverUrl,
-    accentTone: row.accentTone,
+    hoursPlayed: row.hours_played,
+    isFavorite: row.is_favorite,
+    coverUrl: row.cover_url,
+    accentTone: row.accent_tone,
     summary: row.summary,
     notes: row.notes,
-    sessions: parseJsonArraySafe(row.sessionsJson, sanitizeSessions),
-    goals: parseJsonArraySafe(row.goalsJson, sanitizeGoals),
-    achievements: parseJsonArraySafe(row.achievementsJson, sanitizeAchievements),
-    mediaType: (row.mediaType === 'anime' ? 'anime' : 'game') as MediaType,
-    episodesWatched: row.episodesWatched ?? 0,
-    totalEpisodes: row.totalEpisodes ?? null,
-    externalId: row.externalId ?? null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
+    sessions: parseJsonArraySafe(row.sessions_json, sanitizeSessions),
+    goals: parseJsonArraySafe(row.goals_json, sanitizeGoals),
+    achievements: parseJsonArraySafe(row.achievements_json, sanitizeAchievements),
+    mediaType: (row.media_type === 'anime' ? 'anime' : 'game') as MediaType,
+    episodesWatched: row.episodes_watched ?? 0,
+    totalEpisodes: row.total_episodes ?? null,
+    externalId: row.external_id ?? null,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
+}
+
+function buildInsertTuple(
+  userId: number,
+  safeProfileId: string,
+  input: GameFormInput,
+  now: Date
+): unknown[] {
+  return [
+    userId,
+    safeProfileId,
+    input.title.trim(),
+    input.developer.trim(),
+    input.platform.trim(),
+    input.genre.trim(),
+    input.releaseYear,
+    input.status,
+    input.rating,
+    Math.max(0, Math.round(input.hoursPlayed)),
+    Boolean(input.isFavorite),
+    input.coverUrl ? input.coverUrl.trim() : null,
+    input.accentTone ?? 'slate',
+    input.summary.trim(),
+    input.notes.trim(),
+    JSON.stringify(sanitizeSessions(input.sessions ?? [])),
+    JSON.stringify(sanitizeGoals(input.goals ?? [])),
+    JSON.stringify(sanitizeAchievements(input.achievements ?? [])),
+    input.mediaType === 'anime' ? 'anime' : 'game',
+    Math.max(0, Math.round(input.episodesWatched ?? 0)),
+    typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
+      ? Math.round(input.totalEpisodes)
+      : null,
+    input.externalId ? input.externalId.trim().slice(0, 80) : null,
+    now,
+    now,
+  ];
+}
+
+async function insertManyGames(rows: unknown[][]): Promise<GameItem[]> {
+  if (rows.length === 0) return [];
+  const colsPerRow = rows[0].length;
+  const params: unknown[] = [];
+  const valuePlaceholders: string[] = [];
+
+  for (const row of rows) {
+    const start = params.length + 1;
+    const placeholders: string[] = [];
+    for (let i = 0; i < colsPerRow; i++) {
+      placeholders.push(`$${start + i}`);
+    }
+    valuePlaceholders.push(`(${placeholders.join(', ')})`);
+    params.push(...row);
+  }
+
+  const result = await pool.query<GameRow>(
+    `INSERT INTO games (${GAME_INSERT_COLUMNS})
+     VALUES ${valuePlaceholders.join(', ')}
+     RETURNING ${GAME_SELECT_COLUMNS}`,
+    params
+  );
+
+  return result.rows.map(mapGameRowToItem);
 }
 
 export async function listGamesForUser(
@@ -51,46 +157,26 @@ export async function listGamesForUser(
 ): Promise<GameItem[]> {
   const safeProfileId = sanitizeProfileId(profileId);
   try {
-    const existing = await db
-      .select()
-      .from(games)
-      .where(and(eq(games.userId, userId), eq(games.profileId, safeProfileId)))
-      .orderBy(desc(games.updatedAt), desc(games.id));
+    const existing = await pool.query<GameRow>(
+      `SELECT ${GAME_SELECT_COLUMNS}
+       FROM games
+       WHERE user_id = $1 AND profile_id = $2
+       ORDER BY updated_at DESC, id DESC`,
+      [userId, safeProfileId]
+    );
 
-    if (existing.length === 0 && safeProfileId === DEFAULT_LIBRARY_PROFILE_ID) {
-      const inserted = await db
-        .insert(games)
-        .values(
-          ALL_INITIAL_SEEDS.map((seed) => ({
-            userId,
-            profileId: safeProfileId,
-            title: seed.title,
-            developer: seed.developer,
-            platform: seed.platform,
-            genre: seed.genre,
-            releaseYear: seed.releaseYear,
-            status: seed.status,
-            rating: seed.rating,
-            hoursPlayed: seed.hoursPlayed,
-            isFavorite: seed.isFavorite,
-            coverUrl: seed.coverUrl,
-            accentTone: seed.accentTone,
-            summary: seed.summary,
-            notes: seed.notes,
-            sessionsJson: JSON.stringify(seed.sessions ?? []),
-            goalsJson: JSON.stringify(seed.goals ?? []),
-            achievementsJson: JSON.stringify(seed.achievements ?? []),
-            mediaType: seed.mediaType ?? 'game',
-            episodesWatched: seed.episodesWatched ?? 0,
-            totalEpisodes: seed.totalEpisodes ?? null,
-            externalId: seed.externalId ?? null,
-          }))
-        )
-        .returning();
-      return inserted.map(mapDbGameToItem);
+    if (
+      existing.rows.length === 0 &&
+      safeProfileId === DEFAULT_LIBRARY_PROFILE_ID
+    ) {
+      const now = new Date();
+      const seedRows = ALL_INITIAL_SEEDS.map((seed) =>
+        buildInsertTuple(userId, safeProfileId, seed, now)
+      );
+      return await insertManyGames(seedRows);
     }
 
-    return existing.map(mapDbGameToItem);
+    return existing.rows.map(mapGameRowToItem);
   } catch (error) {
     console.error('Database query failed in listGamesForUser:', error);
     throw new Error('Não foi possível carregar sua biblioteca.', {
@@ -107,42 +193,10 @@ export async function createGameForUser(
   const safeProfileId = sanitizeProfileId(profileId);
   try {
     const now = new Date();
-    const [created] = await db
-      .insert(games)
-      .values({
-        userId,
-        profileId: safeProfileId,
-        title: input.title.trim(),
-        developer: input.developer.trim(),
-        platform: input.platform.trim(),
-        genre: input.genre.trim(),
-        releaseYear: input.releaseYear,
-        status: input.status,
-        rating: input.rating,
-        hoursPlayed: Math.max(0, Math.round(input.hoursPlayed)),
-        isFavorite: Boolean(input.isFavorite),
-        coverUrl: input.coverUrl ? input.coverUrl.trim() : null,
-        accentTone: input.accentTone ?? 'slate',
-        summary: input.summary.trim(),
-        notes: input.notes.trim(),
-        sessionsJson: JSON.stringify(sanitizeSessions(input.sessions ?? [])),
-        goalsJson: JSON.stringify(sanitizeGoals(input.goals ?? [])),
-        achievementsJson: JSON.stringify(
-          sanitizeAchievements(input.achievements ?? [])
-        ),
-        mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
-        episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
-        totalEpisodes:
-          typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
-            ? Math.round(input.totalEpisodes)
-            : null,
-        externalId: input.externalId ? input.externalId.trim().slice(0, 80) : null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-
-    return mapDbGameToItem(created);
+    const [created] = await insertManyGames([
+      buildInsertTuple(userId, safeProfileId, input, now),
+    ]);
+    return created;
   } catch (error) {
     console.error('Database query failed in createGameForUser:', error);
     throw new Error('Não foi possível salvar o jogo.', { cause: error });
@@ -158,40 +212,10 @@ export async function createGamesBulkForUser(
   const safeProfileId = sanitizeProfileId(profileId);
   try {
     const now = new Date();
-    const rows = inputs.map((input) => ({
-      userId,
-      profileId: safeProfileId,
-      title: input.title.trim(),
-      developer: input.developer.trim(),
-      platform: input.platform.trim(),
-      genre: input.genre.trim(),
-      releaseYear: input.releaseYear,
-      status: input.status,
-      rating: input.rating,
-      hoursPlayed: Math.max(0, Math.round(input.hoursPlayed)),
-      isFavorite: Boolean(input.isFavorite),
-      coverUrl: input.coverUrl ? input.coverUrl.trim() : null,
-      accentTone: input.accentTone ?? 'slate',
-      summary: input.summary.trim(),
-      notes: input.notes.trim(),
-      sessionsJson: JSON.stringify(sanitizeSessions(input.sessions ?? [])),
-      goalsJson: JSON.stringify(sanitizeGoals(input.goals ?? [])),
-      achievementsJson: JSON.stringify(
-        sanitizeAchievements(input.achievements ?? [])
-      ),
-      mediaType: input.mediaType === 'anime' ? 'anime' : 'game',
-      episodesWatched: Math.max(0, Math.round(input.episodesWatched ?? 0)),
-      totalEpisodes:
-        typeof input.totalEpisodes === 'number' && input.totalEpisodes > 0
-          ? Math.round(input.totalEpisodes)
-          : null,
-      externalId: input.externalId ? input.externalId.trim().slice(0, 80) : null,
-      createdAt: now,
-      updatedAt: now,
-    }));
-
-    const inserted = await db.insert(games).values(rows).returning();
-    return inserted.map(mapDbGameToItem);
+    const rows = inputs.map((input) =>
+      buildInsertTuple(userId, safeProfileId, input, now)
+    );
+    return await insertManyGames(rows);
   } catch (error) {
     console.error('Database query failed in createGamesBulkForUser:', error);
     throw new Error('Não foi possível importar os jogos.', { cause: error });
@@ -206,71 +230,78 @@ export async function updateGameForUser(
 ): Promise<GameItem | null> {
   const safeProfileId = sanitizeProfileId(profileId);
   try {
-    const updatePayload: Record<string, unknown> = {
-      updatedAt: new Date(),
+    const setClauses: string[] = [];
+    const params: unknown[] = [];
+
+    const addField = (column: string, value: unknown) => {
+      params.push(value);
+      setClauses.push(`${column} = $${params.length}`);
     };
 
-    if (patch.title !== undefined) updatePayload.title = patch.title.trim();
+    addField('updated_at', new Date());
+    if (patch.title !== undefined) addField('title', patch.title.trim());
     if (patch.developer !== undefined)
-      updatePayload.developer = patch.developer.trim();
+      addField('developer', patch.developer.trim());
     if (patch.platform !== undefined)
-      updatePayload.platform = patch.platform.trim();
-    if (patch.genre !== undefined) updatePayload.genre = patch.genre.trim();
+      addField('platform', patch.platform.trim());
+    if (patch.genre !== undefined) addField('genre', patch.genre.trim());
     if (patch.releaseYear !== undefined)
-      updatePayload.releaseYear = patch.releaseYear;
-    if (patch.status !== undefined) updatePayload.status = patch.status;
-    if (patch.rating !== undefined) updatePayload.rating = patch.rating;
+      addField('release_year', patch.releaseYear);
+    if (patch.status !== undefined) addField('status', patch.status);
+    if (patch.rating !== undefined) addField('rating', patch.rating);
     if (patch.hoursPlayed !== undefined)
-      updatePayload.hoursPlayed = Math.max(0, Math.round(patch.hoursPlayed));
+      addField('hours_played', Math.max(0, Math.round(patch.hoursPlayed)));
     if (patch.isFavorite !== undefined)
-      updatePayload.isFavorite = Boolean(patch.isFavorite);
+      addField('is_favorite', Boolean(patch.isFavorite));
     if (patch.coverUrl !== undefined)
-      updatePayload.coverUrl = patch.coverUrl ? patch.coverUrl.trim() : null;
+      addField('cover_url', patch.coverUrl ? patch.coverUrl.trim() : null);
     if (patch.accentTone !== undefined)
-      updatePayload.accentTone = patch.accentTone;
-    if (patch.summary !== undefined)
-      updatePayload.summary = patch.summary.trim();
-    if (patch.notes !== undefined) updatePayload.notes = patch.notes.trim();
+      addField('accent_tone', patch.accentTone);
+    if (patch.summary !== undefined) addField('summary', patch.summary.trim());
+    if (patch.notes !== undefined) addField('notes', patch.notes.trim());
     if (patch.sessions !== undefined)
-      updatePayload.sessionsJson = JSON.stringify(
-        sanitizeSessions(patch.sessions)
-      );
+      addField('sessions_json', JSON.stringify(sanitizeSessions(patch.sessions)));
     if (patch.goals !== undefined)
-      updatePayload.goalsJson = JSON.stringify(sanitizeGoals(patch.goals));
+      addField('goals_json', JSON.stringify(sanitizeGoals(patch.goals)));
     if (patch.achievements !== undefined)
-      updatePayload.achievementsJson = JSON.stringify(
-        sanitizeAchievements(patch.achievements)
+      addField(
+        'achievements_json',
+        JSON.stringify(sanitizeAchievements(patch.achievements))
       );
     if (patch.mediaType !== undefined)
-      updatePayload.mediaType = patch.mediaType === 'anime' ? 'anime' : 'game';
+      addField('media_type', patch.mediaType === 'anime' ? 'anime' : 'game');
     if (patch.episodesWatched !== undefined)
-      updatePayload.episodesWatched = Math.max(
-        0,
-        Math.round(patch.episodesWatched)
+      addField(
+        'episodes_watched',
+        Math.max(0, Math.round(patch.episodesWatched))
       );
     if (patch.totalEpisodes !== undefined)
-      updatePayload.totalEpisodes =
+      addField(
+        'total_episodes',
         patch.totalEpisodes === null
           ? null
-          : Math.max(1, Math.round(patch.totalEpisodes));
+          : Math.max(1, Math.round(patch.totalEpisodes))
+      );
     if (patch.externalId !== undefined)
-      updatePayload.externalId = patch.externalId
-        ? patch.externalId.trim().slice(0, 80)
-        : null;
+      addField(
+        'external_id',
+        patch.externalId ? patch.externalId.trim().slice(0, 80) : null
+      );
 
-    const [updated] = await db
-      .update(games)
-      .set(updatePayload)
-      .where(
-        and(
-          eq(games.id, gameId),
-          eq(games.userId, userId),
-          eq(games.profileId, safeProfileId)
-        )
-      )
-      .returning();
+    params.push(gameId, userId, safeProfileId);
+    const idParam = params.length - 2;
+    const userParam = params.length - 1;
+    const profileParam = params.length;
 
-    return updated ? mapDbGameToItem(updated) : null;
+    const result = await pool.query<GameRow>(
+      `UPDATE games
+       SET ${setClauses.join(', ')}
+       WHERE id = $${idParam} AND user_id = $${userParam} AND profile_id = $${profileParam}
+       RETURNING ${GAME_SELECT_COLUMNS}`,
+      params
+    );
+
+    return result.rows[0] ? mapGameRowToItem(result.rows[0]) : null;
   } catch (error) {
     console.error('Database query failed in updateGameForUser:', error);
     throw new Error('Não foi possível atualizar o jogo.', { cause: error });
@@ -295,32 +326,24 @@ export async function bulkUpdateFavoritesForUser(
 
     let updatedCount = 0;
     if (toFav.length > 0) {
-      const rows = await db
-        .update(games)
-        .set({ isFavorite: true, updatedAt: now })
-        .where(
-          and(
-            eq(games.userId, userId),
-            eq(games.profileId, safeProfileId),
-            inArray(games.id, toFav)
-          )
-        )
-        .returning({ id: games.id });
-      updatedCount += rows.length;
+      const result = await pool.query<{ id: number }>(
+        `UPDATE games
+         SET is_favorite = TRUE, updated_at = $1
+         WHERE user_id = $2 AND profile_id = $3 AND id = ANY($4::int[])
+         RETURNING id`,
+        [now, userId, safeProfileId, toFav]
+      );
+      updatedCount += result.rows.length;
     }
     if (toUnfav.length > 0) {
-      const rows = await db
-        .update(games)
-        .set({ isFavorite: false, updatedAt: now })
-        .where(
-          and(
-            eq(games.userId, userId),
-            eq(games.profileId, safeProfileId),
-            inArray(games.id, toUnfav)
-          )
-        )
-        .returning({ id: games.id });
-      updatedCount += rows.length;
+      const result = await pool.query<{ id: number }>(
+        `UPDATE games
+         SET is_favorite = FALSE, updated_at = $1
+         WHERE user_id = $2 AND profile_id = $3 AND id = ANY($4::int[])
+         RETURNING id`,
+        [now, userId, safeProfileId, toUnfav]
+      );
+      updatedCount += result.rows.length;
     }
     return updatedCount;
   } catch (error) {
@@ -336,18 +359,14 @@ export async function deleteGameForUser(
 ): Promise<boolean> {
   const safeProfileId = sanitizeProfileId(profileId);
   try {
-    const deleted = await db
-      .delete(games)
-      .where(
-        and(
-          eq(games.id, gameId),
-          eq(games.userId, userId),
-          eq(games.profileId, safeProfileId)
-        )
-      )
-      .returning({ id: games.id });
+    const result = await pool.query<{ id: number }>(
+      `DELETE FROM games
+       WHERE id = $1 AND user_id = $2 AND profile_id = $3
+       RETURNING id`,
+      [gameId, userId, safeProfileId]
+    );
 
-    return deleted.length > 0;
+    return result.rows.length > 0;
   } catch (error) {
     console.error('Database query failed in deleteGameForUser:', error);
     throw new Error('Não foi possível remover o jogo.', { cause: error });
@@ -361,11 +380,13 @@ export async function deleteProfileGamesForUser(
   const safeProfileId = sanitizeProfileId(profileId);
   if (safeProfileId === DEFAULT_LIBRARY_PROFILE_ID) return 0;
   try {
-    const deleted = await db
-      .delete(games)
-      .where(and(eq(games.userId, userId), eq(games.profileId, safeProfileId)))
-      .returning({ id: games.id });
-    return deleted.length;
+    const result = await pool.query<{ id: number }>(
+      `DELETE FROM games
+       WHERE user_id = $1 AND profile_id = $2
+       RETURNING id`,
+      [userId, safeProfileId]
+    );
+    return result.rows.length;
   } catch (error) {
     console.error('Database query failed in deleteProfileGamesForUser:', error);
     throw new Error('Não foi possível limpar a biblioteca do perfil.', {

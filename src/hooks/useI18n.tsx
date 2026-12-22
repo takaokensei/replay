@@ -10,12 +10,14 @@ import {
 import {
   DEFAULT_LOCALE,
   formatLocalizedDate,
+  getLoadedLocaleDictionary,
   getLocaleDescriptor,
   interpolate,
+  isLocaleDictionaryLoaded,
+  loadLocaleDictionary,
   resolveLocale,
   SUPPORTED_LOCALES,
   translateGenre as translateGenreForLocale,
-  TRANSLATIONS,
   type AppLocale,
   type LocaleDescriptor,
   type TranslationDictionary,
@@ -50,10 +52,16 @@ function resolveInitialLocale(): AppLocale {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<AppLocale>(resolveInitialLocale);
+  const [dictionary, setDictionary] = useState<TranslationDictionary>(() =>
+    getLoadedLocaleDictionary(resolveInitialLocale())
+  );
 
   const setLocale = useCallback((next: AppLocale) => {
     const resolved = resolveLocale(next);
     setLocaleState(resolved);
+    if (isLocaleDictionaryLoaded(resolved)) {
+      setDictionary(getLoadedLocaleDictionary(resolved));
+    }
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, resolved);
     } catch {
@@ -66,6 +74,22 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = bcp47;
   }, [locale]);
 
+  useEffect(() => {
+    if (isLocaleDictionaryLoaded(locale)) {
+      setDictionary(getLoadedLocaleDictionary(locale));
+      return;
+    }
+    let cancelled = false;
+    void loadLocaleDictionary(locale).then((loaded) => {
+      if (!cancelled) {
+        setDictionary(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
+
   const value = useMemo<I18nContextValue>(() => {
     const descriptor = getLocaleDescriptor(locale);
     return {
@@ -73,14 +97,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       descriptor,
       localeDescriptor: descriptor,
       supportedLocales: SUPPORTED_LOCALES,
-      t: TRANSLATIONS[locale],
+      t: dictionary,
       setLocale,
       format: interpolate,
       translateGenre: (genre: string) => translateGenreForLocale(genre, locale),
       formatDate: (iso: string | undefined, style?: 'short' | 'long') =>
         formatLocalizedDate(iso, locale, style),
     };
-  }, [locale, setLocale]);
+  }, [dictionary, locale, setLocale]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
@@ -94,7 +118,7 @@ export function useI18n(): I18nContextValue {
       descriptor,
       localeDescriptor: descriptor,
       supportedLocales: SUPPORTED_LOCALES,
-      t: TRANSLATIONS[DEFAULT_LOCALE],
+      t: getLoadedLocaleDictionary(DEFAULT_LOCALE),
       setLocale: () => {},
       format: interpolate,
       translateGenre: (genre: string) =>

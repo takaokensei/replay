@@ -12,6 +12,13 @@ import {
 } from '../src/lib/games-logic.ts';
 import { assessWallpaperQuality } from '../src/lib/wallpapers.ts';
 import {
+  buildAnimeTitleAliases,
+  buildPrecisionWallhavenQuery,
+  evaluateWallhavenCandidate,
+  isHighResLandscapeDimensions,
+  type WallhavenTagInfo,
+} from './wallpaperCurator.ts';
+import {
   cleanHtmlEntities,
   mapSteamGenreToPt,
   normalizeTenraiAnime,
@@ -19,6 +26,11 @@ import {
   setBoundedCache,
   USERNAME_PATTERN,
 } from './serverUtils.ts';
+import {
+  resolveGameCoversBatch,
+  type BatchCoverResolveItem,
+} from './gameCoverResolver.ts';
+import { resolveGameWallpapers } from './gameWallpaperResolver.ts';
 
 async function verifyHighResYoutubeThumb(videoId: string): Promise<string | null> {
   const cleanId = videoId.trim();
@@ -165,6 +177,76 @@ export function registerCatalogRoutes(app: express.Express): void {
     } catch (error) {
       console.error('GET /api/catalog/search error:', error);
       res.status(500).json({ error: 'Não foi possível buscar no catálogo.' });
+    }
+  });
+
+  app.post('/api/catalog/resolve-covers', async (req, res) => {
+    try {
+      const rawItems = (req.body as { items?: unknown } | undefined)?.items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        res.json({ resolved: [] });
+        return;
+      }
+
+      const sanitized: BatchCoverResolveItem[] = [];
+      for (const entry of rawItems.slice(0, 24)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const obj = entry as { id?: unknown; title?: unknown };
+        const validId =
+          (typeof obj.id === 'number' && Number.isInteger(obj.id) && obj.id > 0) ||
+          (typeof obj.id === 'string' && obj.id.trim().length > 0 && obj.id.trim().length <= 64);
+        if (!validId) continue;
+        if (typeof obj.title !== 'string') continue;
+        const cleanTitle = obj.title
+          .replace(/[\u0000-\u001f\u007f]/g, ' ')
+          .trim()
+          .slice(0, 140);
+        if (cleanTitle.length < 2) continue;
+        sanitized.push({
+          id: typeof obj.id === 'string' ? obj.id.trim() : (obj.id as number),
+          title: cleanTitle,
+        });
+      }
+
+      if (sanitized.length === 0) {
+        res.json({ resolved: [] });
+        return;
+      }
+
+      const resolved = await resolveGameCoversBatch(sanitized, 4);
+      res.json({ resolved });
+    } catch (error) {
+      console.error('POST /api/catalog/resolve-covers error:', error);
+      res.status(500).json({ error: 'Não foi possível resolver as capas dos jogos.' });
+    }
+  });
+
+  app.get('/api/catalog/wallpapers', async (req, res) => {
+    try {
+      const rawTitle = String(req.query.title ?? '')
+        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .trim()
+        .slice(0, 140);
+      const rawAppId = Number(req.query.appId);
+      const appId =
+        Number.isInteger(rawAppId) && rawAppId > 0 ? rawAppId : null;
+
+      if (rawTitle.length < 2 && !appId) {
+        res.json({ wallpapers: [] });
+        return;
+      }
+
+      const wallpapers = await resolveGameWallpapers({
+        title: rawTitle,
+        appId,
+      });
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.json({ wallpapers });
+    } catch (error) {
+      console.error('GET /api/catalog/wallpapers error:', error);
+      res
+        .status(500)
+        .json({ error: 'Não foi possível carregar os wallpapers do jogo.' });
     }
   });
 
@@ -937,7 +1019,8 @@ export function registerCatalogRoutes(app: express.Express): void {
         source: ServerWallpaperEntry['source'],
         aspect: 'wide' | 'portrait',
         width?: number | null,
-        height?: number | null
+        height?: number | null,
+        scoreOverride?: number | null
       ) => {
         if (!url || typeof url !== 'string') return;
         const trimmed = url.trim();
@@ -960,7 +1043,10 @@ export function registerCatalogRoutes(app: express.Express): void {
           aspect,
           width: width ?? null,
           height: height ?? null,
-          qualityScore: quality.score,
+          qualityScore:
+            typeof scoreOverride === 'number' && Number.isFinite(scoreOverride)
+              ? scoreOverride
+              : quality.score,
         });
       };
 
@@ -970,7 +1056,10 @@ export function registerCatalogRoutes(app: express.Express): void {
           cachedDetails.bannerUrl,
           'Banner oficial',
           'anilist',
-          'wide'
+          'wide',
+          null,
+          null,
+          96
         );
       }
       for (const wp of cachedDetails?.wallpapers ?? []) {
@@ -984,7 +1073,7 @@ export function registerCatalogRoutes(app: express.Express): void {
         );
       }
 
-      const [alRes, videosRes] = await Promise.allSettled([
+      const [alRes, videosRes, kitsuMappingRes] = await Promise.allSettled([
         fetch('https://graphql.anilist.co', {
           method: 'POST',
           headers: {
@@ -995,9 +1084,15 @@ export function registerCatalogRoutes(app: express.Express): void {
             query: `
               query ($idMal: Int) {
                 Media(idMal: $idMal, type: ANIME) {
-                  title { romaji english }
+                  title { romaji english native }
+                  synonyms
                   bannerImage
                   trailer { id site }
+                  characters(sort: [ROLE, FAVOURITES_DESC], perPage: 6) {
+                    nodes {
+                      name { full }
+                    }
+                  }
                 }
               }
             `,
@@ -1009,29 +1104,58 @@ export function registerCatalogRoutes(app: express.Express): void {
           headers: { Accept: 'application/json' },
           signal: AbortSignal.timeout(3500),
         }),
+        fetch(
+          `https://kitsu.io/api/edge/mappings?filter[externalSite]=myanimelist/anime&filter[externalId]=${malId}&include=item`,
+          {
+            headers: { Accept: 'application/vnd.api+json' },
+            signal: AbortSignal.timeout(3500),
+          }
+        ),
       ]);
 
       let searchTitle = '';
+      let titleAliases: string[] = [];
+      let leadCharacterNames: string[] = [];
       const youtubeCandidateIds = new Set<string>();
 
       if (alRes.status === 'fulfilled' && alRes.value?.ok) {
         const json = (await alRes.value.json().catch(() => ({}))) as {
           data?: {
             Media?: {
-              title?: { romaji?: string | null; english?: string | null };
+              title?: {
+                romaji?: string | null;
+                english?: string | null;
+                native?: string | null;
+              };
+              synonyms?: Array<string | null>;
               bannerImage?: string | null;
               trailer?: { id?: string | null; site?: string | null };
+              characters?: {
+                nodes?: Array<{ name?: { full?: string | null } | null }>;
+              };
             };
           };
         };
         const m = json.data?.Media;
         if (m) {
           searchTitle = (m.title?.english || m.title?.romaji || '').trim();
+          titleAliases = buildAnimeTitleAliases({
+            english: m.title?.english,
+            romaji: m.title?.romaji,
+            native: m.title?.native,
+            synonyms: m.synonyms,
+          });
+          leadCharacterNames = (m.characters?.nodes ?? [])
+            .map((node) => node?.name?.full?.trim() || '')
+            .filter(Boolean);
           pushWallpaper(
             m.bannerImage,
             'Banner oficial (AniList)',
             'anilist',
-            'wide'
+            'wide',
+            null,
+            null,
+            97
           );
           if (
             m.trailer?.site?.toLowerCase() === 'youtube' &&
@@ -1039,6 +1163,55 @@ export function registerCatalogRoutes(app: express.Express): void {
             /^[A-Za-z0-9_-]{6,20}$/.test(m.trailer.id.trim())
           ) {
             youtubeCandidateIds.add(m.trailer.id.trim());
+          }
+        }
+      }
+
+      // Exact Kitsu MAL-ID mapping (never fuzzy text matching)
+      if (kitsuMappingRes.status === 'fulfilled' && kitsuMappingRes.value?.ok) {
+        const kitsuJson = (await kitsuMappingRes.value.json().catch(() => ({}))) as {
+          included?: Array<{
+            type?: string;
+            attributes?: {
+              canonicalTitle?: string | null;
+              coverImage?: {
+                original?: string | null;
+                large?: string | null;
+                meta?: {
+                  dimensions?: {
+                    original?: {
+                      width?: number | null;
+                      height?: number | null;
+                    };
+                  };
+                };
+              };
+            };
+          }>;
+        };
+        for (const entry of kitsuJson.included ?? []) {
+          if (entry.type !== 'anime') continue;
+          if (!searchTitle && entry.attributes?.canonicalTitle) {
+            searchTitle = entry.attributes.canonicalTitle.trim();
+            titleAliases = buildAnimeTitleAliases({
+              fallback: searchTitle,
+            });
+          }
+          const cover = entry.attributes?.coverImage;
+          const origUrl = cover?.original ?? cover?.large ?? null;
+          const dims = cover?.meta?.dimensions?.original;
+          const w = dims?.width ?? 1680;
+          const h = dims?.height ?? 500;
+          if (origUrl && w >= 1200) {
+            pushWallpaper(
+              origUrl,
+              'Banner oficial (Kitsu)',
+              'kitsu',
+              'wide',
+              w,
+              h,
+              95
+            );
           }
         }
       }
@@ -1075,36 +1248,20 @@ export function registerCatalogRoutes(app: express.Express): void {
         }
       }
 
-      const cleanQuery = searchTitle
-        .replace(/\b(season|part|cour|ova|movie)\s*\d*/gi, '')
-        .replace(/[:;!?()[\]]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 64);
+      const precisionQuery = buildPrecisionWallhavenQuery(searchTitle);
 
-      const [wallhavenRes, kitsuRes, ...ytVerified] = await Promise.allSettled([
-        cleanQuery.length >= 2
+      const [wallhavenRes, ...ytVerified] = await Promise.allSettled([
+        precisionQuery.length >= 4
           ? fetch(
               `https://wallhaven.cc/api/v1/search?q=${encodeURIComponent(
-                cleanQuery
-              )}&categories=010&purity=100&atleast=1920x1080&ratios=16x9,16x10,21x9&sorting=favorites`,
+                precisionQuery
+              )}&categories=010&purity=100&atleast=1920x1080&ratios=16x9,16x10,21x9&sorting=relevance`,
               {
                 headers: {
                   Accept: 'application/json',
                   'User-Agent': 'REPLAYLibrary/1.0',
                 },
                 signal: AbortSignal.timeout(4000),
-              }
-            )
-          : Promise.resolve(null),
-        cleanQuery.length >= 2
-          ? fetch(
-              `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(
-                cleanQuery
-              )}&page[limit]=3`,
-              {
-                headers: { Accept: 'application/vnd.api+json' },
-                signal: AbortSignal.timeout(3500),
               }
             )
           : Promise.resolve(null),
@@ -1116,60 +1273,93 @@ export function registerCatalogRoutes(app: express.Express): void {
       if (wallhavenRes.status === 'fulfilled' && wallhavenRes.value?.ok) {
         const whJson = (await wallhavenRes.value.json().catch(() => ({}))) as {
           data?: Array<{
+            id?: string;
             path?: string;
             dimension_x?: number;
             dimension_y?: number;
             resolution?: string;
+            favorites?: number;
+            views?: number;
           }>;
         };
-        for (const [idx, item] of (whJson.data ?? []).slice(0, 10).entries()) {
-          if (!item?.path) continue;
+        const rawCandidates = (whJson.data ?? [])
+          .filter(
+            (item): item is Required<Pick<typeof item, 'id' | 'path'>> & typeof item =>
+              typeof item?.id === 'string' &&
+              /^[a-z0-9]{4,12}$/i.test(item.id) &&
+              typeof item?.path === 'string' &&
+              isHighResLandscapeDimensions(
+                item.dimension_x ?? null,
+                item.dimension_y ?? null
+              )
+          )
+          .slice(0, 8);
+
+        // Fetch tag metadata for top candidates in parallel to strictly block crossovers/collages
+        const detailedCandidates = await Promise.allSettled(
+          rawCandidates.map(async (cand) => {
+            const detailRes = await fetch(
+              `https://wallhaven.cc/api/v1/w/${encodeURIComponent(cand.id)}`,
+              {
+                headers: {
+                  Accept: 'application/json',
+                  'User-Agent': 'REPLAYLibrary/1.0',
+                },
+                signal: AbortSignal.timeout(2600),
+              }
+            );
+            if (!detailRes.ok) return null;
+            const detailJson = (await detailRes.json().catch(() => ({}))) as {
+              data?: {
+                tags?: WallhavenTagInfo[];
+              };
+            };
+            return {
+              candidate: cand,
+              tags: Array.isArray(detailJson.data?.tags)
+                ? detailJson.data.tags
+                : [],
+            };
+          })
+        );
+
+        let verifiedCount = 0;
+        for (const entry of detailedCandidates) {
+          if (entry.status !== 'fulfilled' || !entry.value) continue;
+          const { candidate, tags } = entry.value;
           const w =
-            typeof item.dimension_x === 'number' ? item.dimension_x : null;
+            typeof candidate.dimension_x === 'number'
+              ? candidate.dimension_x
+              : null;
           const h =
-            typeof item.dimension_y === 'number' ? item.dimension_y : null;
-          const resLabel = w && h ? `${w} × ${h}` : item.resolution || 'HD';
+            typeof candidate.dimension_y === 'number'
+              ? candidate.dimension_y
+              : null;
+          const evalResult = evaluateWallhavenCandidate(
+            {
+              id: candidate.id,
+              path: candidate.path,
+              width: w,
+              height: h,
+              tags,
+              favorites: candidate.favorites,
+              views: candidate.views,
+            },
+            titleAliases,
+            leadCharacterNames
+          );
+          if (!evalResult.accepted) continue;
+          verifiedCount += 1;
+          const resLabel = w && h ? `${w} × ${h}` : candidate.resolution || 'HD';
+          const tierTag = w && w >= 3840 ? '4K' : w && w >= 2560 ? 'QHD' : 'HD';
           pushWallpaper(
-            item.path,
-            `Wallpaper HD ${idx + 1} (${resLabel})`,
+            candidate.path,
+            `Wallpaper ${tierTag} ${verifiedCount} (${resLabel})`,
             'wallhaven',
             'wide',
             w,
-            h
-          );
-        }
-      }
-
-      if (kitsuRes.status === 'fulfilled' && kitsuRes.value?.ok) {
-        const kitsuJson = (await kitsuRes.value.json().catch(() => ({}))) as {
-          data?: Array<{
-            attributes?: {
-              coverImage?: {
-                original?: string | null;
-                large?: string | null;
-                meta?: {
-                  dimensions?: {
-                    original?: {
-                      width?: number | null;
-                      height?: number | null;
-                    };
-                  };
-                };
-              };
-            };
-          }>;
-        };
-        for (const entry of (kitsuJson.data ?? []).slice(0, 2)) {
-          const cover = entry.attributes?.coverImage;
-          const origUrl = cover?.original ?? cover?.large ?? null;
-          const dims = cover?.meta?.dimensions?.original;
-          pushWallpaper(
-            origUrl,
-            'Arte Widescreen (Kitsu)',
-            'kitsu',
-            'wide',
-            dims?.width ?? 1680,
-            dims?.height ?? 500
+            h,
+            evalResult.relevanceScore
           );
         }
       }
@@ -1178,17 +1368,18 @@ export function registerCatalogRoutes(app: express.Express): void {
         if (resEntry.status === 'fulfilled' && resEntry.value) {
           pushWallpaper(
             resEntry.value,
-            `Cena HD ${idx + 1} (1280 × 720)`,
+            `Cena oficial HD ${idx + 1} (1280 × 720)`,
             'anilist',
             'wide',
             1280,
-            720
+            720,
+            78
           );
         }
       });
 
       wallpapers.sort((a, b) => b.qualityScore - a.qualityScore);
-      const result = wallpapers.slice(0, 18);
+      const result = wallpapers.slice(0, 16);
       setBoundedCache(animeWallpapersCache, malId, {
         expiresAt: Date.now() + 60 * 60_000,
         wallpapers: result,

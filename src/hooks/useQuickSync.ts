@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useMalOAuth } from '@/src/hooks/useMalOAuth';
 import { buildApiUrl } from '@/src/lib/api';
 import {
   mergeCompletionDates,
+  saveActivityDates,
   saveCompletionDates,
   type CompletionDateMap,
 } from '@/src/lib/completion-dates';
 import type { GameFormInput, GameItem } from '@/src/lib/games-logic';
-import { buildNonDestructiveQuickSyncPlan } from '@/src/lib/library-features';
+import {
+  buildNonDestructiveQuickSyncPlan,
+  resolveQuickSyncUsernameForProfile,
+  shouldCommitQuickSyncResult,
+} from '@/src/lib/library-features';
 
 export type QuickSyncProvider = 'mal' | 'anilist';
 
@@ -29,10 +34,13 @@ interface UseQuickSyncOptions {
     mode: 'skip' | 'update-hours'
   ) => Promise<unknown>;
   setCompletionDates: Dispatch<SetStateAction<CompletionDateMap>>;
+  setActivityDates: Dispatch<SetStateAction<CompletionDateMap>>;
   showToast: (message: string) => void;
   format: (template: string, values: Record<string, string | number>) => string;
   messages: QuickSyncMessages;
 }
+
+const AUTO_PULL_THROTTLE_MS = 3 * 60_000; // 3 minutes between silent MAL -> App pulls
 
 export function useQuickSync({
   activeProfileId,
@@ -41,6 +49,7 @@ export function useQuickSync({
   rawUpdateGame,
   importGames,
   setCompletionDates,
+  setActivityDates,
   showToast,
   format,
   messages,
@@ -49,67 +58,185 @@ export function useQuickSync({
   const [quickSyncOpen, setQuickSyncOpen] = useState(false);
   const [quickSyncProvider, setQuickSyncProvider] =
     useState<QuickSyncProvider>('mal');
-  const [quickSyncUsername, setQuickSyncUsername] = useState(
-    () => activeProfileMalUsername || ''
+  const [quickSyncUsername, setQuickSyncUsername] = useState(() =>
+    resolveQuickSyncUsernameForProfile(activeProfileMalUsername)
   );
   const [quickSyncBusy, setQuickSyncBusy] = useState(false);
   const [quickSyncError, setQuickSyncError] = useState<string | null>(null);
+  const lastAutoPullAtRef = useRef<number>(0);
+  const syncInFlightRef = useRef(false);
+  const activeProfileIdRef = useRef(activeProfileId);
+  activeProfileIdRef.current = activeProfileId;
+  const gamesRef = useRef(games);
+  gamesRef.current = games;
 
   useEffect(() => {
-    if (activeProfileMalUsername) {
-      setQuickSyncUsername(activeProfileMalUsername);
-    }
-  }, [activeProfileMalUsername]);
-
-  const handleRunMalOAuthSync = useCallback(async () => {
-    if (quickSyncBusy) return;
-    setQuickSyncBusy(true);
+    setQuickSyncUsername(
+      resolveQuickSyncUsernameForProfile(activeProfileMalUsername)
+    );
     setQuickSyncError(null);
-    try {
-      const result = await malOAuth.syncAuthenticatedList();
+  }, [activeProfileId, activeProfileMalUsername]);
+
+  const applyMalOAuthSyncResult = useCallback(
+    async (
+      result: Awaited<ReturnType<typeof malOAuth.syncAuthenticatedList>>,
+      requestProfileId: string,
+      options?: { silent?: boolean }
+    ): Promise<boolean> => {
+      if (
+        !shouldCommitQuickSyncResult(
+          requestProfileId,
+          activeProfileIdRef.current
+        )
+      ) {
+        return false;
+      }
+
       if (Object.keys(result.completionDates).length > 0) {
         setCompletionDates((prev) => {
           const next = mergeCompletionDates(prev, result.completionDates);
-          saveCompletionDates(activeProfileId, next);
+          saveCompletionDates(requestProfileId, next);
           return next;
         });
       }
-      const plan = buildNonDestructiveQuickSyncPlan(games, result.games);
+      if (Object.keys(result.activityDates).length > 0) {
+        setActivityDates((prev) => {
+          const next = mergeCompletionDates(prev, result.activityDates);
+          saveActivityDates(requestProfileId, next);
+          return next;
+        });
+      }
+      const plan = buildNonDestructiveQuickSyncPlan(gamesRef.current, result.games);
       for (const u of plan.updates) {
+        if (
+          !shouldCommitQuickSyncResult(
+            requestProfileId,
+            activeProfileIdRef.current
+          )
+        ) {
+          return false;
+        }
         await rawUpdateGame(u.id, u.patch);
       }
       if (plan.newItems.length > 0) {
+        if (
+          !shouldCommitQuickSyncResult(
+            requestProfileId,
+            activeProfileIdRef.current
+          )
+        ) {
+          return false;
+        }
         await importGames(plan.newItems, 'skip');
       }
-      showToast(
-        format(messages.malDatesSyncedToast, {
-          dated: result.datedCount,
-          updated: plan.updates.length,
-          added: plan.newItems.length,
-        })
-      );
-      setQuickSyncOpen(false);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message ? err.message : messages.errorToast;
-      setQuickSyncError(msg);
-      showToast(msg);
-    } finally {
-      setQuickSyncBusy(false);
-    }
-  }, [
-    quickSyncBusy,
-    malOAuth,
-    activeProfileId,
-    games,
-    rawUpdateGame,
-    importGames,
-    setCompletionDates,
-    showToast,
-    format,
-    messages.malDatesSyncedToast,
-    messages.errorToast,
-  ]);
+      if (
+        !shouldCommitQuickSyncResult(
+          requestProfileId,
+          activeProfileIdRef.current
+        )
+      ) {
+        return false;
+      }
+      if (!options?.silent) {
+        showToast(
+          format(messages.malDatesSyncedToast, {
+            dated: result.datedCount,
+            updated: plan.updates.length,
+            added: plan.newItems.length,
+          })
+        );
+      } else if (plan.updates.length > 0 || plan.newItems.length > 0) {
+        showToast(
+          format(messages.summaryToast, {
+            updated: plan.updates.length,
+            added: plan.newItems.length,
+          })
+        );
+      }
+      return true;
+    },
+    [
+      format,
+      importGames,
+      messages.malDatesSyncedToast,
+      messages.summaryToast,
+      rawUpdateGame,
+      setActivityDates,
+      setCompletionDates,
+      showToast,
+    ]
+  );
+
+  const handleRunMalOAuthSync = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (syncInFlightRef.current || quickSyncBusy) return;
+      syncInFlightRef.current = true;
+      const requestProfileId = activeProfileIdRef.current;
+      if (!options?.silent) {
+        setQuickSyncBusy(true);
+        setQuickSyncError(null);
+      }
+      try {
+        lastAutoPullAtRef.current = Date.now();
+        const result = await malOAuth.syncAuthenticatedList();
+        const committed = await applyMalOAuthSyncResult(
+          result,
+          requestProfileId,
+          options
+        );
+        if (committed && !options?.silent) {
+          setQuickSyncOpen(false);
+        }
+      } catch (err) {
+        if (
+          !options?.silent &&
+          shouldCommitQuickSyncResult(
+            requestProfileId,
+            activeProfileIdRef.current
+          )
+        ) {
+          const msg =
+            err instanceof Error && err.message ? err.message : messages.errorToast;
+          setQuickSyncError(msg);
+          showToast(msg);
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        if (!options?.silent) {
+          setQuickSyncBusy(false);
+        }
+      }
+    },
+    [
+      quickSyncBusy,
+      malOAuth,
+      applyMalOAuthSyncResult,
+      messages.errorToast,
+      showToast,
+    ]
+  );
+
+  // Bidirectional MAL -> App auto-pull when connected via OAuth (throttled on startup & focus)
+  useEffect(() => {
+    if (!malOAuth.status.connected) return;
+    const maybePull = () => {
+      if (Date.now() - lastAutoPullAtRef.current < AUTO_PULL_THROTTLE_MS) return;
+      void handleRunMalOAuthSync({ silent: true });
+    };
+    const timer = window.setTimeout(maybePull, 2500);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        maybePull();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [malOAuth.status.connected, handleRunMalOAuthSync]);
 
   const handleConnectMalOAuth = useCallback(async () => {
     if (!malOAuth.status.configured) {
@@ -134,7 +261,9 @@ export function useQuickSync({
 
   const handleRunQuickSync = useCallback(async () => {
     const cleanUser = quickSyncUsername.trim();
-    if (!cleanUser || quickSyncBusy) return;
+    if (!cleanUser || syncInFlightRef.current || quickSyncBusy) return;
+    syncInFlightRef.current = true;
+    const requestProfileId = activeProfileIdRef.current;
     setQuickSyncBusy(true);
     setQuickSyncError(null);
     try {
@@ -151,8 +280,17 @@ export function useQuickSync({
         games?: GameFormInput[];
         items?: GameFormInput[];
         completionDates?: Record<string, string>;
+        activityDates?: Record<string, string>;
         error?: string;
       };
+      if (
+        !shouldCommitQuickSyncResult(
+          requestProfileId,
+          activeProfileIdRef.current
+        )
+      ) {
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || messages.errorToast);
       }
@@ -165,29 +303,68 @@ export function useQuickSync({
         data.completionDates && typeof data.completionDates === 'object'
           ? data.completionDates
           : {};
+      const incomingActivity =
+        data.activityDates && typeof data.activityDates === 'object'
+          ? data.activityDates
+          : {};
       const datedCount = Object.keys(incomingDates).length;
       if (datedCount > 0) {
         setCompletionDates((prev) => {
           const next = mergeCompletionDates(prev, incomingDates);
-          saveCompletionDates(activeProfileId, next);
+          saveCompletionDates(requestProfileId, next);
+          return next;
+        });
+      }
+      if (Object.keys(incomingActivity).length > 0) {
+        setActivityDates((prev) => {
+          const next = mergeCompletionDates(prev, incomingActivity);
+          saveActivityDates(requestProfileId, next);
           return next;
         });
       }
 
-      const plan = buildNonDestructiveQuickSyncPlan(games, importedItems);
+      const plan = buildNonDestructiveQuickSyncPlan(
+        gamesRef.current,
+        importedItems
+      );
 
       if (
         plan.updates.length === 0 &&
         plan.newItems.length === 0 &&
-        datedCount === 0
+        datedCount === 0 &&
+        Object.keys(incomingActivity).length === 0
       ) {
         showToast(messages.upToDate);
       } else {
         for (const u of plan.updates) {
+          if (
+            !shouldCommitQuickSyncResult(
+              requestProfileId,
+              activeProfileIdRef.current
+            )
+          ) {
+            return;
+          }
           await rawUpdateGame(u.id, u.patch);
         }
         if (plan.newItems.length > 0) {
+          if (
+            !shouldCommitQuickSyncResult(
+              requestProfileId,
+              activeProfileIdRef.current
+            )
+          ) {
+            return;
+          }
           await importGames(plan.newItems, 'skip');
+        }
+        if (
+          !shouldCommitQuickSyncResult(
+            requestProfileId,
+            activeProfileIdRef.current
+          )
+        ) {
+          return;
         }
         showToast(
           datedCount > 0
@@ -204,10 +381,18 @@ export function useQuickSync({
       }
       setQuickSyncOpen(false);
     } catch (err) {
-      setQuickSyncError(
-        err instanceof Error && err.message ? err.message : messages.errorToast
-      );
+      if (
+        shouldCommitQuickSyncResult(
+          requestProfileId,
+          activeProfileIdRef.current
+        )
+      ) {
+        setQuickSyncError(
+          err instanceof Error && err.message ? err.message : messages.errorToast
+        );
+      }
     } finally {
+      syncInFlightRef.current = false;
       setQuickSyncBusy(false);
     }
   }, [
@@ -219,8 +404,7 @@ export function useQuickSync({
     messages.malDatesSyncedToast,
     messages.summaryToast,
     setCompletionDates,
-    activeProfileId,
-    games,
+    setActivityDates,
     showToast,
     rawUpdateGame,
     importGames,
@@ -243,3 +427,4 @@ export function useQuickSync({
     handleRunQuickSync,
   };
 }
+

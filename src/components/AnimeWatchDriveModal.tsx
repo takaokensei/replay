@@ -2,15 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
+  Cloud,
   ExternalLink,
   Film,
   Folder,
   FolderOpen,
   HardDrive,
   Loader2,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Search,
+  Tv,
   Unlink,
   Upload,
 } from 'lucide-react';
@@ -28,7 +31,7 @@ import {
 } from '@/src/components/AnimeCinemaPlayer';
 import { useAuth } from '@/src/hooks/useAuth';
 import { useI18n } from '@/src/hooks/useI18n';
-import { isTauriRuntime, openExternalUrl } from '@/src/lib/api';
+import { buildApiUrl, isTauriRuntime, openExternalUrl } from '@/src/lib/api';
 import {
   GoogleDriveAuthExpiredError,
   buildDriveWebViewUrl,
@@ -43,6 +46,11 @@ import {
   type GoogleDriveItem,
   type LinkedDriveSource,
 } from '@/src/lib/google-drive';
+import {
+  organizeDriveEpisodes,
+  type ClassifiedDriveEpisode,
+  type OfficialAnimeEpisodeMeta,
+} from '@/src/lib/drive-episodes';
 import {
   matchAnimeToIndexedDriveFolder,
   type DriveIndexSnapshot,
@@ -131,7 +139,10 @@ function GoogleSignInMaterialButton({
   );
 }
 
-function toCinemaDriveEpisode(item: GoogleDriveItem): CinemaEpisodeItem {
+function toCinemaDriveEpisode(
+  item: GoogleDriveItem,
+  officialMeta?: OfficialAnimeEpisodeMeta | null
+): CinemaEpisodeItem {
   return {
     id: item.id,
     name: item.name,
@@ -141,8 +152,11 @@ function toCinemaDriveEpisode(item: GoogleDriveItem): CinemaEpisodeItem {
     sizeBytes: item.sizeBytes,
     episodeNumber: item.episodeNumber,
     thumbnailUrl: item.thumbnailUrl,
+    officialTitle: officialMeta?.title ?? null,
   };
 }
+
+type EpisodeCategoryTab = 'episodes' | 'specials' | 'extras' | 'duplicates' | 'all';
 
 export function AnimeWatchDriveModal({
   open,
@@ -197,11 +211,48 @@ export function AnimeWatchDriveModal({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const dialogContentRef = useRef<HTMLDivElement | null>(null);
+
   // Integrated Apple TV+ / Netflix Cinema OSD Player state
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [cinemaEpisodes, setCinemaEpisodes] = useState<CinemaEpisodeItem[]>([]);
   const [cinemaActiveEpisode, setCinemaActiveEpisode] =
     useState<CinemaEpisodeItem | null>(null);
+  const [cinemaInitialMode, setCinemaInitialMode] = useState<'auto' | 'osd' | 'cloud'>('auto');
+
+  // Official MAL episode metadata + organized view tabs + right-click context menu
+  const [officialEpisodes, setOfficialEpisodes] = useState<OfficialAnimeEpisodeMeta[]>([]);
+  const [episodeTab, setEpisodeTab] = useState<EpisodeCategoryTab>('episodes');
+  const [episodeFilterQuery, setEpisodeFilterQuery] = useState('');
+  const [episodeContextMenu, setEpisodeContextMenu] = useState<{
+    entry: ClassifiedDriveEpisode;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const resolvedMalId = useMemo(() => {
+    const match = /^mal-(\d+)$/i.exec(animeKey.trim());
+    return match ? Number(match[1]) : null;
+  }, [animeKey]);
+
+  const officialEpisodesByNumber = useMemo(() => {
+    const map = new Map<number, OfficialAnimeEpisodeMeta>();
+    for (const ep of officialEpisodes) {
+      map.set(ep.number, ep);
+    }
+    return map;
+  }, [officialEpisodes]);
+
+  const organizedEpisodes = useMemo(
+    () =>
+      organizeDriveEpisodes(
+        folderVideos,
+        animeTitle,
+        officialEpisodesByNumber,
+        locale
+      ),
+    [folderVideos, animeTitle, officialEpisodesByNumber, locale]
+  );
 
   const currentFolder = breadcrumbs.length
     ? breadcrumbs[breadcrumbs.length - 1]
@@ -220,17 +271,82 @@ export function AnimeWatchDriveModal({
     };
   }, [revokeLocalObjectUrls]);
 
-  // Reset search query when opening for a new anime
+  // Reset search query & local UI state when opening for a new anime
   useEffect(() => {
     if (!open) {
       setCinemaOpen(false);
+      setEpisodeContextMenu(null);
       return;
     }
     setSearchQuery(animeTitle);
     setBreadcrumbs([]);
     setErrorMsg(null);
+    setEpisodeTab('episodes');
+    setEpisodeFilterQuery('');
+    setEpisodeContextMenu(null);
     setBrowsing(Boolean(initialBrowse) || !effectiveLinkedSource);
   }, [open, animeTitle, effectiveLinkedSource, initialBrowse]);
+
+  // Fetch official MAL episode titles once per anime when modal opens
+  useEffect(() => {
+    if (!open || (!resolvedMalId && !animeTitle.trim())) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (resolvedMalId) params.set('malId', String(resolvedMalId));
+    if (animeTitle.trim()) params.set('title', animeTitle.trim());
+
+    fetch(buildApiUrl(`/api/anime/episodes?${params.toString()}`), {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { episodes?: OfficialAnimeEpisodeMeta[] } | null) => {
+        if (controller.signal.aborted) return;
+        if (Array.isArray(data?.episodes)) {
+          setOfficialEpisodes(data.episodes);
+        } else {
+          setOfficialEpisodes([]);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setOfficialEpisodes([]);
+        }
+      });
+
+    return () => controller.abort();
+  }, [open, resolvedMalId, animeTitle]);
+
+  // Keep activeVideo aligned with the deduplicated primary episode list once organized
+  useEffect(() => {
+    if (organizedEpisodes.primaryPlaylist.length === 0) return;
+    const nextEpNumber = episodesWatched + 1;
+    const currentInPrimary = activeVideo
+      ? organizedEpisodes.primaryPlaylist.find((e) => e.item.id === activeVideo.id)
+      : null;
+    if (currentInPrimary) {
+      if (activeVideo && activeVideo.episodeNumber !== currentInPrimary.item.episodeNumber) {
+        setActiveVideo(currentInPrimary.item);
+      }
+      return;
+    }
+    const preferred =
+      organizedEpisodes.episodes.find((e) => e.episodeNumber === nextEpNumber) ??
+      organizedEpisodes.episodes[
+        Math.min(episodesWatched, Math.max(0, organizedEpisodes.episodes.length - 1))
+      ] ??
+      organizedEpisodes.primaryPlaylist[0];
+    if (preferred) {
+      setActiveVideo(preferred.item);
+    }
+  }, [organizedEpisodes, episodesWatched, activeVideo]);
+
+  // Close episode context menu on window resize or scroll
+  useEffect(() => {
+    if (!episodeContextMenu) return;
+    const closeMenu = () => setEpisodeContextMenu(null);
+    window.addEventListener('resize', closeMenu);
+    return () => window.removeEventListener('resize', closeMenu);
+  }, [episodeContextMenu]);
 
   const handleDriveError = useCallback(
     (err: unknown) => {
@@ -419,13 +535,53 @@ export function AnimeWatchDriveModal({
     }
   };
 
-  const handleLaunchDriveCinema = (targetVideo: GoogleDriveItem, allVideos: GoogleDriveItem[]) => {
-    const mapped = allVideos.map(toCinemaDriveEpisode);
-    const chosen = mapped.find((ep) => ep.id === targetVideo.id) ?? toCinemaDriveEpisode(targetVideo);
-    setCinemaEpisodes(mapped.length ? mapped : [chosen]);
+  const handleLaunchDriveCinema = (
+    targetVideo: GoogleDriveItem,
+    allVideos: GoogleDriveItem[],
+    playbackMode: 'auto' | 'osd' | 'cloud' = 'auto'
+  ) => {
+    const mapped = allVideos.map((v) =>
+      toCinemaDriveEpisode(
+        v,
+        v.episodeNumber !== null
+          ? officialEpisodesByNumber.get(v.episodeNumber) ?? null
+          : null
+      )
+    );
+    const chosen =
+      mapped.find((ep) => ep.id === targetVideo.id) ??
+      toCinemaDriveEpisode(
+        targetVideo,
+        targetVideo.episodeNumber !== null
+          ? officialEpisodesByNumber.get(targetVideo.episodeNumber) ?? null
+          : null
+      );
+    const finalEpisodes = mapped.some((ep) => ep.id === chosen.id)
+      ? mapped
+      : [chosen, ...mapped];
+    setEpisodeContextMenu(null);
+    setCinemaInitialMode(playbackMode);
+    setCinemaEpisodes(finalEpisodes);
     setCinemaActiveEpisode(chosen);
     setCinemaOpen(true);
   };
+
+  const openEpisodeContextMenuAt = useCallback(
+    (entry: ClassifiedDriveEpisode, clientX: number, clientY: number) => {
+      const container = dialogContentRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const menuWidth = 264;
+      const menuHeight =
+        entry.episodeNumber && entry.episodeNumber > episodesWatched ? 252 : 206;
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      const clampedX = Math.max(12, Math.min(relX, rect.width - menuWidth - 12));
+      const clampedY = Math.max(12, Math.min(relY, rect.height - menuHeight - 12));
+      setEpisodeContextMenu({ entry, x: clampedX, y: clampedY });
+    },
+    [episodesWatched]
+  );
 
   const handleLocalFilesSelected = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -569,8 +725,14 @@ export function AnimeWatchDriveModal({
 
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
+          ref={dialogContentRef}
           flush
           onEscapeKeyDown={(e) => {
+            if (episodeContextMenu) {
+              e.preventDefault();
+              setEpisodeContextMenu(null);
+              return;
+            }
             if (cinemaOpen) e.preventDefault();
           }}
           onPointerDownOutside={(e) => {
@@ -730,11 +892,15 @@ export function AnimeWatchDriveModal({
                       const metaSegments: string[] = [];
                       if (releaseYear) metaSegments.push(String(releaseYear));
                       if (studio) metaSegments.push(studio);
-                      if (folderVideos.length > 0) {
+                      const mainEpisodeCount =
+                        organizedEpisodes.episodes.length > 0
+                          ? organizedEpisodes.episodes.length
+                          : folderVideos.length;
+                      if (mainEpisodeCount > 0) {
                         metaSegments.push(
                           isPt
-                            ? `${folderVideos.length} ${folderVideos.length === 1 ? 'episódio' : 'episódios'}`
-                            : `${folderVideos.length} ${folderVideos.length === 1 ? 'episode' : 'episodes'}`
+                            ? `${mainEpisodeCount} ${mainEpisodeCount === 1 ? 'episódio' : 'episódios'}`
+                            : `${mainEpisodeCount} ${mainEpisodeCount === 1 ? 'episode' : 'episodes'}`
                         );
                       }
                       if (rating && rating > 0) {
@@ -793,7 +959,11 @@ export function AnimeWatchDriveModal({
                           <button
                             type="button"
                             onClick={() =>
-                              handleLaunchDriveCinema(activeVideo, folderVideos)
+                              handleLaunchDriveCinema(
+                                activeVideo,
+                                organizedEpisodes.primaryPlaylist.map((e) => e.item),
+                                'osd'
+                              )
                             }
                             data-testid="launch-drive-cinema-button"
                             className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-full bg-white px-5 text-[13.5px] font-semibold text-black shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-transform duration-150 hover:bg-white/92 active:scale-[0.98] whitespace-nowrap cursor-pointer"
@@ -871,143 +1041,376 @@ export function AnimeWatchDriveModal({
                       </p>
                     </div>
                   ) : (
-                    <>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="apple-display text-[17px] font-semibold tracking-tight text-white">
-                          {t.driveWatch.episodesInFolder}
-                        </h3>
-                        <span className="text-[12.5px] font-medium text-white/50 tabular-nums">
-                          {folderVideos.length}
-                        </span>
-                      </div>
+                    (() => {
+                      const hasCategories =
+                        organizedEpisodes.specials.length > 0 ||
+                        organizedEpisodes.extras.length > 0 ||
+                        organizedEpisodes.duplicates.length > 0;
+                      const activeTabKey: EpisodeCategoryTab =
+                        episodeTab === 'episodes' && organizedEpisodes.episodes.length === 0
+                          ? 'all'
+                          : episodeTab;
+                      const baseList: ClassifiedDriveEpisode[] =
+                        activeTabKey === 'episodes'
+                          ? organizedEpisodes.episodes
+                          : activeTabKey === 'specials'
+                            ? organizedEpisodes.specials
+                            : activeTabKey === 'extras'
+                              ? organizedEpisodes.extras
+                              : activeTabKey === 'duplicates'
+                                ? organizedEpisodes.duplicates
+                                : organizedEpisodes.all;
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[340px] overflow-y-auto pr-1">
-                        {folderVideos.map((video, idx) => {
-                          const isCurrent = activeVideo?.id === video.id;
-                          const isWatched =
-                            video.episodeNumber !== null &&
-                            video.episodeNumber <= episodesWatched;
-                          const saved = resumeSnapshot[`drive:${video.id}`];
-                          const resumePct =
-                            saved && saved.durationSeconds > 0
-                              ? Math.min(
-                                  100,
-                                  Math.round(
-                                    (saved.positionSeconds / saved.durationSeconds) *
-                                      100
-                                  )
-                                )
-                              : 0;
-                          const cleanSub = formatCleanEpisodeTitle(
-                            video.name,
-                            animeTitle,
-                            video.episodeNumber
-                          );
-                          const thumb =
-                            video.thumbnailUrl && !failedEpisodeThumbIds[video.id]
-                              ? video.thumbnailUrl
-                              : null;
+                      const needle = episodeFilterQuery.trim().toLowerCase();
+                      const visibleEntries = needle
+                        ? baseList.filter(
+                            (e) =>
+                              e.displayTitle.toLowerCase().includes(needle) ||
+                              e.item.name.toLowerCase().includes(needle) ||
+                              (e.episodeNumber !== null &&
+                                (`ep ${e.episodeNumber}` === needle ||
+                                  String(e.episodeNumber).includes(needle)))
+                          )
+                        : baseList;
 
-                          return (
-                            <button
-                              key={video.id}
-                              type="button"
-                              data-testid={`hub-episode-card-${video.id}`}
-                              onClick={() => {
-                                setActiveVideo(video);
-                                handleLaunchDriveCinema(video, folderVideos);
-                              }}
-                              className={cn(
-                                'group/epcard flex flex-col text-left rounded-xl p-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF]',
-                                isCurrent
-                                  ? 'bg-white/10 ring-1 ring-white/22'
-                                  : 'hover:bg-white/6'
-                              )}
-                            >
-                              <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-white/8 ring-1 ring-white/10">
-                                {thumb ? (
-                                  <img
-                                    src={thumb}
-                                    alt=""
-                                    loading="lazy"
-                                    referrerPolicy="no-referrer"
-                                    onError={() =>
-                                      setFailedEpisodeThumbIds((prev) => ({
-                                        ...prev,
-                                        [video.id]: true,
-                                      }))
-                                    }
-                                    className="h-full w-full object-cover transition-transform duration-200 ease-out group-hover/epcard:scale-[1.04]"
-                                  />
-                                ) : coverUrl ? (
-                                  <img
-                                    src={coverUrl}
-                                    alt=""
-                                    loading="lazy"
-                                    referrerPolicy="no-referrer"
-                                    className="h-full w-full object-cover opacity-55 scale-105"
-                                  />
-                                ) : (
-                                  <div className="flex h-full w-full items-center justify-center text-white/30">
-                                    <Film className="h-6 w-6" />
-                                  </div>
-                                )}
+                      const playlistForTab = (
+                        activeTabKey === 'episodes' || activeTabKey === 'specials'
+                          ? organizedEpisodes.primaryPlaylist
+                          : visibleEntries
+                      ).map((e) => e.item);
 
-                                <div
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"
+                      const tabs: Array<{
+                        id: EpisodeCategoryTab;
+                        label: string;
+                        count: number;
+                      }> = [
+                        {
+                          id: 'episodes',
+                          label: isPt ? 'Episódios' : 'Episodes',
+                          count: organizedEpisodes.episodes.length,
+                        },
+                        ...(organizedEpisodes.specials.length > 0
+                          ? [
+                              {
+                                id: 'specials' as const,
+                                label: isPt ? 'Especiais' : 'Specials',
+                                count: organizedEpisodes.specials.length,
+                              },
+                            ]
+                          : []),
+                        ...(organizedEpisodes.extras.length > 0
+                          ? [
+                              {
+                                id: 'extras' as const,
+                                label: isPt ? 'Extras' : 'Extras',
+                                count: organizedEpisodes.extras.length,
+                              },
+                            ]
+                          : []),
+                        ...(organizedEpisodes.duplicates.length > 0
+                          ? [
+                              {
+                                id: 'duplicates' as const,
+                                label: isPt ? 'Duplicatas' : 'Duplicates',
+                                count: organizedEpisodes.duplicates.length,
+                              },
+                            ]
+                          : []),
+                        ...(hasCategories
+                          ? [
+                              {
+                                id: 'all' as const,
+                                label: isPt ? 'Todos' : 'All',
+                                count: organizedEpisodes.all.length,
+                              },
+                            ]
+                          : []),
+                      ];
+
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="flex items-baseline gap-2.5">
+                              <h3 className="apple-display text-[17px] font-semibold tracking-tight text-white">
+                                {t.driveWatch.episodesInFolder}
+                              </h3>
+                              <span className="text-[12px] text-white/45">
+                                {isPt
+                                  ? 'Botão direito para escolher o player'
+                                  : 'Right-click to choose player'}
+                              </span>
+                            </div>
+
+                            {folderVideos.length > 12 && (
+                              <div className="relative w-full sm:w-52">
+                                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                                <input
+                                  type="search"
+                                  value={episodeFilterQuery}
+                                  onChange={(e) => setEpisodeFilterQuery(e.target.value)}
+                                  placeholder={
+                                    isPt ? 'Filtrar episódio...' : 'Filter episodes...'
+                                  }
+                                  aria-label={
+                                    isPt ? 'Filtrar episódio' : 'Filter episodes'
+                                  }
+                                  className="h-8 w-full rounded-lg border border-white/12 bg-white/[0.06] pl-8 pr-2.5 text-[12.5px] text-white placeholder:text-white/40 focus:border-[#0A84FF] focus:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF]/60"
                                 />
+                              </div>
+                            )}
+                          </div>
 
-                                <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover/epcard:opacity-100">
-                                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-md ring-1 ring-white/25 shadow-lg">
-                                    <Play className="h-4 w-4 fill-current translate-x-[0.5px]" />
-                                  </span>
-                                </span>
-
-                                <span className="absolute left-2 bottom-2 rounded bg-black/72 px-1.5 py-0.5 text-[10.5px] font-semibold text-white/92 backdrop-blur-xs tabular-nums">
-                                  {video.episodeNumber !== null
-                                    ? `Ep ${video.episodeNumber}`
-                                    : `#${idx + 1}`}
-                                </span>
-
-                                {isWatched && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#30D158] text-black shadow-xs"
+                          {/* Segmented macOS Category Filter Bar */}
+                          {hasCategories && (
+                            <div
+                              role="tablist"
+                              aria-label={
+                                isPt ? 'Categorias da pasta' : 'Folder categories'
+                              }
+                              className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-white/[0.06] p-1 ring-1 ring-inset ring-white/10"
+                            >
+                              {tabs.map((tab) => {
+                                const selected = activeTabKey === tab.id;
+                                return (
+                                  <button
+                                    key={tab.id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={selected}
+                                    data-testid={`episode-tab-${tab.id}`}
+                                    onClick={() => {
+                                      setEpisodeTab(tab.id);
+                                      setEpisodeContextMenu(null);
+                                    }}
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+                                      selected
+                                        ? 'bg-[#0A84FF] text-white shadow-xs'
+                                        : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+                                    )}
                                   >
-                                    <Check className="h-3 w-3" strokeWidth={3} />
-                                  </span>
-                                )}
+                                    <span>{tab.label}</span>
+                                    <span
+                                      className={cn(
+                                        'tabular-nums text-[11px]',
+                                        selected ? 'text-white/85' : 'text-white/45'
+                                      )}
+                                    >
+                                      {tab.count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
 
-                                {resumePct > 0 && (
-                                  <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/22">
-                                    <div
-                                      style={{ width: `${resumePct}%` }}
-                                      className="h-full bg-[#0A84FF]"
-                                    />
+                          {visibleEntries.length === 0 ? (
+                            <p className="py-6 text-center text-[13px] text-white/55">
+                              {isPt
+                                ? 'Nenhum episódio corresponde ao filtro.'
+                                : 'No episodes match this filter.'}
+                            </p>
+                          ) : (
+                            <div
+                              onScroll={() => {
+                                if (episodeContextMenu) setEpisodeContextMenu(null);
+                              }}
+                              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[340px] overflow-y-auto pr-1"
+                            >
+                              {visibleEntries.map((entry, idx) => {
+                                const video = entry.item;
+                                const isCurrent = activeVideo?.id === video.id;
+                                const isWatched =
+                                  entry.category === 'episode' &&
+                                  entry.episodeNumber !== null &&
+                                  entry.episodeNumber <= episodesWatched;
+                                const saved = resumeSnapshot[`drive:${video.id}`];
+                                const resumePct =
+                                  saved && saved.durationSeconds > 0
+                                    ? Math.min(
+                                        100,
+                                        Math.round(
+                                          (saved.positionSeconds / saved.durationSeconds) *
+                                            100
+                                        )
+                                      )
+                                    : 0;
+                                const thumb =
+                                  video.thumbnailUrl && !failedEpisodeThumbIds[video.id]
+                                    ? video.thumbnailUrl
+                                    : null;
+                                const badgeLabel =
+                                  entry.category === 'episode' &&
+                                  entry.episodeNumber !== null
+                                    ? `Ep ${entry.episodeNumber}`
+                                    : entry.specialLabel ??
+                                      (entry.category === 'special'
+                                        ? isPt
+                                          ? 'Especial'
+                                          : 'Special'
+                                        : entry.category === 'extra'
+                                          ? 'Extra'
+                                          : `#${idx + 1}`);
+                                const primaryHeading =
+                                  entry.category === 'episode' &&
+                                  entry.episodeNumber !== null &&
+                                  entry.officialMeta?.title
+                                    ? `${entry.episodeNumber}. ${entry.officialMeta.title}`
+                                    : entry.displayTitle;
+                                const metaLine = [
+                                  entry.subtitleLine,
+                                  formatDriveFileSize(video.sizeBytes),
+                                  entry.isDuplicateCopy
+                                    ? isPt
+                                      ? `Cópia ${entry.copyNumber ?? 1}`
+                                      : `Copy ${entry.copyNumber ?? 1}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ');
+
+                                return (
+                                  <div
+                                    key={video.id}
+                                    data-testid={`hub-episode-card-${video.id}`}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      setActiveVideo(video);
+                                      openEpisodeContextMenuAt(
+                                        entry,
+                                        e.clientX,
+                                        e.clientY
+                                      );
+                                    }}
+                                    className={cn(
+                                      'group/epcard relative flex flex-col text-left rounded-xl p-1.5 transition-colors',
+                                      isCurrent
+                                        ? 'bg-white/10 ring-1 ring-white/22'
+                                        : 'hover:bg-white/6'
+                                    )}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveVideo(video);
+                                        handleLaunchDriveCinema(
+                                          video,
+                                          playlistForTab,
+                                          'osd'
+                                        );
+                                      }}
+                                      className="flex flex-col text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF] rounded-lg"
+                                    >
+                                      <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-white/8 ring-1 ring-white/10">
+                                        {thumb ? (
+                                          <img
+                                            src={thumb}
+                                            alt=""
+                                            loading="lazy"
+                                            referrerPolicy="no-referrer"
+                                            onError={() =>
+                                              setFailedEpisodeThumbIds((prev) => ({
+                                                ...prev,
+                                                [video.id]: true,
+                                              }))
+                                            }
+                                            className="h-full w-full object-cover transition-transform duration-200 ease-out group-hover/epcard:scale-[1.04]"
+                                          />
+                                        ) : coverUrl ? (
+                                          <img
+                                            src={coverUrl}
+                                            alt=""
+                                            loading="lazy"
+                                            referrerPolicy="no-referrer"
+                                            className="h-full w-full object-cover opacity-55 scale-105"
+                                          />
+                                        ) : (
+                                          <div className="flex h-full w-full items-center justify-center text-white/30">
+                                            <Film className="h-6 w-6" />
+                                          </div>
+                                        )}
+
+                                        <div
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"
+                                        />
+
+                                        <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover/epcard:opacity-100">
+                                          <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-md ring-1 ring-white/25 shadow-lg">
+                                            <Play className="h-4 w-4 fill-current translate-x-[0.5px]" />
+                                          </span>
+                                        </span>
+
+                                        <span className="absolute left-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[10.5px] font-semibold text-white/92 backdrop-blur-xs tabular-nums">
+                                          {badgeLabel}
+                                        </span>
+
+                                        {isWatched && (
+                                          <span
+                                            aria-hidden="true"
+                                            className="absolute left-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#30D158] text-black shadow-xs"
+                                          >
+                                            <Check className="h-3 w-3" strokeWidth={3} />
+                                          </span>
+                                        )}
+
+                                        {resumePct > 0 && (
+                                          <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/22">
+                                            <div
+                                              style={{ width: `${resumePct}%` }}
+                                              className="h-full bg-[#0A84FF]"
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      <div className="mt-2 px-1 space-y-0.5">
+                                        <p
+                                          title={primaryHeading}
+                                          className="truncate text-[13px] font-semibold text-white group-hover/epcard:text-[#0A84FF] transition-colors"
+                                        >
+                                          {primaryHeading}
+                                        </p>
+                                        <p
+                                          title={video.name}
+                                          className="truncate text-[11.5px] text-white/52 tabular-nums"
+                                        >
+                                          {metaLine || video.name}
+                                        </p>
+                                      </div>
+                                    </button>
+
+                                    {/* Accessible player-options trigger (mirrors right-click menu) */}
+                                    <button
+                                      type="button"
+                                      data-testid={`hub-episode-menu-btn-${video.id}`}
+                                      aria-label={
+                                        isPt
+                                          ? `Opções de player para ${primaryHeading}`
+                                          : `Player options for ${primaryHeading}`
+                                      }
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setActiveVideo(video);
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        openEpisodeContextMenuAt(
+                                          entry,
+                                          rect.left,
+                                          rect.bottom + 6
+                                        );
+                                      }}
+                                      className="absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/68 text-white/85 ring-1 ring-white/18 backdrop-blur-md opacity-0 transition-opacity group-hover/epcard:opacity-100 focus-visible:opacity-100 hover:bg-black/85 hover:text-white cursor-pointer"
+                                    >
+                                      <MoreHorizontal className="h-3.5 w-3.5" />
+                                    </button>
                                   </div>
-                                )}
-                              </div>
-
-                              <div className="mt-2 px-1 space-y-0.5">
-                                <p className="truncate text-[13px] font-semibold text-white group-hover/epcard:text-[#5AC8FA] transition-colors">
-                                  {video.episodeNumber
-                                    ? interpolate(t.animeInsights.episodeTileAria, {
-                                        episode: video.episodeNumber,
-                                      })
-                                    : `${t.driveWatch.videoLabel} ${idx + 1}`}
-                                </p>
-                                <p className="truncate text-[11.5px] text-white/52 tabular-nums">
-                                  {cleanSub
-                                    ? cleanSub
-                                    : formatDriveFileSize(video.sizeBytes) ?? video.name}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()
                   )}
                 </div>
               </div>
@@ -1291,6 +1694,140 @@ export function AnimeWatchDriveModal({
               )}
             </div>
           )}
+          {/* macOS Liquid Glass Right-Click / Options Context Menu for Episode Player Selection */}
+          {episodeContextMenu && (
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setEpisodeContextMenu(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setEpisodeContextMenu(null);
+                }}
+                className="absolute inset-0 z-40"
+              />
+              <div
+                role="menu"
+                data-testid="episode-context-menu"
+                aria-label={
+                  isPt ? 'Escolher player para o episódio' : 'Choose episode player'
+                }
+                style={{
+                  left: `${episodeContextMenu.x}px`,
+                  top: `${episodeContextMenu.y}px`,
+                }}
+                className="absolute z-50 w-[264px] rounded-2xl border border-white/18 bg-[#1C1D22]/92 p-1.5 text-white shadow-[0_20px_48px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+              >
+                <div className="px-2.5 py-1.5 text-[11px] font-medium text-white/48 truncate border-b border-white/10 mb-1">
+                  {episodeContextMenu.entry.episodeNumber !== null
+                    ? `Ep ${episodeContextMenu.entry.episodeNumber} · ${episodeContextMenu.entry.displayTitle}`
+                    : episodeContextMenu.entry.displayTitle}
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="context-play-osd"
+                  onClick={() => {
+                    const target = episodeContextMenu.entry.item;
+                    setActiveVideo(target);
+                    handleLaunchDriveCinema(
+                      target,
+                      organizedEpisodes.primaryPlaylist.map((e) => e.item),
+                      'osd'
+                    );
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[#0A84FF] hover:text-white focus-visible:bg-[#0A84FF] focus-visible:outline-none cursor-pointer group/mi"
+                >
+                  <Tv className="h-4 w-4 shrink-0 text-[#0A84FF] group-hover/mi:text-white" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-medium leading-tight">
+                      {isPt ? 'Player OSD' : 'OSD Player'}
+                    </p>
+                    <p className="text-[11px] text-white/55 group-hover/mi:text-white/85 truncate">
+                      {isPt
+                        ? 'Cinema, tradução e auto sync'
+                        : 'Cinema, translation & auto sync'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="context-play-drive-integrated"
+                  onClick={() => {
+                    const target = episodeContextMenu.entry.item;
+                    setActiveVideo(target);
+                    handleLaunchDriveCinema(
+                      target,
+                      organizedEpisodes.primaryPlaylist.map((e) => e.item),
+                      'cloud'
+                    );
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[#0A84FF] hover:text-white focus-visible:bg-[#0A84FF] focus-visible:outline-none cursor-pointer group/mi"
+                >
+                  <Cloud className="h-4 w-4 shrink-0 text-white/75 group-hover/mi:text-white" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-medium leading-tight">
+                      {isPt
+                        ? 'Player integrado (Google Drive)'
+                        : 'Integrated Drive Player'}
+                    </p>
+                    <p className="text-[11px] text-white/55 group-hover/mi:text-white/85 truncate">
+                      {isPt
+                        ? 'Reprodutor nativo na nuvem'
+                        : 'Native cloud streaming preview'}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="my-1 h-px bg-white/10" role="separator" />
+
+                {episodeContextMenu.entry.item.webViewLink && (
+                  <a
+                    role="menuitem"
+                    href={episodeContextMenu.entry.item.webViewLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (episodeContextMenu.entry.item.webViewLink) {
+                        handleOpenExternal(e, episodeContextMenu.entry.item.webViewLink);
+                      }
+                      setEpisodeContextMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] text-white/85 transition-colors hover:bg-white/12 hover:text-white"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    <span>{t.driveWatch.openInDrive}</span>
+                  </a>
+                )}
+
+                {episodeContextMenu.entry.episodeNumber !== null &&
+                  episodeContextMenu.entry.episodeNumber > episodesWatched && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const num = episodeContextMenu.entry.episodeNumber;
+                        setEpisodeContextMenu(null);
+                        if (num !== null) {
+                          void onMarkEpisodeWatched(num);
+                        }
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] text-white/85 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[#30D158]" />
+                      <span>
+                        {interpolate(t.driveWatch.markEpisodeWatched, {
+                          episode: episodeContextMenu.entry.episodeNumber,
+                        })}
+                      </span>
+                    </button>
+                  )}
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -1299,6 +1836,7 @@ export function AnimeWatchDriveModal({
         open={cinemaOpen}
         onClose={() => setCinemaOpen(false)}
         animeTitle={animeTitle}
+        malId={resolvedMalId}
         coverUrl={coverUrl}
         episodes={cinemaEpisodes}
         activeEpisode={cinemaActiveEpisode}
@@ -1310,6 +1848,7 @@ export function AnimeWatchDriveModal({
         totalEpisodes={totalEpisodes}
         onMarkEpisodeWatched={onMarkEpisodeWatched}
         onDriveAuthExpired={clearDriveAccessToken}
+        initialPlaybackMode={cinemaInitialMode}
       />
     </>
   );

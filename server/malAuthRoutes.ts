@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import type { CookieOptions, Express } from 'express';
 import {
+  buildMalListUpdateParams,
   consumeMalOAuthState,
   createMalOAuthState,
   deleteMalSession,
@@ -18,28 +19,33 @@ import {
   mapMalV2RowToLibrary,
   renderMalOAuthCallbackHtml,
   saveMalSession,
+  type MalSessionEntry,
   type MalV2AnimeListRow,
 } from './malOAuth.ts';
 import { isSafeCoverUrl, type GameFormInput } from '../src/lib/games-logic.ts';
 
-function getMalSessionCookieBase(): CookieOptions {
-  const isHttps = getMalRedirectUri().startsWith('https://');
+export function buildMalCookieOptions(
+  isHttps: boolean,
+  cookiePath: string
+): CookieOptions {
   return {
     httpOnly: true,
     secure: isHttps,
     sameSite: isHttps ? 'none' : 'lax',
-    path: '/',
+    ...(isHttps ? { partitioned: true } : {}),
+    path: cookiePath,
   };
 }
 
+function getMalSessionCookieBase(): CookieOptions {
+  return buildMalCookieOptions(getMalRedirectUri().startsWith('https://'), '/');
+}
+
 function getMalStateCookieBase(): CookieOptions {
-  const isHttps = getMalRedirectUri().startsWith('https://');
-  return {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: isHttps ? 'none' : 'lax',
-    path: MAL_CALLBACK_PATH,
-  };
+  return buildMalCookieOptions(
+    getMalRedirectUri().startsWith('https://'),
+    MAL_CALLBACK_PATH
+  );
 }
 
 export interface MalAuthRoutesDeps {
@@ -55,6 +61,7 @@ export function registerMalAuthRoutes(
   { allowedCorsOrigins, mapAnimeGenreToLibrary }: MalAuthRoutesDeps
 ): void {
   app.get('/api/auth/mal/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
     const sessionId =
       typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
@@ -72,6 +79,7 @@ export function registerMalAuthRoutes(
   });
 
   app.get('/api/auth/mal/url', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
     if (!clientId) {
       res.status(503).json({
@@ -124,6 +132,7 @@ export function registerMalAuthRoutes(
     const sendHtml = (status: number, ok: boolean, errMsg?: string) => {
       res
         .status(status)
+        .setHeader('Cache-Control', 'no-store')
         .setHeader('Content-Type', 'text/html; charset=utf-8')
         .send(renderMalOAuthCallbackHtml(ok, errMsg));
     };
@@ -274,6 +283,60 @@ export function registerMalAuthRoutes(
     res.json({ ok: true });
   });
 
+  async function resolveValidMalAccessToken(
+    sessionId: string,
+    session: MalSessionEntry
+  ): Promise<string> {
+    let accessToken = session.accessToken;
+    const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
+    const clientSecret = (process.env['MAL_CLIENT_SECRET'] || '').trim();
+
+    if (
+      session.tokenExpiresAt - Date.now() < 60_000 &&
+      session.refreshToken &&
+      clientId
+    ) {
+      const refreshParams = new URLSearchParams({
+        client_id: clientId,
+        grant_type: 'refresh_token',
+        refresh_token: session.refreshToken,
+      });
+      if (clientSecret) refreshParams.set('client_secret', clientSecret);
+
+      const refreshRes = await fetch(MAL_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: refreshParams.toString(),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (refreshRes.ok) {
+        const refreshed = (await refreshRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
+        if (refreshed.access_token) {
+          accessToken = refreshed.access_token;
+          saveMalSession(sessionId, {
+            ...session,
+            accessToken: refreshed.access_token,
+            refreshToken: refreshed.refresh_token ?? session.refreshToken,
+            tokenExpiresAt:
+              Date.now() +
+              (typeof refreshed.expires_in === 'number'
+                ? refreshed.expires_in
+                : 3600) *
+                1000,
+          });
+        }
+      }
+    }
+    return accessToken;
+  }
+
   app.post('/api/auth/mal/sync', async (req, res) => {
     if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
       res.status(403).json({ error: 'Invalid request origin.' });
@@ -291,46 +354,7 @@ export function registerMalAuthRoutes(
     }
 
     try {
-      let accessToken = session.accessToken;
-      const clientId = (process.env['MAL_CLIENT_ID'] || '').trim();
-      const clientSecret = (process.env['MAL_CLIENT_SECRET'] || '').trim();
-
-      if (session.tokenExpiresAt - Date.now() < 60_000 && session.refreshToken && clientId) {
-        const refreshParams = new URLSearchParams({
-          client_id: clientId,
-          grant_type: 'refresh_token',
-          refresh_token: session.refreshToken,
-        });
-        if (clientSecret) refreshParams.set('client_secret', clientSecret);
-
-        const refreshRes = await fetch(MAL_TOKEN_URL, {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: refreshParams.toString(),
-          signal: AbortSignal.timeout(10000),
-        });
-        if (refreshRes.ok) {
-          const refreshed = (await refreshRes.json().catch(() => ({}))) as {
-            access_token?: string;
-            refresh_token?: string;
-            expires_in?: number;
-          };
-          if (refreshed.access_token) {
-            accessToken = refreshed.access_token;
-            saveMalSession(sessionId, {
-              ...session,
-              accessToken: refreshed.access_token,
-              refreshToken: refreshed.refresh_token ?? session.refreshToken,
-              tokenExpiresAt:
-                Date.now() +
-                (typeof refreshed.expires_in === 'number' ? refreshed.expires_in : 3600) * 1000,
-            });
-          }
-        }
-      }
+      const accessToken = await resolveValidMalAccessToken(sessionId, session);
 
       const fields =
         'list_status,num_episodes,start_season,start_date,genres,studios,synopsis';
@@ -338,6 +362,7 @@ export function registerMalAuthRoutes(
 
       const games: GameFormInput[] = [];
       const completionDates: Record<string, string> = {};
+      const activityDates: Record<string, string> = {};
       let pages = 0;
 
       while (nextUrl && pages < 5) {
@@ -371,8 +396,12 @@ export function registerMalAuthRoutes(
           const mapped = mapMalV2RowToLibrary(row, mapAnimeGenreToLibrary, isSafeCoverUrl);
           if (!mapped) continue;
           games.push(mapped.item);
+          const normKey = mapped.externalId.toLowerCase();
           if (mapped.completedAt) {
-            completionDates[mapped.externalId.toLowerCase()] = mapped.completedAt;
+            completionDates[normKey] = mapped.completedAt;
+            activityDates[normKey] = mapped.completedAt;
+          } else if (mapped.updatedAt || mapped.startedAt) {
+            activityDates[normKey] = (mapped.updatedAt ?? mapped.startedAt)!;
           }
           if (games.length >= 2500) break;
         }
@@ -384,6 +413,7 @@ export function registerMalAuthRoutes(
       res.json({
         games,
         completionDates,
+        activityDates,
         totalFound: games.length,
         datedCount: Object.keys(completionDates).length,
         username: session.username,
@@ -391,6 +421,137 @@ export function registerMalAuthRoutes(
     } catch (err) {
       console.error('POST /api/auth/mal/sync error:', err);
       res.status(500).json({ error: 'Unable to sync your MyAnimeList right now.' });
+    }
+  });
+
+  // Bidirectional write-back: App -> MyAnimeList (episodes, status, rating, dates)
+  app.put('/api/auth/mal/list/:malId', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+
+    const malId = Number(req.params.malId);
+    if (!Number.isInteger(malId) || malId <= 0 || malId > 10_000_000) {
+      res.status(400).json({ error: 'Invalid MyAnimeList anime ID.' });
+      return;
+    }
+
+    const sessionId =
+      typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[MAL_SESSION_COOKIE_NAME]
+        : undefined;
+    const session = getMalSession(sessionId);
+    if (!session || !sessionId) {
+      res.status(401).json({ error: 'Not connected to MyAnimeList.' });
+      return;
+    }
+
+    const bodyParams = buildMalListUpdateParams(req.body);
+    if (Array.from(bodyParams.keys()).length === 0) {
+      res.status(400).json({ error: 'No valid MyAnimeList fields to update.' });
+      return;
+    }
+
+    try {
+      const accessToken = await resolveValidMalAccessToken(sessionId, session);
+      const malRes = await fetch(
+        `${MAL_API_BASE}/anime/${malId}/my_list_status`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Accept: 'application/json',
+          },
+          body: bodyParams.toString(),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (malRes.status === 401) {
+        deleteMalSession(sessionId);
+        res.clearCookie(MAL_SESSION_COOKIE_NAME, getMalSessionCookieBase());
+        res
+          .status(401)
+          .json({ error: 'MyAnimeList session expired. Please reconnect.' });
+        return;
+      }
+
+      if (!malRes.ok) {
+        res
+          .status(502)
+          .json({ error: 'MyAnimeList rejected the list update.' });
+        return;
+      }
+
+      const listStatus = await malRes.json().catch(() => ({}));
+      res.json({ ok: true, malId, listStatus });
+    } catch (err) {
+      console.error('PUT /api/auth/mal/list error:', err);
+      res
+        .status(500)
+        .json({ error: 'Unable to update MyAnimeList right now.' });
+    }
+  });
+
+  app.delete('/api/auth/mal/list/:malId', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+
+    const malId = Number(req.params.malId);
+    if (!Number.isInteger(malId) || malId <= 0 || malId > 10_000_000) {
+      res.status(400).json({ error: 'Invalid MyAnimeList anime ID.' });
+      return;
+    }
+
+    const sessionId =
+      typeof req.cookies?.[MAL_SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[MAL_SESSION_COOKIE_NAME]
+        : undefined;
+    const session = getMalSession(sessionId);
+    if (!session || !sessionId) {
+      res.status(401).json({ error: 'Not connected to MyAnimeList.' });
+      return;
+    }
+
+    try {
+      const accessToken = await resolveValidMalAccessToken(sessionId, session);
+      const malRes = await fetch(
+        `${MAL_API_BASE}/anime/${malId}/my_list_status`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (malRes.status === 401) {
+        deleteMalSession(sessionId);
+        res.clearCookie(MAL_SESSION_COOKIE_NAME, getMalSessionCookieBase());
+        res
+          .status(401)
+          .json({ error: 'MyAnimeList session expired. Please reconnect.' });
+        return;
+      }
+
+      if (!malRes.ok && malRes.status !== 404) {
+        res
+          .status(502)
+          .json({ error: 'MyAnimeList rejected the delete request.' });
+        return;
+      }
+
+      res.json({ ok: true, malId });
+    } catch (err) {
+      console.error('DELETE /api/auth/mal/list error:', err);
+      res
+        .status(500)
+        .json({ error: 'Unable to remove entry from MyAnimeList right now.' });
     }
   });
 }

@@ -33,7 +33,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '@firebase/auth';
 import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
 import { PgSyncStatusBadge } from '@/src/components/PgSyncStatusBadge';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
@@ -1017,7 +1017,7 @@ export function Toolbar({
                   setSearchOpen(false);
                 }}
                 aria-label={t.toolbar.clearSearch}
-                className="absolute right-2.5 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                className="absolute right-2 top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--text-tertiary)]/20 text-[var(--text-secondary)] hover:bg-[var(--text-tertiary)]/30 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={2.3} />
               </button>
@@ -1036,7 +1036,7 @@ export function Toolbar({
                     ? `Busca rápida Spotlight (${spotlightShortcut})`
                     : `Spotlight Quick Search (${spotlightShortcut})`
                 }
-                className="absolute right-2.5 top-1/2 z-10 -translate-y-1/2 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                className="absolute right-2 top-1/2 z-10 inline-flex min-h-[24px] -translate-y-1/2 items-center justify-center rounded-[6px] px-1.5 text-[11px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 {spotlightShortcut}
               </button>

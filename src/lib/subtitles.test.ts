@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_SUBTITLE_CUES,
+  MAX_SUBTITLE_FILE_BYTES,
   findActiveSubtitleCues,
+  getAssAlignmentLayout,
+  getSubtitleCueKey,
+  mergeSubtitleCueLists,
   parseSubtitlesToCues,
   parseVttTimestamp,
+  partitionActiveSubtitleCues,
   sanitizeSubtitleLine,
+  validateExternalSubtitleFile,
 } from './subtitles.ts';
 
 test('parseVttTimestamp parses MM:SS.mmm and HH:MM:SS.mmm timestamps cleanly', () => {
@@ -47,21 +54,200 @@ Second cue`;
   assert.equal(findActiveSubtitleCues(cues, 5.5, -1.0)[0]?.lines[0], 'Second cue');
 });
 
-test('parseSubtitlesToCues parses ASS/SSA fansub Dialogue lines, overrides, and \\N breaks', () => {
+test('parseSubtitlesToCues parses ASS/SSA fansub Dialogue lines, PlayRes positioning, styles, and filters symbol/drawing artifacts', () => {
   const ass = `[Script Info]
 Title: Bakemonogatari Ep 01
 ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,54,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,20,1
+Style: Signs,Helvetica,44,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,5,10,10,20,1
+Style: BoxGlyph,Wingdings,44,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,5,10,10,20,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:02.50,0:00:06.25,Default,,0,0,0,,{\\an8\\i1}Senjougahara, hello!\\NWatch your step.
 Dialogue: 0,0:00:08.00,0:00:10.00,Signs,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}
+Dialogue: 0,0:00:08.00,0:00:10.00,BoxGlyph,,0,0,0,,{\\pos(960,540)}A
+Dialogue: 0,0:00:08.00,0:00:10.00,Signs,,0,0,0,,{\\pos(960,540)\\fnWebdings}n
+Dialogue: 0,0:00:08.00,0:00:10.00,Signs,,0,0,0,,{\\pos(960,540)}A
+Dialogue: 0,0:00:08.00,0:00:10.00,Signs,,0,0,0,,{\\alpha&HFF&\\pos(500,500)}Hidden layer
+Dialogue: 0,0:00:10.00,0:00:14.00,Signs,,0,0,0,,{\\pos(1440,270)}Emergency Exit
+Dialogue: 0,0:00:10.00,0:00:14.00,Signs,,0,0,0,,{\\move(384,540,576,540)}Do Not Enter
 Dialogue: 0,0:00:12.10,0:00:15.40,Default,,0,0,0,,Second line, with a comma inside.`;
 
   const cues = parseSubtitlesToCues(ass);
-  assert.equal(cues.length, 2);
+  assert.equal(cues.length, 4);
+
+  // Cue 0: top-aligned dialogue
   assert.equal(cues[0].startSeconds, 2.5);
-  assert.equal(cues[0].endSeconds, 6.25);
+  assert.equal(cues[0].alignment, 8);
+  assert.equal(cues[0].isSign, undefined);
   assert.deepEqual(cues[0].lines, ['Senjougahara, hello!', 'Watch your step.']);
-  assert.deepEqual(cues[1].lines, ['Second line, with a comma inside.']);
+
+  // Cue 1: positioned sign at (75%, 25%) with style alignment 5
+  assert.equal(cues[1].lines[0], 'Emergency Exit');
+  assert.equal(cues[1].posXPercent, 75);
+  assert.equal(cues[1].posYPercent, 25);
+  assert.equal(cues[1].alignment, 5);
+  assert.equal(cues[1].isSign, true);
+
+  // Cue 2: moving sign anchored at midpoint ((384+576)/2 / 1920 = 25%, 50%)
+  assert.equal(cues[2].lines[0], 'Do Not Enter');
+  assert.equal(cues[2].posXPercent, 25);
+  assert.equal(cues[2].posYPercent, 50);
+  assert.equal(cues[2].isSign, true);
+
+  // Cue 3: standard bottom dialogue
+  assert.deepEqual(cues[3].lines, ['Second line, with a comma inside.']);
+  assert.equal(cues[3].isSign, undefined);
+  assert.equal(cues[3].posXPercent, undefined);
 });
+
+test('partitionActiveSubtitleCues separates positioned signs, top notes, and bottom dialogue while collapsing multi-layer duplicates', () => {
+  const active = [
+    {
+      id: 's1-blur',
+      startSeconds: 10,
+      endSeconds: 14,
+      lines: ['Emergency Exit'],
+      posXPercent: 75,
+      posYPercent: 25,
+      alignment: 5 as const,
+      isSign: true,
+    },
+    {
+      id: 's1-fill',
+      startSeconds: 10,
+      endSeconds: 14,
+      lines: ['Emergency Exit'],
+      posXPercent: 75.5,
+      posYPercent: 25.2,
+      alignment: 5 as const,
+      isSign: true,
+    },
+    {
+      id: 'top1',
+      startSeconds: 10,
+      endSeconds: 14,
+      lines: ['TL Note: Cram school'],
+      alignment: 8 as const,
+      isSign: true,
+    },
+    {
+      id: 'dlg1',
+      startSeconds: 10,
+      endSeconds: 14,
+      lines: ['I will protect it. Hand it over.'],
+    },
+  ];
+
+  const partitioned = partitionActiveSubtitleCues(active);
+  assert.equal(partitioned.positioned.length, 1);
+  assert.equal(partitioned.positioned[0].leftPercent, 75);
+  assert.equal(partitioned.positioned[0].transform, 'translate(-50%, -50%)');
+  assert.equal(partitioned.top.length, 1);
+  assert.equal(partitioned.top[0].id, 'top1');
+  assert.equal(partitioned.bottom.length, 1);
+  assert.equal(partitioned.bottom[0].id, 'dlg1');
+
+  assert.deepEqual(getAssAlignmentLayout(7), {
+    transform: 'translate(0%, 0%)',
+    textAlign: 'left',
+  });
+  assert.deepEqual(getAssAlignmentLayout(3), {
+    transform: 'translate(-100%, -100%)',
+    textAlign: 'right',
+  });
+});
+
+test('mergeSubtitleCueLists merges playhead-first cues with full backfill and preserves distinct sign positions', () => {
+  const playheadWindow = [
+    { id: 'w0', startSeconds: 948.02, endSeconds: 951.0, lines: ['What happened to you?'] },
+    { id: 'w1', startSeconds: 952.5, endSeconds: 955.0, lines: ['Nothing much.'] },
+  ];
+  const fullBackfill = [
+    { id: 'f0', startSeconds: 5.0, endSeconds: 8.0, lines: ['Opening line.'] },
+    { id: 'f1', startSeconds: 948.0, endSeconds: 951.0, lines: ['What happened to you?'] },
+    { id: 'f2', startSeconds: 952.53, endSeconds: 955.0, lines: ['Nothing much.'] },
+    { id: 'f3', startSeconds: 1200.0, endSeconds: 1203.0, lines: ['Ending line.'] },
+    { id: 's-left', startSeconds: 1000.0, endSeconds: 1004.0, lines: ['Keep Out'], posXPercent: 20, posYPercent: 30, isSign: true },
+    { id: 's-right', startSeconds: 1000.0, endSeconds: 1004.0, lines: ['Keep Out'], posXPercent: 80, posYPercent: 30, isSign: true },
+  ];
+
+  const merged = mergeSubtitleCueLists(playheadWindow, fullBackfill);
+  assert.equal(merged.length, 6);
+  assert.equal(merged.filter((c) => c.lines[0] === 'Keep Out').length, 2);
+  assert.equal(merged[1].id, 'f1');
+  assert.equal(getSubtitleCueKey(playheadWindow[0]), getSubtitleCueKey(fullBackfill[1]));
+});
+
+test('validateExternalSubtitleFile rejects unsupported extensions, empty files, and oversized files', () => {
+  assert.deepEqual(
+    validateExternalSubtitleFile({ name: 'episode01.srt', size: 12_400 }),
+    { ok: true }
+  );
+  assert.deepEqual(
+    validateExternalSubtitleFile({ name: 'Episode02.ASS', size: MAX_SUBTITLE_FILE_BYTES }),
+    { ok: true }
+  );
+  assert.deepEqual(
+    validateExternalSubtitleFile({ name: 'video.mkv', size: 12_400 }),
+    { ok: false, reason: 'invalid_extension' }
+  );
+  assert.deepEqual(
+    validateExternalSubtitleFile({ name: 'payload.svg', size: 512 }),
+    { ok: false, reason: 'invalid_extension' }
+  );
+  assert.deepEqual(
+    validateExternalSubtitleFile({ name: 'empty.vtt', size: 0 }),
+    { ok: false, reason: 'empty' }
+  );
+  assert.deepEqual(
+    validateExternalSubtitleFile({
+      name: 'huge.ass',
+      size: MAX_SUBTITLE_FILE_BYTES + 1,
+    }),
+    { ok: false, reason: 'too_large' }
+  );
+});
+
+test('parseSubtitlesToCues enforces MAX_SUBTITLE_CUES cap for both SRT and ASS payloads', () => {
+  const srtBlocks: string[] = [];
+  for (let i = 0; i < MAX_SUBTITLE_CUES + 100; i += 1) {
+    const startSec = i;
+    const endSec = i + 0.5;
+    const fmt = (s: number) => {
+      const hrs = String(Math.floor(s / 3600)).padStart(2, '0');
+      const mins = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+      const secs = String(Math.floor(s % 60)).padStart(2, '0');
+      const ms = String(Math.round((s % 1) * 1000)).padStart(3, '0');
+      return `${hrs}:${mins}:${secs},${ms}`;
+    };
+    srtBlocks.push(`${i + 1}\n${fmt(startSec)} --> ${fmt(endSec)}\nLine ${i}`);
+  }
+  const srtCues = parseSubtitlesToCues(srtBlocks.join('\n\n'));
+  assert.equal(srtCues.length, MAX_SUBTITLE_CUES);
+
+  const assLines = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  for (let i = 0; i < MAX_SUBTITLE_CUES + 50; i += 1) {
+    const mins = String(Math.floor(i / 60) % 60).padStart(2, '0');
+    const hrs = Math.floor(i / 3600);
+    const secs = String(i % 60).padStart(2, '0');
+    assLines.push(
+      `Dialogue: 0,${hrs}:${mins}:${secs}.00,${hrs}:${mins}:${secs}.50,Default,,0,0,0,,Cue ${i}`
+    );
+  }
+  const assCues = parseSubtitlesToCues(assLines.join('\n'));
+  assert.equal(assCues.length, MAX_SUBTITLE_CUES);
+});
+
+

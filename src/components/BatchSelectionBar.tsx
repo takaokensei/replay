@@ -97,6 +97,8 @@ export function BatchSelectionBar({
           <div className="liquid-glass-elevated flex items-center gap-0.5 sm:gap-1 rounded-full px-2.5 sm:px-3 py-1.5">
             <span
               data-testid="batch-selected-count"
+              aria-live="polite"
+              aria-atomic="true"
               className="pl-2 pr-1 text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] whitespace-nowrap tabular-nums"
             >
               {selectedCountLabel}

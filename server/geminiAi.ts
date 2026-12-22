@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -14,9 +15,9 @@ import {
   type HierarchicalTasteProfile,
   type RecommendationMoodId,
 } from '../src/lib/recommender-engine.ts';
+import { TASTE_VIBE_IDS, type TasteVibeId } from '../src/lib/onboarding.ts';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
-const SUBTITLE_TARGET_LANGS = new Set(['pt-BR', 'en', 'ja']);
 const BLOCKING_RELATION_TYPES = new Set([
   'SEQUEL',
   'PREQUEL',
@@ -58,6 +59,43 @@ function stripHtmlTags(raw?: string | null): string {
     .trim();
 }
 
+export function parseGeminiJsonPayload<T extends Record<string, unknown>>(
+  rawText: string | null | undefined,
+  fallback: T
+): T {
+  const trimmed = (rawText ?? '').trim();
+  if (!trimmed) return fallback;
+
+  const withoutFence = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const tryParse = (candidate: string): T | null => {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as T;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = tryParse(withoutFence);
+  if (direct) return direct;
+
+  const firstBrace = withoutFence.indexOf('{');
+  const lastBrace = withoutFence.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const sliced = tryParse(withoutFence.slice(firstBrace, lastBrace + 1));
+    if (sliced) return sliced;
+  }
+
+  return fallback;
+}
+
 function isTransientOverloadError(error: unknown): boolean {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const lower = raw.toLowerCase();
@@ -68,6 +106,10 @@ function isTransientOverloadError(error: unknown): boolean {
     lower.includes('overloaded') ||
     lower.includes('deadline_exceeded')
   );
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function generateWithTransientFallback(
@@ -88,6 +130,7 @@ async function generateWithTransientFallback(
     if (!isTransientOverloadError(err)) {
       throw err;
     }
+    await sleepMs(350 + Math.floor(Math.random() * 250));
     return await ai.models.generateContent({
       model: 'gemini-3.5-flash-lite',
       contents,
@@ -96,7 +139,425 @@ async function generateWithTransientFallback(
   }
 }
 
-function classifyGeminiError(
+export interface CuratorSessionRecord {
+  sessionId: string;
+  interactionId: string;
+  clientKey: string;
+  createdAt: number;
+  updatedAt: number;
+  turnCount: number;
+  lastPrompt: string;
+  lastSummary: string;
+  lastPickedTitles: string[];
+}
+
+export class CuratorSessionStore {
+  private readonly sessions = new Map<string, CuratorSessionRecord>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options?: { ttlMs?: number; maxEntries?: number }) {
+    this.ttlMs = options?.ttlMs ?? 30 * 60 * 1000;
+    this.maxEntries = options?.maxEntries ?? 500;
+  }
+
+  pruneExpired(now = Date.now()): void {
+    for (const [key, entry] of this.sessions.entries()) {
+      if (now - entry.updatedAt > this.ttlMs) {
+        this.sessions.delete(key);
+      }
+    }
+  }
+
+  get(
+    sessionId: string | null | undefined,
+    clientKey: string,
+    now = Date.now()
+  ): CuratorSessionRecord | null {
+    if (!sessionId || typeof sessionId !== 'string') return null;
+    const trimmed = sessionId.trim();
+    if (!trimmed || trimmed.length > 80) return null;
+    this.pruneExpired(now);
+    const record = this.sessions.get(trimmed);
+    if (!record) return null;
+    if (record.clientKey !== clientKey) return null;
+    return record;
+  }
+
+  save(
+    params: {
+      sessionId?: string | null;
+      interactionId: string;
+      clientKey: string;
+      lastPrompt: string;
+      lastSummary: string;
+      lastPickedTitles: string[];
+    },
+    now = Date.now()
+  ): CuratorSessionRecord {
+    this.pruneExpired(now);
+    const existing =
+      params.sessionId && this.sessions.get(params.sessionId)?.clientKey === params.clientKey
+        ? this.sessions.get(params.sessionId)
+        : undefined;
+
+    const sessionId =
+      existing?.sessionId ?? `cur_${randomBytes(12).toString('hex')}`;
+
+    const record: CuratorSessionRecord = {
+      sessionId,
+      interactionId: params.interactionId,
+      clientKey: params.clientKey,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      turnCount: (existing?.turnCount ?? 0) + 1,
+      lastPrompt: params.lastPrompt.slice(0, 300),
+      lastSummary: params.lastSummary.slice(0, 360),
+      lastPickedTitles: params.lastPickedTitles.slice(0, 8),
+    };
+
+    if (!existing && this.sessions.size >= this.maxEntries) {
+      let oldestKey: string | null = null;
+      let oldestTs = Infinity;
+      for (const [k, v] of this.sessions.entries()) {
+        if (v.updatedAt < oldestTs) {
+          oldestTs = v.updatedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) this.sessions.delete(oldestKey);
+    }
+
+    this.sessions.set(sessionId, record);
+    return record;
+  }
+
+  size(): number {
+    return this.sessions.size;
+  }
+}
+
+const globalCuratorSessions = new CuratorSessionStore();
+
+export function extractCuratorClientKey(
+  req: Pick<Request, 'ip' | 'headers'>
+): string {
+  // Always rely on Express's trust-proxy-validated req.ip rather than raw
+  // client-controlled x-forwarded-for headers so session isolation cannot be spoofed.
+  const ip =
+    typeof req.ip === 'string' && req.ip.trim().length > 0
+      ? req.ip.trim().slice(0, 64)
+      : 'local';
+  const ua =
+    typeof req.headers?.['user-agent'] === 'string'
+      ? req.headers['user-agent'].slice(0, 80)
+      : '';
+  return `${ip}|${ua}`;
+}
+
+function sanitizeStringArray(
+  raw: unknown,
+  maxItems: number,
+  maxChars: number
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (out.length >= maxItems) break;
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, maxChars);
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
+}
+
+export function sanitizeIncomingTasteProfile(
+  raw: unknown,
+  fallbackCount: number
+): HierarchicalTasteProfile {
+  const safeFallbackCount = Number.isFinite(fallbackCount) && fallbackCount >= 0
+    ? Math.min(10_000, Math.floor(fallbackCount))
+    : 0;
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const rawDna =
+    obj.enduringDna && typeof obj.enduringDna === 'object' && !Array.isArray(obj.enduringDna)
+      ? (obj.enduringDna as Record<string, unknown>)
+      : {};
+  const rawNeg =
+    obj.negativePreferences &&
+    typeof obj.negativePreferences === 'object' &&
+    !Array.isArray(obj.negativePreferences)
+      ? (obj.negativePreferences as Record<string, unknown>)
+      : {};
+
+  const topFavorites = Array.isArray(rawDna.topFavorites)
+    ? rawDna.topFavorites
+        .slice(0, 15)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          title: typeof item.title === 'string' ? item.title.trim().slice(0, 120) : '',
+          malId:
+            typeof item.malId === 'number' && Number.isInteger(item.malId) && item.malId > 0
+              ? item.malId
+              : undefined,
+          rating:
+            typeof item.rating === 'number' && Number.isFinite(item.rating)
+              ? Math.max(0, Math.min(10, item.rating))
+              : undefined,
+          genre: typeof item.genre === 'string' ? item.genre.trim().slice(0, 60) : '',
+          studio: typeof item.studio === 'string' ? item.studio.trim().slice(0, 80) : undefined,
+        }))
+        .filter((item) => item.title.length > 0)
+    : [];
+
+  const weightedGenres = Array.isArray(rawDna.weightedGenres)
+    ? rawDna.weightedGenres
+        .slice(0, 12)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          genre: typeof item.genre === 'string' ? item.genre.trim().slice(0, 40) : '',
+          weight:
+            typeof item.weight === 'number' && Number.isFinite(item.weight)
+              ? Math.max(0, Math.min(100, item.weight))
+              : 0,
+        }))
+        .filter((item) => item.genre.length > 0)
+    : [];
+
+  const currentMomentum = Array.isArray(obj.currentMomentum)
+    ? obj.currentMomentum
+        .slice(0, 10)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          title: typeof item.title === 'string' ? item.title.trim().slice(0, 120) : '',
+          malId:
+            typeof item.malId === 'number' && Number.isInteger(item.malId) && item.malId > 0
+              ? item.malId
+              : undefined,
+          genre: typeof item.genre === 'string' ? item.genre.trim().slice(0, 60) : '',
+          episodesWatched:
+            typeof item.episodesWatched === 'number' && Number.isFinite(item.episodesWatched)
+              ? Math.max(0, Math.min(5000, Math.floor(item.episodesWatched)))
+              : undefined,
+        }))
+        .filter((item) => item.title.length > 0)
+    : [];
+
+  const allowedVibeSet = new Set<string>(TASTE_VIBE_IDS);
+  const onboardingVibes = Array.isArray(rawDna.onboardingVibes)
+    ? rawDna.onboardingVibes
+        .filter((v): v is TasteVibeId => typeof v === 'string' && allowedVibeSet.has(v))
+        .slice(0, 8)
+    : [];
+
+  const pacingPreference =
+    rawDna.pacingPreference === 'short' || rawDna.pacingPreference === 'long'
+      ? rawDna.pacingPreference
+      : 'any';
+
+  return {
+    totalAnimeInLibrary:
+      typeof obj.totalAnimeInLibrary === 'number' && Number.isFinite(obj.totalAnimeInLibrary)
+        ? Math.max(0, Math.min(20_000, Math.floor(obj.totalAnimeInLibrary)))
+        : safeFallbackCount,
+    watchedCount:
+      typeof obj.watchedCount === 'number' && Number.isFinite(obj.watchedCount)
+        ? Math.max(0, Math.min(20_000, Math.floor(obj.watchedCount)))
+        : safeFallbackCount,
+    enduringDna: {
+      topFavorites,
+      weightedGenres,
+      recurringStudios: sanitizeStringArray(rawDna.recurringStudios, 8, 80),
+      onboardingVibes,
+      pacingPreference,
+      avoidSpoilers: rawDna.avoidSpoilers !== false,
+    },
+    currentMomentum,
+    negativePreferences: {
+      droppedTitles: sanitizeStringArray(rawNeg.droppedTitles, 20, 120),
+      dislikedGenres: sanitizeStringArray(rawNeg.dislikedGenres, 12, 40),
+      blockedTagsFromFeedback: sanitizeStringArray(rawNeg.blockedTagsFromFeedback, 20, 48),
+    },
+  };
+}
+
+export function extractInteractionOutputText(interaction: unknown): string {
+  if (!interaction || typeof interaction !== 'object') return '';
+  const obj = interaction as {
+    output_text?: unknown;
+    outputs?: Array<{ type?: unknown; text?: unknown }>;
+    steps?: Array<{ type?: unknown; content?: Array<{ type?: unknown; text?: unknown }> }>;
+  };
+
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text.trim();
+  }
+
+  if (Array.isArray(obj.outputs)) {
+    const joined = obj.outputs
+      .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+      .map((part) => String(part.text))
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+
+  if (Array.isArray(obj.steps)) {
+    const modelTexts: string[] = [];
+    for (const step of obj.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const block of step.content) {
+          if (block?.type === 'text' && typeof block.text === 'string') {
+            modelTexts.push(block.text);
+          }
+        }
+      }
+    }
+    const joined = modelTexts.join('\n').trim();
+    if (joined) return joined;
+  }
+
+  return '';
+}
+
+export const CURATOR_INTERACTION_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string' },
+    picks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          anilistId: { type: 'integer' },
+          matchScore: { type: 'integer' },
+          headline: { type: 'string' },
+          whyItFits: { type: 'string' },
+          connectedTo: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          vibeTags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+        required: [
+          'anilistId',
+          'matchScore',
+          'headline',
+          'whyItFits',
+          'connectedTo',
+          'vibeTags',
+        ],
+      },
+    },
+  },
+  required: ['summary', 'picks'],
+} as const;
+
+function isExpiredOrInvalidPreviousInteractionError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes('previous_interaction_id') ||
+    lower.includes('interaction not found') ||
+    (lower.includes('404') && lower.includes('interaction')) ||
+    (lower.includes('400') && lower.includes('interaction'))
+  );
+}
+
+async function runCuratorInteraction(
+  ai: GoogleGenAI,
+  params: {
+    input: string;
+    systemInstruction: string;
+    previousInteractionId?: string;
+    statelessFallbackInput?: string;
+  }
+): Promise<{
+  text: string;
+  interactionId: string | null;
+  statefulMemoryUsed: boolean;
+}> {
+  const invoke = async (
+    model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite',
+    input: string,
+    previousInteractionId?: string
+  ) => {
+    const interaction = await ai.interactions.create({
+      model,
+      input,
+      system_instruction: params.systemInstruction,
+      ...(previousInteractionId
+        ? { previous_interaction_id: previousInteractionId }
+        : {}),
+      generation_config: {
+        thinking_level: 'low',
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: CURATOR_INTERACTION_RESPONSE_SCHEMA,
+      },
+      store: true,
+    });
+    return {
+      text: extractInteractionOutputText(interaction),
+      interactionId:
+        typeof interaction.id === 'string' && interaction.id.trim()
+          ? interaction.id
+          : null,
+      statefulMemoryUsed: Boolean(previousInteractionId),
+    };
+  };
+
+  try {
+    return await invoke('gemini-4-hydrogen', params.input, params.previousInteractionId);
+  } catch (err) {
+    // If a stored previous_interaction_id expired (>1 day TTL), retry seamlessly without it
+    if (params.previousInteractionId && isExpiredOrInvalidPreviousInteractionError(err)) {
+      const fallbackInput = params.statelessFallbackInput ?? params.input;
+      try {
+        return await invoke('gemini-4-hydrogen', fallbackInput, undefined);
+      } catch (retryErr) {
+        if (!isTransientOverloadError(retryErr)) throw retryErr;
+        await sleepMs(350 + Math.floor(Math.random() * 250));
+        return await invoke('gemini-3.5-flash-lite', fallbackInput, undefined);
+      }
+    }
+
+    if (!isTransientOverloadError(err)) {
+      throw err;
+    }
+
+    await sleepMs(350 + Math.floor(Math.random() * 250));
+    try {
+      return await invoke(
+        'gemini-3.5-flash-lite',
+        params.input,
+        params.previousInteractionId
+      );
+    } catch (fallbackErr) {
+      if (
+        params.previousInteractionId &&
+        isExpiredOrInvalidPreviousInteractionError(fallbackErr)
+      ) {
+        return await invoke(
+          'gemini-3.5-flash-lite',
+          params.statelessFallbackInput ?? params.input,
+          undefined
+        );
+      }
+      throw fallbackErr;
+    }
+  }
+}
+
+export function classifyGeminiError(
   error: unknown,
   locale: 'pt-BR' | 'en' | 'ja' = 'pt-BR'
 ): { status: number; message: string } {
@@ -127,6 +588,17 @@ function classifyGeminiError(
           : locale === 'ja'
             ? 'Gemini APIキーが無効または権限がありません。Settings > Secrets を確認してください。'
             : 'Chave da API Gemini inválida ou sem permissão. Verifique em Settings > Secrets.',
+    };
+  }
+  if (lower.includes('404') || lower.includes('not_found')) {
+    return {
+      status: 503,
+      message:
+        locale === 'en'
+          ? 'The configured AI model is temporarily unavailable. Please retry shortly.'
+          : locale === 'ja'
+            ? '設定されたAIモデルが一時的に利用できません。しばらくしてから再試行してください。'
+            : 'O modelo de IA configurado está temporariamente indisponível. Tente novamente em instantes.',
     };
   }
   if (isTransientOverloadError(error)) {
@@ -199,7 +671,7 @@ interface AniListRawMedia {
 
 function mapAniListMediaToCandidate(
   media: AniListRawMedia | null | undefined,
-  source: 'graph' | 'discovery' | 'web',
+  source: 'reference' | 'graph' | 'discovery' | 'web',
   graphVoteWeight = 0,
   seedTitle?: string
 ): AnimeCandidate | null {
@@ -417,154 +889,8 @@ const VIBE_TO_ANILIST_GENRE: Record<string, string[]> = {
 };
 
 export function registerGeminiAiRoutes(app: Express): void {
-  // =========================================================================
-  // 1. REAL-TIME SIMULTANEOUS SUBTITLE TRANSLATION (Sliding-Window Context)
-  // =========================================================================
-  app.post('/api/subtitles/translate', async (req: Request, res: Response) => {
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'Serviço de tradução simultânea indisponível no servidor (configure GEMINI_API_KEY em Settings > Secrets).',
-      });
-      return;
-    }
-
-    const body = req.body as {
-      targetLang?: unknown;
-      sourceLang?: unknown;
-      animeTitle?: unknown;
-      previousContext?: unknown;
-      cues?: unknown;
-    };
-
-    const targetLang =
-      typeof body.targetLang === 'string' && SUBTITLE_TARGET_LANGS.has(body.targetLang)
-        ? body.targetLang
-        : null;
-    if (!targetLang) {
-      res.status(400).json({ error: 'Idioma de destino inválido para tradução de legendas.' });
-      return;
-    }
-
-    if (!Array.isArray(body.cues) || body.cues.length === 0 || body.cues.length > 30) {
-      res.status(400).json({ error: 'Lote de legendas deve conter entre 1 e 30 linhas.' });
-      return;
-    }
-
-    const sanitizedCues: Array<{ index: number; text: string }> = [];
-    for (const raw of body.cues) {
-      if (
-        !raw ||
-        typeof raw !== 'object' ||
-        typeof (raw as { index?: unknown }).index !== 'number' ||
-        !Number.isInteger((raw as { index: number }).index) ||
-        (raw as { index: number }).index < 0 ||
-        typeof (raw as { text?: unknown }).text !== 'string'
-      ) {
-        continue;
-      }
-      const text = (raw as { text: string }).text.trim().slice(0, 500);
-      if (text) {
-        sanitizedCues.push({ index: (raw as { index: number }).index, text });
-      }
-    }
-
-    if (sanitizedCues.length === 0) {
-      res.status(400).json({ error: 'Nenhuma linha válida de legenda enviada.' });
-      return;
-    }
-
-    const animeTitle =
-      typeof body.animeTitle === 'string' ? body.animeTitle.trim().slice(0, 140) : '';
-    const sourceLang =
-      typeof body.sourceLang === 'string' ? body.sourceLang.trim().slice(0, 32) : 'auto';
-    const previousContext = Array.isArray(body.previousContext)
-      ? body.previousContext
-          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-          .slice(0, 6)
-          .map((x) => x.trim().slice(0, 240))
-      : [];
-
-    const targetLangName =
-      targetLang === 'pt-BR'
-        ? 'natural Brazilian Portuguese (pt-BR)'
-        : targetLang === 'ja'
-          ? 'natural Japanese'
-          : 'natural English';
-
-    const systemInstruction = [
-      `You are an elite anime subtitle translator translating captions into ${targetLangName}.`,
-      'Rules:',
-      '- Preserve the exact cue index for every line.',
-      '- Keep lines concise and natural for on-screen subtitle reading speed.',
-      '- Use the preceding dialogue context to keep character pronouns, grammatical gender, tone, and honorifics consistent.',
-      '- Preserve line breaks (\\n) when two speakers appear in one cue.',
-      '- Never add translator notes, commentary, or extra explanations.',
-    ].join('\n');
-
-    const userPayload = JSON.stringify({
-      animeTitle: animeTitle || undefined,
-      sourceLang,
-      targetLang,
-      previousContext,
-      cues: sanitizedCues,
-    });
-
-    try {
-      const response = await generateWithTransientFallback(
-        ai,
-        `Translate the following anime subtitle cues:\n${userPayload}`,
-        {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              translations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    index: { type: Type.INTEGER },
-                    text: { type: Type.STRING },
-                  },
-                  required: ['index', 'text'],
-                },
-              },
-            },
-            required: ['translations'],
-          },
-        }
-      );
-
-      const rawJson = (response.text ?? '').trim();
-      const parsed = JSON.parse(rawJson) as {
-        translations?: Array<{ index?: number; text?: string }>;
-      };
-
-      const allowedIndices = new Set(sanitizedCues.map((c) => c.index));
-      const translations: Array<{ index: number; text: string }> = [];
-      for (const item of parsed.translations ?? []) {
-        if (
-          typeof item?.index === 'number' &&
-          allowedIndices.has(item.index) &&
-          typeof item?.text === 'string' &&
-          item.text.trim()
-        ) {
-          translations.push({
-            index: item.index,
-            text: item.text.trim().slice(0, 600),
-          });
-        }
-      }
-
-      res.json({ targetLang, translations });
-    } catch (error) {
-      const mapped = classifyGeminiError(error, targetLang as 'pt-BR' | 'en' | 'ja');
-      res.status(mapped.status).json({ error: mapped.message });
-    }
-  });
+  // Note: /api/subtitles/translate is now served by server/subtitleTranslateRoutes.ts
+  // (Zero-cost Context-Packed Neural MT + LRU TM + optional Gemini Helium smart mode).
 
   // =========================================================================
   // 2. FRONTIER ZERO-REPEAT ANIME RECOMMENDATION CONCIERGE
@@ -580,6 +906,13 @@ export function registerGeminiAiRoutes(app: Express): void {
       return;
     }
 
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({
+        error: 'Corpo da requisição inválido.',
+      });
+      return;
+    }
+
     const body = req.body as {
       prompt?: unknown;
       mood?: unknown;
@@ -589,14 +922,46 @@ export function registerGeminiAiRoutes(app: Express): void {
       excludedMalIds?: unknown;
       excludedAnilistIds?: unknown;
       sessionExcludedAnilistIds?: unknown;
+      historyExcludedAnilistIds?: unknown;
+      explorationOffset?: unknown;
+      curatorIdentityName?: unknown;
+      curatorSessionId?: unknown;
+      refinementInstruction?: unknown;
+      previousCardTitles?: unknown;
       excludedTitles?: unknown;
       seedMalIds?: unknown;
       tasteProfile?: unknown;
     };
 
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
+    const refinementInstruction =
+      typeof body.refinementInstruction === 'string'
+        ? body.refinementInstruction.trim().slice(0, 300)
+        : '';
+    const requestedSessionId =
+      typeof body.curatorSessionId === 'string'
+        ? body.curatorSessionId.trim().slice(0, 80)
+        : '';
+    const previousCardTitles = Array.isArray(body.previousCardTitles)
+      ? body.previousCardTitles
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .slice(0, 8)
+          .map((t) => t.trim().slice(0, 120))
+      : [];
+
+    const clientKey = extractCuratorClientKey(req);
+    const activeSession = refinementInstruction
+      ? globalCuratorSessions.get(requestedSessionId, clientKey)
+      : requestedSessionId
+        ? globalCuratorSessions.get(requestedSessionId, clientKey)
+        : null;
+    const effectivePromptForConstraints = [prompt, refinementInstruction]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
     const mood: RecommendationMoodId =
       body.mood === 'dna_hidden_gems' ||
+      body.mood === 'free_search' ||
       body.mood === 'fresh_contrast' ||
       body.mood === 'short_complete' ||
       body.mood === 'recent_seasonal' ||
@@ -631,44 +996,47 @@ export function registerGeminiAiRoutes(app: Express): void {
           .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
           .slice(0, 2500)
       : [];
-    const sessionExcludedIds = new Set<number>(
-      Array.isArray(body.sessionExcludedAnilistIds)
+    const sessionExcludedIds = new Set<number>([
+      ...(Array.isArray(body.sessionExcludedAnilistIds)
         ? body.sessionExcludedAnilistIds
             .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
             .slice(0, 200)
-        : []
-    );
+        : []),
+      ...(Array.isArray(body.historyExcludedAnilistIds)
+        ? body.historyExcludedAnilistIds
+            .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
+            .slice(0, 320)
+        : []),
+    ]);
+    const explorationOffset =
+      typeof body.explorationOffset === 'number' && Number.isInteger(body.explorationOffset)
+        ? Math.max(0, Math.min(12, body.explorationOffset))
+        : 0;
+    const curatorIdentityName =
+      typeof body.curatorIdentityName === 'string' && body.curatorIdentityName.trim()
+        ? body.curatorIdentityName.trim().slice(0, 60)
+        : '';
     const excludedTitlesArr = Array.isArray(body.excludedTitles)
       ? body.excludedTitles
           .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
           .slice(0, 2500)
       : [];
-    const seedMalIdsArr = Array.isArray(body.seedMalIds)
+    const rawSeedMalIds = Array.isArray(body.seedMalIds)
       ? body.seedMalIds
           .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
-          .slice(0, 20)
+          .slice(0, 24)
       : [];
+    // Rotate favorite seeds cleanly across fresh batches so graph neighbors stay varied
+    const seedShift = rawSeedMalIds.length > 4 ? (explorationOffset * 3) % rawSeedMalIds.length : 0;
+    const seedMalIdsArr = [
+      ...rawSeedMalIds.slice(seedShift),
+      ...rawSeedMalIds.slice(0, seedShift),
+    ].slice(0, 20);
 
-    const tasteProfile = (body.tasteProfile && typeof body.tasteProfile === 'object'
-      ? body.tasteProfile
-      : {
-          totalAnimeInLibrary: excludedTitlesArr.length,
-          watchedCount: excludedTitlesArr.length,
-          enduringDna: {
-            topFavorites: [],
-            weightedGenres: [],
-            recurringStudios: [],
-            onboardingVibes: [],
-            pacingPreference: 'any',
-            avoidSpoilers: true,
-          },
-          currentMomentum: [],
-          negativePreferences: {
-            droppedTitles: [],
-            dislikedGenres: [],
-            blockedTagsFromFeedback: [],
-          },
-        }) as HierarchicalTasteProfile;
+    const tasteProfile = sanitizeIncomingTasteProfile(
+      body.tasteProfile,
+      excludedTitlesArr.length
+    );
 
     const exclusionIndex: HardExclusionIndex = {
       malIds: new Set(excludedMalIdsArr),
@@ -681,7 +1049,11 @@ export function registerGeminiAiRoutes(app: Express): void {
       ),
     };
 
-    const constraints = parseNegativeConstraintsFromPrompt(prompt, mood, quickFilters);
+    const constraints = parseNegativeConstraintsFromPrompt(
+      effectivePromptForConstraints,
+      mood,
+      quickFilters
+    );
 
     // Stage 1 + 2: Franchise Relation Blocking (up to 105 MAL IDs) + Graph RAG
     // from top favorites + current watching momentum + explicit reference title
@@ -693,9 +1065,10 @@ export function registerGeminiAiRoutes(app: Express): void {
       .filter((id): id is number => typeof id === 'number' && id > 0)
       .slice(0, 6);
 
+    // Scale franchise blocking up to 175 MAL IDs (5 batches of 35) for large libraries (500-700+ anime)
     const combinedForGraph = [
-      ...new Set([...seedMalIdsArr, ...momentumMalIds, ...excludedMalIdsArr.slice(0, 105)]),
-    ].slice(0, 105);
+      ...new Set([...seedMalIdsArr, ...momentumMalIds, ...excludedMalIdsArr.slice(0, 175)]),
+    ].slice(0, 175);
 
     const graphBatches: number[][] = [];
     for (let i = 0; i < combinedForGraph.length; i += 35) {
@@ -704,10 +1077,20 @@ export function registerGeminiAiRoutes(app: Express): void {
 
     const seedSet = new Set([...seedMalIdsArr.slice(0, 14), ...momentumMalIds]);
 
-    // Build discovery genres prioritizing explicit prompt intent first, then DNA
+    const isFreeSearch = mood === 'free_search';
+    const hasExplicitPrompt = effectivePromptForConstraints.length > 0;
+    const isQueryDriven = isFreeSearch || hasExplicitPrompt;
+    const shouldSuppressUnrelatedDnaSeeds =
+      isFreeSearch ||
+      (hasExplicitPrompt &&
+        (constraints.includeGenres.length > 0 || Boolean(constraints.referenceTitle)));
+
+    // Build discovery genres prioritizing explicit prompt intent first; leave open in Free Search
     const discoveryGenres = new Set<string>();
     if (constraints.includeGenres.length > 0) {
       constraints.includeGenres.forEach((g) => discoveryGenres.add(g));
+    } else if (isFreeSearch) {
+      // Intentionally leave discoveryGenres empty so Free Search explores broadly without DNA lock-in
     } else if (mood === 'fresh_contrast') {
       const top2Lower = new Set(
         (tasteProfile.enduringDna?.weightedGenres ?? [])
@@ -740,9 +1123,11 @@ export function registerGeminiAiRoutes(app: Express): void {
     const discoveryGenresNotIn = [
       ...new Set([
         ...constraints.excludeGenres,
-        ...(tasteProfile.negativePreferences?.dislikedGenres ?? [])
-          .map((g) => PT_TO_ANILIST_GENRE[g] ?? g)
-          .filter((g) => Boolean(g) && !discoveryGenres.has(g)),
+        ...(!isFreeSearch
+          ? (tasteProfile.negativePreferences?.dislikedGenres ?? [])
+              .map((g) => PT_TO_ANILIST_GENRE[g] ?? g)
+              .filter((g) => Boolean(g) && !discoveryGenres.has(g))
+          : []),
       ]),
     ].slice(0, 8);
 
@@ -757,7 +1142,8 @@ export function registerGeminiAiRoutes(app: Express): void {
         ? ['SCORE_DESC', 'FAVOURITES_DESC']
         : ['SCORE_DESC', 'POPULARITY_DESC'];
 
-    const discoveryPage = sessionExcludedIds.size > 0 ? Math.min(4, 1 + Math.floor(sessionExcludedIds.size / 6)) : 1;
+    const discoveryPage =
+      1 + ((Math.floor(sessionExcludedIds.size / 7) + explorationOffset) % 7);
 
     const graphPromises = graphBatches.map((batch) =>
       fetchAniListGraphQL<{
@@ -816,17 +1202,22 @@ export function registerGeminiAiRoutes(app: Express): void {
       sort: discoverySort,
     });
 
-    // Optional Stage 3: Live Google Search Grounding for recent/niche web discovery
+    // Stage 3: Live Google Search Grounding for nuanced/recent/niche web discovery
     let groundingSources: Array<{ title: string; uri: string }> = [];
     const webDiscoveryPromise =
       includeWebSearch || constraints.wantRecentSeasonal
         ? (async (): Promise<string[]> => {
             try {
               const webPrompt = [
-                'Find 8 acclaimed anime titles (official romaji or English titles) matching this request:',
-                prompt || `Mood: ${mood}`,
+                'Search the web (MyAnimeList, AniList, Reddit r/Animesuggest, anime recommendations) and list 10 acclaimed anime titles (official romaji or English titles) that accurately match this exact request:',
+                effectivePromptForConstraints
+                  ? `User request: "${effectivePromptForConstraints}"`
+                  : `Mood: ${mood}`,
+                constraints.referenceTitle
+                  ? `Reference anime anchor: "${constraints.referenceTitle}" (find distinct series with similar tone/themes, NOT sequels or seasons of "${constraints.referenceTitle}").`
+                  : '',
                 constraints.includeGenres.length > 0
-                  ? `Genres: ${constraints.includeGenres.join(', ')}`
+                  ? `Required genres/themes: ${constraints.includeGenres.join(', ')}`
                   : '',
                 constraints.excludeTags.length > 0
                   ? `Avoid: ${constraints.excludeTags.join(', ')}`
@@ -836,7 +1227,9 @@ export function registerGeminiAiRoutes(app: Express): void {
                   : '',
                 constraints.wantRecentSeasonal
                   ? 'Prioritize standout anime released in 2024, 2025, or 2026.'
-                  : 'Prioritize critically acclaimed hidden gems or cult favorites.',
+                  : hasExplicitPrompt
+                    ? 'Prioritize the strongest, most accurate matches to the user request above all else.'
+                    : 'Prioritize critically acclaimed hidden gems or cult favorites.',
                 'Return ONLY the anime titles separated by newlines, nothing else.',
               ]
                 .filter(Boolean)
@@ -864,7 +1257,7 @@ export function registerGeminiAiRoutes(app: Express): void {
                 .split('\n')
                 .map((line) => line.replace(/^[\d.\-*•\s]+/, '').trim())
                 .filter((line) => line.length >= 2 && line.length <= 90)
-                .slice(0, 8);
+                .slice(0, 10);
             } catch {
               return [];
             }
@@ -879,7 +1272,7 @@ export function registerGeminiAiRoutes(app: Express): void {
         webDiscoveryPromise,
       ]);
 
-    // Expand explicit "parecido com X" reference title neighbors with strong relevance weight
+    // Expand explicit "parecido com X" reference title neighbors with highest anchor weight
     let referenceMatchedTitle: string | undefined;
     const refMedia = referenceGraphResult?.Page?.media?.[0];
     if (refMedia) {
@@ -894,8 +1287,8 @@ export function registerGeminiAiRoutes(app: Express): void {
         if (vote <= 0) continue;
         const mapped = mapAniListMediaToCandidate(
           rec?.mediaRecommendation,
-          'graph',
-          Math.min(14, Math.log2(vote + 1) + 4.5),
+          'reference',
+          Math.min(14, Math.log2(vote + 1) + 5),
           referenceMatchedTitle
         );
         if (!mapped) continue;
@@ -903,7 +1296,11 @@ export function registerGeminiAiRoutes(app: Express): void {
       }
     }
 
-    // Populate franchiseBlockedIds and Graph RAG candidates
+    const promptGenreSetLower = new Set(
+      constraints.includeGenres.map((g) => g.toLowerCase())
+    );
+
+    // Populate franchiseBlockedIds (ALWAYS) and Graph RAG candidates (suppressed when prompt/free_search dominates)
     for (const page of graphResults) {
       for (const media of page?.Page?.media ?? []) {
         if (media.id) franchiseBlockedIds.add(media.id);
@@ -919,6 +1316,8 @@ export function registerGeminiAiRoutes(app: Express): void {
             if (edge.node.idMal) franchiseBlockedIds.add(edge.node.idMal);
           }
         }
+
+        if (isFreeSearch) continue;
 
         const isSeed =
           (typeof media.idMal === 'number' && seedSet.has(media.idMal)) ||
@@ -938,9 +1337,21 @@ export function registerGeminiAiRoutes(app: Express): void {
             seedTitle
           );
           if (!mapped) continue;
+
+          // If the user gave a specific prompt (e.g. "romance parecido com Hyouka"),
+          // never let unrelated library DNA neighbors flood the candidate pool.
+          if (shouldSuppressUnrelatedDnaSeeds) {
+            const matchesExplicitGenre =
+              promptGenreSetLower.size > 0 &&
+              mapped.genres.some((g) => promptGenreSetLower.has(g.toLowerCase()));
+            if (!matchesExplicitGenre) continue;
+          }
+
           const existing = rawCandidateMap.get(mapped.anilistId);
           if (existing) {
-            existing.graphVoteWeight += mapped.graphVoteWeight;
+            if (existing.source !== 'reference') {
+              existing.graphVoteWeight += mapped.graphVoteWeight;
+            }
             if (seedTitle && !existing.recommendedBySeeds.includes(seedTitle)) {
               existing.recommendedBySeeds.push(seedTitle);
             }
@@ -962,7 +1373,7 @@ export function registerGeminiAiRoutes(app: Express): void {
     // Resolve Web Grounding titles against AniList so they get real covers, IDs, and hard-exclusion checks
     if (webTitles.length > 0) {
       const resolvedWeb = await Promise.all(
-        webTitles.slice(0, 6).map((title) =>
+        webTitles.slice(0, 8).map((title) =>
           fetchAniListGraphQL<{ Page?: { media?: AniListRawMedia[] } }>(
             SEARCH_BY_TITLE_QUERY,
             { search: title },
@@ -970,11 +1381,17 @@ export function registerGeminiAiRoutes(app: Express): void {
           )
         )
       );
+      const webWeight = isQueryDriven ? 6 : 2.5;
       for (const result of resolvedWeb) {
         const first = result?.Page?.media?.[0];
-        const mapped = mapAniListMediaToCandidate(first, 'web', 2.5);
-        if (mapped && !rawCandidateMap.has(mapped.anilistId)) {
+        const mapped = mapAniListMediaToCandidate(first, 'web', webWeight);
+        if (!mapped) continue;
+        const existing = rawCandidateMap.get(mapped.anilistId);
+        if (!existing) {
           rawCandidateMap.set(mapped.anilistId, mapped);
+        } else if (existing.source !== 'reference') {
+          existing.source = 'web';
+          existing.graphVoteWeight = Math.max(existing.graphVoteWeight, webWeight);
         }
       }
     }
@@ -989,26 +1406,41 @@ export function registerGeminiAiRoutes(app: Express): void {
       sessionExcludedIds
     );
 
-    // Wave-2 Automatic Resilience Fallback for large libraries or strict filter combos
+    // Wave-2 Automatic Resilience Fallback for large libraries or strict cooldown memory
     if (scoredPool.length < 14) {
-      const fallbackDiscovery = await fetchAniListGraphQL<{
-        Page?: { media?: AniListRawMedia[] };
-      }>(DISCOVERY_QUERY, {
-        page: discoveryPage + 1,
-        excludeMalIds: excludedMalIdsArr.slice(0, 800),
-        genresIn: constraints.includeGenres.length > 0 ? constraints.includeGenres.slice(0, 2) : undefined,
-        genresNotIn: discoveryGenresNotIn.length > 0 ? discoveryGenresNotIn : undefined,
-        formats: discoveryFormats,
-        minYearInt: constraints.minYear ? constraints.minYear * 10000 : undefined,
-        maxYearInt: constraints.maxYear ? constraints.maxYear * 10000 + 1231 : undefined,
-        maxEpisodes: constraints.maxEpisodes ? constraints.maxEpisodes + 1 : undefined,
-        minScore: 66,
-        sort: ['SCORE_DESC', 'FAVOURITES_DESC'],
-      });
-      for (const media of fallbackDiscovery?.Page?.media ?? []) {
-        const mapped = mapAniListMediaToCandidate(media, 'discovery', 0);
-        if (mapped && !rawCandidateMap.has(mapped.anilistId)) {
-          rawCandidateMap.set(mapped.anilistId, mapped);
+      const wave2Pages = [discoveryPage + 1, discoveryPage + 2];
+      const fallbackWaves = await Promise.all(
+        wave2Pages.map((pg) =>
+          fetchAniListGraphQL<{
+            Page?: { media?: AniListRawMedia[] };
+          }>(DISCOVERY_QUERY, {
+            page: pg,
+            excludeMalIds: excludedMalIdsArr.slice(0, 800),
+            genresIn:
+              constraints.includeGenres.length > 0
+                ? constraints.includeGenres.slice(0, 2)
+                : undefined,
+            genresNotIn:
+              discoveryGenresNotIn.length > 0 ? discoveryGenresNotIn : undefined,
+            formats: discoveryFormats,
+            minYearInt: constraints.minYear ? constraints.minYear * 10000 : undefined,
+            maxYearInt: constraints.maxYear
+              ? constraints.maxYear * 10000 + 1231
+              : undefined,
+            maxEpisodes: constraints.maxEpisodes
+              ? constraints.maxEpisodes + 1
+              : undefined,
+            minScore: 65,
+            sort: ['SCORE_DESC', 'FAVOURITES_DESC'],
+          })
+        )
+      );
+      for (const fallbackDiscovery of fallbackWaves) {
+        for (const media of fallbackDiscovery?.Page?.media ?? []) {
+          const mapped = mapAniListMediaToCandidate(media, 'discovery', 0);
+          if (mapped && !rawCandidateMap.has(mapped.anilistId)) {
+            rawCandidateMap.set(mapped.anilistId, mapped);
+          }
         }
       }
       scoredPool = scoreAndFilterCandidates(
@@ -1072,17 +1504,40 @@ export function registerGeminiAiRoutes(app: Express): void {
     }));
 
     const systemInstruction = [
-      `You are REPLAY's elite anime curator speaking in ${responseLanguage}.`,
+      curatorIdentityName
+        ? `You are "${curatorIdentityName}", REPLAY's personalized anime curator speaking in ${responseLanguage}.`
+        : `You are REPLAY's elite anime curator speaking in ${responseLanguage}.`,
       'CRITICAL RULES:',
-      '1. You MUST ONLY select `anilistId` values that exist verbatim in the provided `candidates` JSON list. Every candidate in that list is already verified unseen and franchise-free.',
-      '2. Pick between 6 and 7 diverse, high-conviction recommendations ordered from strongest #1 spotlight match downward. Avoid picking multiple titles with the exact same plot formula.',
-      '3. NEVER spoil plot twists or late-episode reveals if avoidSpoilers is true.',
-      '4. For each pick, write a sharp editorial `headline` (3-7 words) and concrete `whyItFits` explaining WHY it matches their exact DNA, studios, pacing, or request — zero generic hype.',
-      '5. Write a concise 1-2 sentence curator summary acknowledging their request, active filters, and taste nuances.',
+      '1. You MUST ONLY select `anilistId` values that exist verbatim in the provided `candidates` JSON list for THIS turn. Every candidate in that list is already verified unseen and franchise-free.',
+      '2. PROMPT & REFINEMENT PRIORITY: Whenever `refinementInstruction` is present, obey that follow-up refinement strictly (e.g. shorter episodes, darker tone, films only, closer to pick #1) while keeping continuity with the prior turn. Whenever `userRequest` contains a specific prompt or `mood === "free_search"`, faithfully matching that explicit request and `referenceMatchedTitle` takes STRICT PRIORITY over the user\'s general library DNA.',
+      '3. Pick between 6 and 7 diverse, high-conviction recommendations ordered from strongest #1 spotlight match downward. Avoid picking multiple titles with the exact same plot formula.',
+      '4. NEVER spoil plot twists or late-episode reveals if avoidSpoilers is true.',
+      '5. For each pick, write a sharp editorial `headline` (3-7 words) and concrete `whyItFits` explaining WHY it matches their exact request, refinement, reference anchor, DNA, studios, or pacing — zero generic hype.',
+      '6. Write a concise 1-2 sentence curator summary acknowledging their request (or follow-up refinement), active filters, and taste nuances.',
     ].join('\n');
+
+    const priorTurnContext = activeSession
+      ? {
+          turnNumber: activeSession.turnCount + 1,
+          priorPrompt: activeSession.lastPrompt,
+          priorSummary: activeSession.lastSummary,
+          priorPickedTitles:
+            previousCardTitles.length > 0
+              ? previousCardTitles
+              : activeSession.lastPickedTitles,
+        }
+      : previousCardTitles.length > 0 && refinementInstruction
+        ? {
+            turnNumber: 2,
+            priorPrompt: prompt,
+            priorPickedTitles: previousCardTitles,
+          }
+        : undefined;
 
     const promptPayload = JSON.stringify({
       userRequest: prompt || `Curated mood: ${mood}`,
+      ...(refinementInstruction ? { refinementInstruction } : {}),
+      ...(priorTurnContext ? { conversationContext: priorTurnContext } : {}),
       mood,
       quickFilters,
       referenceMatchedTitle,
@@ -1100,55 +1555,26 @@ export function registerGeminiAiRoutes(app: Express): void {
       candidates: compactCandidates,
     });
 
-    try {
-      const aiResponse = await generateWithTransientFallback(
-        ai,
-        `Select and rank the best unseen anime recommendations from the verified candidate pool:\n${promptPayload}`,
-        {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              summary: { type: Type.STRING },
-              picks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    anilistId: { type: Type.INTEGER },
-                    matchScore: { type: Type.INTEGER },
-                    headline: { type: Type.STRING },
-                    whyItFits: { type: Type.STRING },
-                    connectedTo: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    vibeTags: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                  },
-                  required: [
-                    'anilistId',
-                    'matchScore',
-                    'headline',
-                    'whyItFits',
-                    'connectedTo',
-                    'vibeTags',
-                  ],
-                },
-              },
-            },
-            required: ['summary', 'picks'],
-          },
-        }
-      );
+    const interactionInput = refinementInstruction
+      ? `Follow-up refinement from user: "${refinementInstruction}"\nSelect and rank the best unseen anime recommendations strictly from this verified candidate pool:\n${promptPayload}`
+      : `Select and rank the best unseen anime recommendations from the verified candidate pool:\n${promptPayload}`;
 
-      const parsed = JSON.parse((aiResponse.text ?? '{}').trim()) as {
+    const statelessFallbackInput = activeSession
+      ? `Continuation of prior curation (previous picks: ${activeSession.lastPickedTitles.join(', ')}; previous summary: ${activeSession.lastSummary}).\n${interactionInput}`
+      : interactionInput;
+
+    try {
+      const aiInteraction = await runCuratorInteraction(ai, {
+        input: interactionInput,
+        systemInstruction,
+        previousInteractionId: activeSession?.interactionId,
+        statelessFallbackInput,
+      });
+
+      const parsed = parseGeminiJsonPayload<{
         summary?: string;
         picks?: AiRecommendationPick[];
-      };
+      }>(aiInteraction.text, { summary: '', picks: [] });
 
       // Stage 6: Final Deterministic Zero-Repeat Verification Pass
       const verified = verifyZeroRepeatRecommendations(
@@ -1159,9 +1585,25 @@ export function registerGeminiAiRoutes(app: Express): void {
         sessionExcludedIds
       );
 
+      const cleanSummary = (parsed.summary ?? '').trim().slice(0, 360);
+      let nextSessionRecord: CuratorSessionRecord | null = null;
+      if (aiInteraction.interactionId) {
+        nextSessionRecord = globalCuratorSessions.save({
+          sessionId: activeSession?.sessionId,
+          interactionId: aiInteraction.interactionId,
+          clientKey,
+          lastPrompt: effectivePromptForConstraints || mood,
+          lastSummary: cleanSummary,
+          lastPickedTitles: verified.map((c) => c.title),
+        });
+      }
+
       res.json({
-        summary: (parsed.summary ?? '').trim().slice(0, 360),
+        summary: cleanSummary,
         recommendations: verified,
+        curatorSessionId: nextSessionRecord?.sessionId ?? null,
+        conversationTurn: nextSessionRecord?.turnCount ?? 1,
+        statefulMemoryUsed: aiInteraction.statefulMemoryUsed,
         diagnostics: {
           excludedLibraryCount: excludedTitlesArr.length,
           blockedFranchiseCount: franchiseBlockedIds.size,

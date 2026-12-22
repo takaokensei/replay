@@ -424,6 +424,8 @@ export function ReplayRecapDialog({
         topGenre: 'Top genre',
         topStudio: 'Top studio',
         topPlatform: 'Top platform',
+        personaLabel: 'Your persona',
+        genreDnaLabel: 'Genre balance',
         exportPng: 'Export HD PNG',
         exporting: 'Rendering HD PNG…',
         exported: 'HD PNG saved',
@@ -467,6 +469,8 @@ export function ReplayRecapDialog({
         topGenre: '最多ジャンル',
         topStudio: '最多スタジオ',
         topPlatform: '主要プラットフォーム',
+        personaLabel: 'あなたのペルソナ',
+        genreDnaLabel: 'ジャンル構成',
         exportPng: '高画質PNGを保存',
         exporting: 'PNGを生成中…',
         exported: '高画質PNGを保存しました',
@@ -509,6 +513,8 @@ export function ReplayRecapDialog({
       topGenre: 'Gênero principal',
       topStudio: 'Estúdio destaque',
       topPlatform: 'Plataforma principal',
+      personaLabel: 'Sua persona',
+      genreDnaLabel: 'DNA de gêneros',
       exportPng: 'Exportar PNG HD',
       exporting: 'Renderizando PNG HD…',
       exported: 'Imagem HD salva',
@@ -539,6 +545,8 @@ export function ReplayRecapDialog({
         format: cardFormat,
         cardTheme,
         locale,
+        personaTitle: timeline.persona.title,
+        genreShares: timeline.genreShares,
       });
       const slugPeriod = period === 'all' ? 'all-time' : String(period);
       const slugFormat = cardFormat === 'poster' ? '4x5' : '16x9';
@@ -1054,7 +1062,11 @@ export function ReplayRecapDialog({
                   }}
                 />
               ) : (
-              <div
+              <motion.div
+                key={`static-${String(period)}-${mediaScope}-${cardFormat}`}
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.28, ease: APPLE_EASE }}
                 data-testid="recap-preview-card"
                 data-format={cardFormat}
                 data-card-theme={cardTheme}
@@ -1155,9 +1167,16 @@ export function ReplayRecapDialog({
                         cardFormat === 'poster' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
                       )}
                     >
-                      {kpiCells.map((kpi) => (
-                        <div
+                      {kpiCells.map((kpi, idx) => (
+                        <motion.div
                           key={kpi.label}
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{
+                            duration: prefersReducedMotion ? 0.01 : 0.24,
+                            delay: prefersReducedMotion ? 0 : 0.04 + idx * 0.04,
+                            ease: APPLE_EASE,
+                          }}
                           className={cn(
                             'rounded-[14px] px-3.5 py-3',
                             isCardDark ? 'bg-[#242428]' : 'bg-[#F5F5F7]'
@@ -1174,9 +1193,85 @@ export function ReplayRecapDialog({
                           <p className="mt-1 apple-display text-[20px] font-bold leading-none tabular-nums">
                             {kpi.value}
                           </p>
-                        </div>
+                        </motion.div>
                       ))}
                     </div>
+
+                    {/* Unboxed Persona & Genre DNA Strip */}
+                    {(timeline.persona.title || timeline.genreShares.length > 0) && (
+                      <div
+                        data-testid="recap-static-persona"
+                        className={cn(
+                          'pt-3.5 border-t space-y-2',
+                          isCardDark ? 'border-white/[0.1]' : 'border-black/[0.08]'
+                        )}
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span
+                            className={cn(
+                              'text-[11px] font-semibold',
+                              isCardDark ? 'text-[#A1A1A6]' : 'text-[#6E6E73]'
+                            )}
+                          >
+                            {copy.personaLabel}
+                          </span>
+                          <span
+                            className={cn(
+                              'text-[13.5px] font-bold tracking-[-0.01em]',
+                              isCardDark ? 'text-[#0A84FF]' : 'text-[#007AFF]'
+                            )}
+                          >
+                            {timeline.persona.title}
+                          </span>
+                        </div>
+                        {timeline.genreShares.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="flex h-1.5 w-full items-center gap-1 overflow-hidden">
+                              {timeline.genreShares.slice(0, 4).map((g, idx) => {
+                                const segBg = isCardDark
+                                  ? [
+                                      'bg-[#0A84FF]',
+                                      'bg-[#0A84FF]/55',
+                                      'bg-white/35',
+                                      'bg-white/18',
+                                    ][idx] ?? 'bg-white/18'
+                                  : [
+                                      'bg-[#007AFF]',
+                                      'bg-[#007AFF]/52',
+                                      'bg-black/32',
+                                      'bg-black/15',
+                                    ][idx] ?? 'bg-black/15';
+                                return (
+                                  <motion.span
+                                    key={g.name}
+                                    initial={prefersReducedMotion ? false : { scaleX: 0 }}
+                                    animate={{ scaleX: 1 }}
+                                    transition={{
+                                      duration: prefersReducedMotion ? 0.01 : 0.42,
+                                      delay: prefersReducedMotion ? 0 : 0.12 + idx * 0.05,
+                                      ease: APPLE_EASE,
+                                    }}
+                                    style={{ width: `${g.percent}%` }}
+                                    className={cn('h-full origin-left rounded-full', segBg)}
+                                  />
+                                );
+                              })}
+                            </div>
+                            <p
+                              className={cn(
+                                'truncate text-[11px] font-medium tabular-nums',
+                                isCardDark ? 'text-[#A1A1A6]' : 'text-[#6E6E73]'
+                              )}
+                            >
+                              {timeline.genreShares
+                                .slice(0, 4)
+                                .map((g) => `${g.name} ${g.percent}%`)
+                                .join(' · ')}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Standout Titles + 12-Month Rhythm */}
@@ -1211,11 +1306,21 @@ export function ReplayRecapDialog({
                               : 'grid-cols-3'
                           )}
                         >
-                          {visibleTitles.map((item) => (
-                            <div key={item.id} className="min-w-0 space-y-1.5">
+                          {visibleTitles.map((item, idx) => (
+                            <motion.div
+                              key={item.id}
+                              initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.97 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              transition={{
+                                duration: prefersReducedMotion ? 0.01 : 0.3,
+                                delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.055,
+                                ease: APPLE_EASE,
+                              }}
+                              className="group min-w-0 space-y-1.5"
+                            >
                               <div
                                 className={cn(
-                                  'aspect-[2/3] w-full overflow-hidden rounded-[10px] ring-1 ring-inset',
+                                  'aspect-[2/3] w-full overflow-hidden rounded-[10px] ring-1 ring-inset transition-transform duration-200 group-hover:-translate-y-0.5',
                                   isCardDark
                                     ? 'bg-[#242428] ring-white/[0.12]'
                                     : 'bg-[#EFEFF4] ring-black/[0.08]'
@@ -1242,7 +1347,7 @@ export function ReplayRecapDialog({
                               >
                                 {item.metricLabel}
                               </p>
-                            </div>
+                            </motion.div>
                           ))}
                         </div>
                       )}
@@ -1280,10 +1385,17 @@ export function ReplayRecapDialog({
                               className="flex h-full flex-col items-center justify-end gap-1"
                             >
                               <div className="flex w-full flex-1 items-end justify-center">
-                                <span
+                                <motion.span
+                                  initial={prefersReducedMotion ? false : { scaleY: 0 }}
+                                  animate={{ scaleY: 1 }}
+                                  transition={{
+                                    duration: prefersReducedMotion ? 0.01 : 0.42,
+                                    delay: prefersReducedMotion ? 0 : 0.1 + idx * 0.025,
+                                    ease: APPLE_EASE,
+                                  }}
                                   style={{ height: `${pct}%` }}
                                   className={cn(
-                                    'w-full max-w-[14px] rounded-full',
+                                    'w-full max-w-[14px] origin-bottom rounded-full',
                                     bucket.score > 0
                                       ? isCardDark
                                         ? 'bg-[#0A84FF]'
@@ -1331,7 +1443,7 @@ export function ReplayRecapDialog({
                     REPLAY
                   </span>
                 </div>
-              </div>
+              </motion.div>
               )}
             </div>
 

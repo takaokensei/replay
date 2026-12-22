@@ -4,11 +4,13 @@ import {
   MAX_PROFILES,
   createNewUserProfile,
   getProfileInitials,
+  isAllowedRasterImageMimeType,
   isSafeMediaDataOrHttpUrl,
   loadActiveProfileId,
   loadProfiles,
   saveActiveProfileId,
   saveProfiles,
+  toSafeCssBackgroundImageUrl,
 } from './profiles.ts';
 import {
   MAX_MAL_FAVORITE_ANIME,
@@ -99,7 +101,32 @@ test('profiles persist, validate URLs, enforce max count, and track active profi
 
   assert.equal(isSafeMediaDataOrHttpUrl('https://example.com/bg.jpg'), true);
   assert.equal(isSafeMediaDataOrHttpUrl('data:image/png;base64,abc'), true);
+  assert.equal(isSafeMediaDataOrHttpUrl('data:image/webp;base64,UklGRg=='), true);
   assert.equal(isSafeMediaDataOrHttpUrl('javascript:alert(1)'), false);
+  // Active SVG data URLs, embedded credentials, and CSS url() breakout characters must be rejected
+  assert.equal(
+    isSafeMediaDataOrHttpUrl('data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+'),
+    false
+  );
+  assert.equal(isSafeMediaDataOrHttpUrl('data:image/svg+xml,<svg onload=alert(1)>'), false);
+  assert.equal(isSafeMediaDataOrHttpUrl('https://user:secret@example.com/bg.jpg'), false);
+  assert.equal(isSafeMediaDataOrHttpUrl('https://example.com/bg.jpg");color:red'), false);
+  assert.equal(isSafeMediaDataOrHttpUrl(`https://example.com/${'a'.repeat(2100)}.jpg`), false);
+
+  assert.equal(isAllowedRasterImageMimeType('image/png'), true);
+  assert.equal(isAllowedRasterImageMimeType('image/webp'), true);
+  assert.equal(isAllowedRasterImageMimeType('image/svg+xml'), false);
+  assert.equal(isAllowedRasterImageMimeType('text/html'), false);
+
+  assert.equal(
+    toSafeCssBackgroundImageUrl('https://example.com/bg.jpg'),
+    'url("https://example.com/bg.jpg")'
+  );
+  assert.equal(
+    toSafeCssBackgroundImageUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='),
+    undefined
+  );
+  assert.equal(toSafeCssBackgroundImageUrl('https://example.com/x");background:red'), undefined);
 
   const oversized = Array.from({ length: 10 }, (_, idx) =>
     createNewUserProfile({ name: `P${idx}` }, [])

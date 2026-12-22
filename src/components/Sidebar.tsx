@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
@@ -56,7 +56,6 @@ import {
 } from '@/src/lib/games-logic';
 import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE } from '@/src/lib/motion';
-import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
 import { cn } from '@/src/lib/utils';
 
 interface SidebarProps {
@@ -67,9 +66,6 @@ interface SidebarProps {
   activeCollection: SidebarCollection;
   onSelectCollection: (collection: SidebarCollection) => void;
   counts: CollectionCounts;
-  theme: ThemeMode;
-  onToggleTheme: (origin?: ThemeTransitionOrigin) => void;
-  onOpenImportExport: () => void;
   onOpenNewGameWithPreset: (preset: Partial<GameFormInput>) => void;
   customCollections?: CustomCollection[];
   activeCustomCollectionId?: string | null;
@@ -88,12 +84,13 @@ interface SidebarProps {
   onDropOnCollection?: (
     collection: SidebarCollection,
     payload: LibraryDragPayload
-  ) => void;
+  ) => void | Promise<void>;
   onDropOnCustomCollection?: (
     collectionId: string,
     payload: LibraryDragPayload
   ) => void;
   onOpenAiCurator?: () => void;
+  curatorLabel?: string;
   onOpenKeyboardShortcuts?: () => void;
   onOpenSettings?: () => void;
 }
@@ -125,7 +122,7 @@ function getPresetForCollection(id: SidebarCollection): Partial<GameFormInput> {
   return { status: id as GameStatus };
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   collapsed,
   onToggleCollapse,
   activeMediaType,
@@ -151,6 +148,7 @@ export function Sidebar({
   onDropOnCollection,
   onDropOnCustomCollection,
   onOpenAiCurator,
+  curatorLabel,
   onOpenKeyboardShortcuts,
   onOpenSettings,
 }: SidebarProps) {
@@ -260,36 +258,36 @@ export function Sidebar({
               tabIndex={collapsed ? -1 : 0}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                 isDragOver
                   ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
                   : isActive
                     ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                    : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] font-normal'
               )}
             >
               <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                 <Icon
                   className={cn(
-                    'h-[15.5px] w-[15.5px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
+                    'h-[15.5px] w-[15.5px] shrink-0 transition-colors duration-120',
                     isActive || isDragOver
-                      ? 'opacity-100'
-                      : 'opacity-88 group-hover:opacity-100',
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]',
                     (isActive || isDragOver) && item.fillWhenActive && 'fill-current'
                   )}
-                  strokeWidth={isActive || isDragOver ? 2.05 : 1.8}
+                  strokeWidth={isActive || isDragOver ? 2.05 : 1.75}
                 />
                 <span className="truncate">{label}</span>
               </span>
               {count > 0 && (
                 <span
                   className={cn(
-                    'relative z-10 text-[11.5px] tabular-nums transition-colors duration-100',
+                    'relative z-10 text-[11.5px] tabular-nums transition-colors duration-120',
                     isDragOver
                       ? 'text-[var(--accent)] font-semibold'
                       : isActive
-                        ? 'text-[var(--text-secondary)] font-medium'
-                        : 'text-[var(--text-tertiary)]'
+                        ? 'text-[var(--text-primary)]/75 font-medium'
+                        : 'text-[var(--text-tertiary)] group-hover:text-[var(--text-secondary)]'
                   )}
                 >
                   {count}
@@ -405,11 +403,11 @@ export function Sidebar({
           </div>
 
           {/* Native macOS Tahoe Segmented Control: Games | Anime */}
-          <div className="px-3 pb-3 shrink-0">
+          <div className="px-2.5 pb-2.5 shrink-0">
             <div
               role="tablist"
               aria-label={t.media.switcherAria}
-              className="relative grid grid-cols-2 rounded-[10px] bg-black/[0.055] dark:bg-white/[0.065] p-[3px] shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.28)]"
+              className="relative grid grid-cols-2 rounded-[11px] bg-black/[0.052] dark:bg-white/[0.062] p-[3px] shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.28)]"
             >
               {/* Pure GPU-composited sliding thumb — never drifts vertically on view/scroll restoration */}
               <span
@@ -421,7 +419,7 @@ export function Sidebar({
                       ? 'translate3d(100%, 0, 0)'
                       : 'translate3d(0%, 0, 0)',
                 }}
-                className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-[7.5px] bg-white dark:bg-[#3c3c42] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.44),inset_0_0.5px_0_rgba(255,255,255,0.16)] transition-transform duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+                className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-[8px] bg-white dark:bg-[#3e3e44] shadow-[0_1px_2.5px_rgba(0,0,0,0.11),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.44),inset_0_0.5px_0_rgba(255,255,255,0.16)] transition-transform duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
               />
               {(
                 [
@@ -441,7 +439,7 @@ export function Sidebar({
                     tabIndex={collapsed ? -1 : 0}
                     onClick={() => onSelectMediaType(tab.id)}
                     className={cn(
-                      'relative z-10 inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[7.5px] text-[12px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                      'relative z-10 inline-flex h-[28px] items-center justify-center gap-1.5 rounded-[8px] text-[12px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                       active
                         ? 'text-[var(--text-primary)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -449,10 +447,10 @@ export function Sidebar({
                   >
                     <TabIcon
                       className={cn(
-                        'h-[13px] w-[13px] shrink-0 transition-opacity duration-150',
-                        active ? 'opacity-95 text-[var(--accent)]' : 'opacity-65'
+                        'h-[13.5px] w-[13.5px] shrink-0 transition-opacity duration-150',
+                        active ? 'opacity-95 text-[var(--text-primary)]' : 'opacity-65'
                       )}
-                      strokeWidth={1.95}
+                      strokeWidth={active ? 2 : 1.8}
                     />
                     <span className="truncate">{tab.label}</span>
                   </button>
@@ -461,10 +459,10 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* Source List Groups (Apple Tahoe: feathered inner scroll, accent symbols, spring selection pill) */}
-          <nav className="replay-sidebar-scroll-mask flex-1 overflow-y-auto px-2.5 pt-2 pb-4 space-y-4">
+          {/* Source List Groups (macOS Tahoe: monochrome default symbols, accent on selection, feathered inner scroll) */}
+          <nav className="replay-sidebar-scroll-mask flex-1 overflow-y-auto px-2.5 pt-1.5 pb-4 space-y-4">
             <div>
-              <p className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)]">
+              <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)]">
                 {t.sidebar.librarySection}
               </p>
             <ul className="space-y-[2px]">
@@ -479,19 +477,20 @@ export function Sidebar({
                     data-testid="sidebar-open-ai-curator"
                     onClick={onOpenAiCurator}
                     tabIndex={collapsed ? -1 : 0}
-                    className="group relative flex h-[30px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] leading-none text-[var(--text-primary)]/90 hover:bg-[var(--sidebar-item-hover)] active:scale-[0.985] font-normal transition-[background-color,transform] duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                    className="group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-[13px] leading-none text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] active:scale-[0.985] font-normal transition-[background-color,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <Compass
-                        className="h-[15.5px] w-[15.5px] shrink-0 text-[var(--accent)] opacity-90 group-hover:opacity-100 transition-opacity duration-100"
-                        strokeWidth={1.8}
+                        className="h-[15.5px] w-[15.5px] shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors duration-120"
+                        strokeWidth={1.75}
                       />
                       <span className="truncate">
-                        {locale === 'en'
-                          ? 'AI Curator'
-                          : locale === 'ja'
-                            ? 'AI キュレーター'
-                            : 'Curadoria IA'}
+                        {curatorLabel ||
+                          (locale === 'en'
+                            ? 'Personal Curator'
+                            : locale === 'ja'
+                              ? 'パーソナル・キュレーター'
+                              : 'Curadoria Pessoal')}
                       </span>
                     </span>
                   </button>
@@ -500,19 +499,21 @@ export function Sidebar({
             </ul>
           </div>
 
-          <div>
+          <div className="group/sec">
             <button
               type="button"
               onClick={() => setStatusOpen((prev) => !prev)}
               tabIndex={collapsed ? -1 : 0}
               aria-expanded={statusOpen}
-              className="group flex w-full items-center gap-1.5 rounded-[6px] px-2.5 pb-1.5 pt-0.5 text-left text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+              className="flex min-h-[24px] w-full items-center justify-between gap-1.5 rounded-[7px] px-2.5 text-left text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
             >
               <span>{t.sidebar.statusSection}</span>
               <ChevronDown
                 className={cn(
-                  'h-3 w-3 opacity-50 group-hover:opacity-95 transition-transform duration-180',
-                  !statusOpen && '-rotate-90'
+                  'h-3 w-3 transition-[transform,opacity] duration-180',
+                  statusOpen
+                    ? 'opacity-0 group-hover/sec:opacity-70 focus-visible:opacity-70'
+                    : '-rotate-90 opacity-60'
                 )}
               />
             </button>
@@ -534,14 +535,14 @@ export function Sidebar({
 
           {/* macOS Finder / Apple Music Smart Lists (Dynamic Rule-Based Views) */}
           {smartLists.length > 0 && onSelectSmartList && (
-            <div data-testid="sidebar-smart-lists-section">
-              <div className="flex items-center justify-between gap-1 px-2.5 pb-1.5 pt-0.5">
+            <div data-testid="sidebar-smart-lists-section" className="group/sec">
+              <div className="flex items-center justify-between gap-1 pl-2.5 pr-1.5">
                 <button
                   type="button"
                   onClick={() => setSmartListsOpen((prev) => !prev)}
                   tabIndex={collapsed ? -1 : 0}
                   aria-expanded={smartListsOpen}
-                  className="group flex flex-1 items-center gap-1.5 text-left text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+                  className="flex min-h-[24px] flex-1 items-center gap-1.5 rounded-[6px] text-left text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
                 >
                   <span>
                     {locale === 'en'
@@ -552,8 +553,10 @@ export function Sidebar({
                   </span>
                   <ChevronDown
                     className={cn(
-                      'h-3 w-3 opacity-50 group-hover:opacity-95 transition-transform duration-180',
-                      !smartListsOpen && '-rotate-90'
+                      'h-3 w-3 transition-[transform,opacity] duration-180',
+                      smartListsOpen
+                        ? 'opacity-0 group-hover/sec:opacity-70'
+                        : '-rotate-90 opacity-60'
                     )}
                   />
                 </button>
@@ -580,9 +583,9 @@ export function Sidebar({
                           ? '新しいスマートリスト'
                           : 'Nova lista inteligente'
                     }
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" strokeWidth={2.1} />
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                   </button>
                 )}
               </div>
@@ -610,21 +613,21 @@ export function Sidebar({
                           tabIndex={collapsed ? -1 : 0}
                           aria-current={isActive ? 'page' : undefined}
                           className={cn(
-                            'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                            'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                             isActive
                               ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
-                              : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                              : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] font-normal'
                           )}
                         >
                           <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                             <SmartIcon
                               className={cn(
-                                'h-[15px] w-[15px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
+                                'h-[15px] w-[15px] shrink-0 transition-colors duration-120',
                                 isActive
-                                  ? 'opacity-100'
-                                  : 'opacity-85 group-hover:opacity-100'
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]'
                               )}
-                              strokeWidth={isActive ? 2.05 : 1.8}
+                              strokeWidth={isActive ? 2.05 : 1.75}
                             />
                             <span className="truncate">{list.name}</span>
                           </span>
@@ -632,10 +635,10 @@ export function Sidebar({
                             <span
                               data-testid={`sidebar-smart-list-count-${list.id}`}
                               className={cn(
-                                'relative z-10 text-[11.5px] tabular-nums',
+                                'relative z-10 text-[11.5px] tabular-nums transition-colors duration-120',
                                 isActive
-                                  ? 'text-[var(--text-secondary)] font-medium'
-                                  : 'text-[var(--text-tertiary)]'
+                                  ? 'text-[var(--text-primary)]/75 font-medium'
+                                  : 'text-[var(--text-tertiary)] group-hover:text-[var(--text-secondary)]'
                               )}
                             >
                               {matchCount}
@@ -695,20 +698,22 @@ export function Sidebar({
 
           {/* Apple Music-style Custom Lists / Playlists */}
           {onCreateCustomCollection && (
-            <div data-testid="sidebar-custom-lists-section">
-              <div className="flex items-center justify-between gap-1 px-2.5 pb-1.5 pt-0.5">
+            <div data-testid="sidebar-custom-lists-section" className="group/sec">
+              <div className="flex items-center justify-between gap-1 pl-2.5 pr-1.5">
                 <button
                   type="button"
                   onClick={() => setListsOpen((prev) => !prev)}
                   tabIndex={collapsed ? -1 : 0}
                   aria-expanded={listsOpen}
-                  className="group flex flex-1 items-center gap-1.5 text-left text-[11px] font-semibold tracking-[0.005em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+                  className="flex min-h-[24px] flex-1 items-center gap-1.5 rounded-[6px] text-left text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
                 >
                   <span>{t.customLists.sectionTitle}</span>
                   <ChevronDown
                     className={cn(
-                      'h-3 w-3 opacity-50 group-hover:opacity-95 transition-transform duration-180',
-                      !listsOpen && '-rotate-90'
+                      'h-3 w-3 transition-[transform,opacity] duration-180',
+                      listsOpen
+                        ? 'opacity-0 group-hover/sec:opacity-70'
+                        : '-rotate-90 opacity-60'
                     )}
                   />
                 </button>
@@ -722,9 +727,9 @@ export function Sidebar({
                   tabIndex={collapsed ? -1 : 0}
                   aria-label={t.customLists.newListAria}
                   title={t.customLists.newListAria}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={2.1} />
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                 </button>
               </div>
 
@@ -792,11 +797,11 @@ export function Sidebar({
                           setCreatingList(true);
                         }}
                         tabIndex={collapsed ? -1 : 0}
-                        className="group flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2.5 text-[12.5px] leading-none text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                        className="group flex h-[32px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-[12.5px] leading-none text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] active:scale-[0.985] transition-[background-color,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
                       >
                         <Plus
-                          className="h-[15px] w-[15px] shrink-0 text-[var(--accent)] opacity-80 group-hover:opacity-100 transition-opacity duration-100"
-                          strokeWidth={1.9}
+                          className="h-[15px] w-[15px] shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors duration-120"
+                          strokeWidth={1.8}
                         />
                         <span className="truncate">{t.customLists.newListAria}</span>
                       </button>
@@ -885,23 +890,23 @@ export function Sidebar({
                                       tabIndex={collapsed ? -1 : 0}
                                       aria-current={isActive ? 'page' : undefined}
                                       className={cn(
-                                        'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                                        'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
                                         isDragOver
                                           ? 'bg-[var(--accent)]/14 text-[var(--accent)] font-medium ring-2 ring-[var(--accent)] ring-inset scale-[1.01]'
                                           : isActive
                                             ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
-                                            : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] font-normal'
+                                            : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] font-normal'
                                       )}
                                     >
                                       <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                                         <ListMusic
                                           className={cn(
-                                            'h-[15px] w-[15px] shrink-0 text-[var(--accent)] transition-opacity duration-100',
+                                            'h-[15px] w-[15px] shrink-0 transition-colors duration-120',
                                             isActive || isDragOver
-                                              ? 'opacity-100'
-                                              : 'opacity-85 group-hover:opacity-100'
+                                              ? 'text-[var(--accent)]'
+                                              : 'text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]'
                                           )}
-                                          strokeWidth={isActive || isDragOver ? 2.05 : 1.8}
+                                          strokeWidth={isActive || isDragOver ? 2.05 : 1.75}
                                         />
                                         <span className="truncate">{col.name}</span>
                                       </span>
@@ -909,10 +914,12 @@ export function Sidebar({
                                         <span
                                           data-testid={`sidebar-custom-list-count-${col.id}`}
                                           className={cn(
-                                            'relative z-10 text-[11.5px] tabular-nums',
+                                            'relative z-10 text-[11.5px] tabular-nums transition-colors duration-120',
                                             isDragOver
                                               ? 'text-[var(--accent)] font-semibold'
-                                              : 'text-[var(--text-tertiary)]'
+                                              : isActive
+                                                ? 'text-[var(--text-primary)]/75 font-medium'
+                                                : 'text-[var(--text-tertiary)] group-hover:text-[var(--text-secondary)]'
                                           )}
                                         >
                                           {col.itemIds.length}
@@ -995,9 +1002,9 @@ export function Sidebar({
                       ? 'キーボードショートカット (?)'
                       : 'Atalhos de teclado (?)'
                 }
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <Keyboard className="h-[13.5px] w-[13.5px]" strokeWidth={1.85} />
+                <Keyboard className="h-[14px] w-[14px]" strokeWidth={1.8} />
               </button>
             )}
             {onOpenSettings && (
@@ -1020,9 +1027,9 @@ export function Sidebar({
                       ? `設定 (${formatPlatformShortcut({ key: ',', mod: true })})`
                       : `Ajustes (${formatPlatformShortcut({ key: ',', mod: true })})`
                 }
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--text-tertiary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <Settings className="h-[13.5px] w-[13.5px]" strokeWidth={1.85} />
+                <Settings className="h-[14px] w-[14px]" strokeWidth={1.8} />
               </button>
             )}
           </div>
@@ -1031,4 +1038,4 @@ export function Sidebar({
       </div>
     </motion.aside>
   );
-}
+});

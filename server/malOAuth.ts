@@ -367,6 +367,7 @@ export function mapMalV2RowToLibrary(
   externalId: string;
   completedAt: string | null;
   startedAt: string | null;
+  updatedAt: string | null;
 } | null {
   const node = row.node;
   const ls = row.list_status;
@@ -406,16 +407,17 @@ export function mapMalV2RowToLibrary(
   const externalId = `mal:${node.id}`;
 
   const startedAt = normalizeMalDateString(ls?.start_date);
+  const updatedAt = normalizeMalDateString(ls?.updated_at);
   const completedAt =
     status === 'completed'
-      ? normalizeMalDateString(ls?.finish_date) ??
-        normalizeMalDateString(ls?.updated_at)
+      ? normalizeMalDateString(ls?.finish_date) ?? updatedAt
       : null;
 
   return {
     externalId,
     completedAt,
     startedAt,
+    updatedAt,
     item: {
       title: node.title.trim().slice(0, 120),
       developer: node.studios?.[0]?.name?.trim() || 'MyAnimeList',
@@ -440,3 +442,111 @@ export function mapMalV2RowToLibrary(
     },
   };
 }
+
+export type MalV2ListStatus =
+  | 'watching'
+  | 'completed'
+  | 'on_hold'
+  | 'dropped'
+  | 'plan_to_watch';
+
+export function mapLibraryStatusToMalV2(status: GameStatus): MalV2ListStatus {
+  switch (status) {
+    case 'playing':
+      return 'watching';
+    case 'completed':
+      return 'completed';
+    case 'paused':
+      return 'on_hold';
+    case 'dropped':
+      return 'dropped';
+    case 'wishlist':
+    default:
+      return 'plan_to_watch';
+  }
+}
+
+/**
+ * Converts REPLAY's 1..5 star rating to MyAnimeList's 0..10 integer score.
+ * Returns undefined when omitted, or 0 when explicitly cleared (`null`).
+ */
+export function mapLibraryRatingToMalScore(
+  rating: number | null | undefined
+): number | undefined {
+  if (rating === undefined) return undefined;
+  if (rating === null || rating <= 0) return 0;
+  if (!Number.isFinite(rating)) return undefined;
+  const clamped = Math.max(1, Math.min(5, Math.round(rating)));
+  return clamped * 2;
+}
+
+export interface MalListUpdatePayload {
+  status?: GameStatus;
+  episodesWatched?: number;
+  rating?: number | null;
+  score?: number;
+  startDate?: string | null;
+  finishDate?: string | null;
+  comments?: string;
+}
+
+const VALID_GAME_STATUSES = new Set<GameStatus>([
+  'playing',
+  'completed',
+  'paused',
+  'dropped',
+  'wishlist',
+]);
+
+/**
+ * Validates and builds URL-encoded form parameters for
+ * `PUT https://api.myanimelist.net/v2/anime/{malId}/my_list_status`.
+ */
+export function buildMalListUpdateParams(
+  payload: MalListUpdatePayload | null | undefined
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if (!payload || typeof payload !== 'object') return params;
+
+  if (payload.status && VALID_GAME_STATUSES.has(payload.status)) {
+    params.set('status', mapLibraryStatusToMalV2(payload.status));
+  }
+
+  if (
+    typeof payload.episodesWatched === 'number' &&
+    Number.isFinite(payload.episodesWatched)
+  ) {
+    const eps = Math.max(0, Math.min(5000, Math.round(payload.episodesWatched)));
+    params.set('num_watched_episodes', String(eps));
+  }
+
+  if (typeof payload.score === 'number' && Number.isFinite(payload.score)) {
+    const score = Math.max(0, Math.min(10, Math.round(payload.score)));
+    params.set('score', String(score));
+  } else if (payload.rating !== undefined) {
+    const mappedScore = mapLibraryRatingToMalScore(payload.rating);
+    if (mappedScore !== undefined) {
+      params.set('score', String(mappedScore));
+    }
+  }
+
+  const start = normalizeMalDateString(payload.startDate);
+  if (start) {
+    params.set('start_date', start);
+  }
+
+  const finish = normalizeMalDateString(payload.finishDate);
+  if (finish) {
+    params.set('finish_date', finish);
+  }
+
+  if (typeof payload.comments === 'string') {
+    const trimmed = payload.comments.trim().slice(0, 2000);
+    if (trimmed) {
+      params.set('comments', trimmed);
+    }
+  }
+
+  return params;
+}
+

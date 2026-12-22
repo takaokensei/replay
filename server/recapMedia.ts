@@ -20,6 +20,8 @@ const ALLOWED_MEDIA_HOSTS = new Set<string>([
   'media.kitsu.io',
   'shared.fastly.steamstatic.com',
   'cdn.akamai.steamstatic.com',
+  'store-images.s-microsoft.com',
+  'images.gog-statics.com',
   'm.media-amazon.com',
 ]);
 
@@ -86,6 +88,53 @@ export function isAllowedRecapMediaUrl(rawUrl: string): URL | null {
   } catch {
     return null;
   }
+}
+
+export const MAX_RECAP_MEDIA_BYTES = 12 * 1024 * 1024;
+
+export async function readResponseBufferWithLimit(
+  response: globalThis.Response,
+  maxBytes: number
+): Promise<{ ok: true; buffer: Buffer } | { ok: false; reason: 'too-large' }> {
+  const declaredLen = Number(response.headers.get('content-length') || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
+    return { ok: false, reason: 'too-large' };
+  }
+
+  if (!response.body) {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      return { ok: false, reason: 'too-large' };
+    }
+    return { ok: true, buffer: Buffer.from(ab) };
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: 'too-large' };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { ok: true, buffer: Buffer.concat(chunks, totalBytes) };
 }
 
 export function resolveValidatedRedirectUrl(currentUrl: URL, locationHeader: string | null): URL | null {
@@ -693,14 +742,11 @@ export function registerRecapMediaRoutes(app: Express): void {
         return;
       }
 
-      const contentLength = Number(upstream.headers.get('content-length') || 0);
-      if (contentLength > 12 * 1024 * 1024) {
-        res.status(413).json({ error: 'Media payload too large' });
-        return;
-      }
-
-      const arrayBuffer = await upstream.arrayBuffer();
-      if (arrayBuffer.byteLength > 12 * 1024 * 1024) {
+      const mediaRead = await readResponseBufferWithLimit(
+        upstream,
+        MAX_RECAP_MEDIA_BYTES
+      );
+      if (!mediaRead.ok) {
         res.status(413).json({ error: 'Media payload too large' });
         return;
       }
@@ -710,7 +756,7 @@ export function registerRecapMediaRoutes(app: Express): void {
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.status(200).send(Buffer.from(arrayBuffer));
+      res.status(200).send(mediaRead.buffer);
     } catch {
       res.status(502).end();
     }

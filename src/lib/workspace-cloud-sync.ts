@@ -1,11 +1,9 @@
+import { auth } from './firebase.ts';
 import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { auth, getFirestoreDb } from './firebase.ts';
+  getFirestoreDocument,
+  SERVER_TIMESTAMP_SENTINEL,
+  writeFirestoreDocument,
+} from './firestore-rest.ts';
 import {
   MAX_PROFILES,
   sanitizeUserProfile,
@@ -23,6 +21,16 @@ import {
   mergeEpisodeResumeMaps,
   sanitizeEpisodeResumeMap,
 } from './cinema-pro.ts';
+import {
+  MAX_CLOUD_CURATOR_FEEDBACK,
+  MAX_CLOUD_CURATOR_HISTORY,
+  mergeCuratorFeedbackMaps,
+  mergeCuratorHistoryMaps,
+  sanitizeCuratorFeedbackList,
+  sanitizeCuratorHistoryList,
+  type ConciergeFeedbackItem,
+  type CuratorHistoryEntry,
+} from './recommender-engine.ts';
 
 export enum OperationType {
   CREATE = 'create',
@@ -83,6 +91,8 @@ export interface CloudWorkspaceData {
   driveLinks: Record<string, LinkedDriveSource>;
   driveIndexByProfile: Record<string, DriveIndexSnapshot>;
   episodeResumes?: Record<string, EpisodeResumeEntry>;
+  curatorFeedbackByProfile?: Record<string, ConciergeFeedbackItem[]>;
+  curatorHistoryByProfile?: Record<string, CuratorHistoryEntry[]>;
 }
 
 const MAX_CLOUD_DATA_URL_LENGTH = 48_000;
@@ -225,6 +235,25 @@ export function prepareWorkspaceForCloudSync(
     MAX_CLOUD_EPISODE_RESUMES
   );
 
+  const curatorFeedbackByProfile: Record<string, ConciergeFeedbackItem[]> = {};
+  const curatorHistoryByProfile: Record<string, CuratorHistoryEntry[]> = {};
+  for (const profile of safeProfiles) {
+    const sanitizedFeedback = sanitizeCuratorFeedbackList(
+      input.curatorFeedbackByProfile?.[profile.id],
+      MAX_CLOUD_CURATOR_FEEDBACK
+    );
+    if (sanitizedFeedback.length > 0) {
+      curatorFeedbackByProfile[profile.id] = sanitizedFeedback;
+    }
+    const sanitizedHistory = sanitizeCuratorHistoryList(
+      input.curatorHistoryByProfile?.[profile.id],
+      MAX_CLOUD_CURATOR_HISTORY
+    );
+    if (sanitizedHistory.length > 0) {
+      curatorHistoryByProfile[profile.id] = sanitizedHistory;
+    }
+  }
+
   return {
     activeProfileId,
     profiles: safeProfiles,
@@ -232,6 +261,8 @@ export function prepareWorkspaceForCloudSync(
     driveLinks,
     driveIndexByProfile,
     episodeResumes,
+    curatorFeedbackByProfile,
+    curatorHistoryByProfile,
   };
 }
 
@@ -258,6 +289,9 @@ export function mergeCloudWorkspaceWithLocal(
     };
   });
 
+  const finalProfiles = mergedProfiles.length > 0 ? mergedProfiles : local.profiles;
+  const profileIds = finalProfiles.map((p) => p.id);
+
   const mergedDriveLinks: Record<string, LinkedDriveSource> = {
     ...local.driveLinks,
     ...cloud.driveLinks,
@@ -265,7 +299,7 @@ export function mergeCloudWorkspaceWithLocal(
 
   return {
     activeProfileId: cloud.activeProfileId,
-    profiles: mergedProfiles.length > 0 ? mergedProfiles : local.profiles,
+    profiles: finalProfiles,
     favoriteCharactersByProfile: {
       ...local.favoriteCharactersByProfile,
       ...cloud.favoriteCharactersByProfile,
@@ -279,6 +313,18 @@ export function mergeCloudWorkspaceWithLocal(
       cloud.episodeResumes,
       local.episodeResumes,
       MAX_CLOUD_EPISODE_RESUMES
+    ),
+    curatorFeedbackByProfile: mergeCuratorFeedbackMaps(
+      cloud.curatorFeedbackByProfile,
+      local.curatorFeedbackByProfile,
+      profileIds,
+      MAX_CLOUD_CURATOR_FEEDBACK
+    ),
+    curatorHistoryByProfile: mergeCuratorHistoryMaps(
+      cloud.curatorHistoryByProfile,
+      local.curatorHistoryByProfile,
+      profileIds,
+      MAX_CLOUD_CURATOR_HISTORY
     ),
   };
 }
@@ -310,11 +356,12 @@ export async function loadUserWorkspaceFromCloud(
 ): Promise<{ exists: boolean; data: CloudWorkspaceData | null; offline?: boolean }> {
   const path = `users/${uid}`;
   try {
-    const snap = await getDoc(doc(getFirestoreDb(), 'users', uid));
-    if (!snap.exists()) {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    const snap = await getFirestoreDocument(['users', uid], idToken);
+    if (!snap.exists || !snap.data) {
       return { exists: false, data: null };
     }
-    const raw = snap.data() as Record<string, unknown>;
+    const raw = snap.data;
     const prepared = prepareWorkspaceForCloudSync({
       activeProfileId:
         typeof raw.activeProfileId === 'string'
@@ -343,6 +390,22 @@ export async function loadUserWorkspaceFromCloud(
         raw.episodeResumes && typeof raw.episodeResumes === 'object'
           ? (raw.episodeResumes as Record<string, EpisodeResumeEntry>)
           : {},
+      curatorFeedbackByProfile:
+        raw.curatorFeedbackByProfile &&
+        typeof raw.curatorFeedbackByProfile === 'object'
+          ? (raw.curatorFeedbackByProfile as Record<
+              string,
+              ConciergeFeedbackItem[]
+            >)
+          : {},
+      curatorHistoryByProfile:
+        raw.curatorHistoryByProfile &&
+        typeof raw.curatorHistoryByProfile === 'object'
+          ? (raw.curatorHistoryByProfile as Record<
+              string,
+              CuratorHistoryEntry[]
+            >)
+          : {},
     });
     return { exists: true, data: prepared };
   } catch (error) {
@@ -360,31 +423,47 @@ export async function saveUserWorkspaceToCloud(
 ): Promise<boolean> {
   const path = `users/${uid}`;
   const prepared = prepareWorkspaceForCloudSync(workspace);
-  const docRef = doc(getFirestoreDb(), 'users', uid);
 
   try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) {
+      return false;
+    }
+
     if (documentExists) {
-      await updateDoc(docRef, {
-        activeProfileId: prepared.activeProfileId,
-        profiles: prepared.profiles,
-        favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
-        driveLinks: prepared.driveLinks,
-        driveIndexByProfile: prepared.driveIndexByProfile,
-        episodeResumes: prepared.episodeResumes ?? {},
-        updatedAt: serverTimestamp(),
-      });
+      await writeFirestoreDocument(
+        ['users', uid],
+        {
+          activeProfileId: prepared.activeProfileId,
+          profiles: prepared.profiles,
+          favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
+          driveLinks: prepared.driveLinks,
+          driveIndexByProfile: prepared.driveIndexByProfile,
+          episodeResumes: prepared.episodeResumes ?? {},
+          curatorFeedbackByProfile: prepared.curatorFeedbackByProfile ?? {},
+          curatorHistoryByProfile: prepared.curatorHistoryByProfile ?? {},
+          updatedAt: SERVER_TIMESTAMP_SENTINEL,
+        },
+        { idToken, mode: 'update' }
+      );
     } else {
-      await setDoc(docRef, {
-        ownerId: uid,
-        activeProfileId: prepared.activeProfileId,
-        profiles: prepared.profiles,
-        favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
-        driveLinks: prepared.driveLinks,
-        driveIndexByProfile: prepared.driveIndexByProfile,
-        episodeResumes: prepared.episodeResumes ?? {},
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await writeFirestoreDocument(
+        ['users', uid],
+        {
+          ownerId: uid,
+          activeProfileId: prepared.activeProfileId,
+          profiles: prepared.profiles,
+          favoriteCharactersByProfile: prepared.favoriteCharactersByProfile,
+          driveLinks: prepared.driveLinks,
+          driveIndexByProfile: prepared.driveIndexByProfile,
+          episodeResumes: prepared.episodeResumes ?? {},
+          curatorFeedbackByProfile: prepared.curatorFeedbackByProfile ?? {},
+          curatorHistoryByProfile: prepared.curatorHistoryByProfile ?? {},
+          createdAt: SERVER_TIMESTAMP_SENTINEL,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL,
+        },
+        { idToken, mode: 'set' }
+      );
     }
     return true;
   } catch (error) {

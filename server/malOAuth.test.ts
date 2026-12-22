@@ -163,3 +163,26 @@ test('formatMalRedirectMismatchMessage instructs user to register the exact call
   assert.match(msg, /https:\/\/replay-it-1054476492339\.us-west1\.run\.app\/auth\/mal\/callback/);
   assert.match(msg, /myanimelist\.net\/apiconfig/i);
 });
+
+test('buildMalListUpdateParams maps status, episodes, rating and validates date strings', async () => {
+  const { buildMalListUpdateParams, mapLibraryStatusToMalV2 } = await import('./malOAuth.ts');
+  assert.equal(mapLibraryStatusToMalV2('playing'), 'watching');
+  assert.equal(mapLibraryStatusToMalV2('paused'), 'on_hold');
+  assert.equal(mapLibraryStatusToMalV2('wishlist'), 'plan_to_watch');
+
+  const params = buildMalListUpdateParams({
+    status: 'completed',
+    episodesWatched: 24,
+    rating: 5,
+    finishDate: '2026-12-14',
+  });
+  assert.equal(params.get('status'), 'completed');
+  assert.equal(params.get('num_watched_episodes'), '24');
+  assert.equal(params.get('score'), '10');
+  assert.equal(params.get('finish_date'), '2026-12-14');
+
+  const cleared = buildMalListUpdateParams({ rating: null, startDate: 'invalid' });
+  assert.equal(cleared.get('score'), '0');
+  assert.equal(cleared.get('start_date'), null);
+});
+

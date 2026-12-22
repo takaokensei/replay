@@ -304,7 +304,8 @@ export function buildTranscodeStreamUrl(
   baseUrl: string,
   startSeconds: number,
   audioStreamIndex?: number | null,
-  compatMode?: boolean
+  compatMode?: boolean,
+  seekNonce?: number
 ): string {
   const safeStart = sanitizeSeekStartSeconds(startSeconds);
   const sep = baseUrl.includes('?') ? '&' : '?';
@@ -316,7 +317,34 @@ export function buildTranscodeStreamUrl(
       ? `&audio=${audioStreamIndex}`
       : '';
   const compatParam = compatMode ? '&compat=1' : '';
-  return `${baseUrl}${sep}start=${safeStart}${audioParam}${compatParam}`;
+  const nonceParam =
+    typeof seekNonce === 'number' && Number.isInteger(seekNonce) && seekNonce > 0
+      ? `&r=${seekNonce}`
+      : '';
+  return `${baseUrl}${sep}start=${safeStart}${audioParam}${compatParam}${nonceParam}`;
+}
+
+export function buildHlsPlaylistUrl(
+  hlsPlaylistBaseUrl: string,
+  audioStreamIndex?: number | null,
+  compatMode?: boolean
+): string {
+  const params = new URLSearchParams();
+  if (
+    typeof audioStreamIndex === 'number' &&
+    Number.isInteger(audioStreamIndex) &&
+    audioStreamIndex >= 0 &&
+    audioStreamIndex <= 64
+  ) {
+    params.set('audio', String(audioStreamIndex));
+  }
+  if (compatMode) {
+    params.set('compat', '1');
+  }
+  const qs = params.toString();
+  if (!qs) return hlsPlaylistBaseUrl;
+  const sep = hlsPlaylistBaseUrl.includes('?') ? '&' : '?';
+  return `${hlsPlaylistBaseUrl}${sep}${qs}`;
 }
 
 export function buildDriveThumbUrl(
@@ -327,6 +355,37 @@ export function buildDriveThumbUrl(
   const bucket = Math.floor(safeSec / 4) * 4;
   const sep = thumbBaseUrl.includes('?') ? '&' : '?';
   return `${thumbBaseUrl}${sep}t=${bucket}`;
+}
+
+/**
+ * Resolves whether a cached or currently displayed scrub preview frame is fresh
+ * enough for `targetBucket` (strictly within `maxStaleDeltaSeconds`) so hovering
+ * a new scene NEVER stays frozen on a stale frame from minutes away.
+ */
+export function resolveFreshScrubberFrame(
+  targetBucket: number,
+  cache: ReadonlyMap<number, string>,
+  displayed: { bucket: number; src: string } | null,
+  maxStaleDeltaSeconds = 4
+): { bucket: number; src: string } | null {
+  const exact = cache.get(targetBucket);
+  if (exact) {
+    return { bucket: targetBucket, src: exact };
+  }
+  if (displayed && Math.abs(displayed.bucket - targetBucket) <= maxStaleDeltaSeconds) {
+    return displayed;
+  }
+  // Check immediate adjacent cached buckets within tolerance
+  let nearest: { bucket: number; src: string } | null = null;
+  let bestDist = maxStaleDeltaSeconds + 1;
+  for (const [b, src] of cache.entries()) {
+    const dist = Math.abs(b - targetBucket);
+    if (dist <= maxStaleDeltaSeconds && dist < bestDist) {
+      bestDist = dist;
+      nearest = { bucket: b, src };
+    }
+  }
+  return nearest;
 }
 
 /**
@@ -451,4 +510,225 @@ export function computeVideoStageBounds(
     hasPillarbox: false,
     hasLetterbox: top >= 16,
   };
+}
+
+export interface ScrubPreviewSubtitleOverlapInput {
+  /** Available horizontal width of the video stage / timeline in CSS px */
+  stageWidth: number;
+  /** Rendered width of the centered subtitle text block in CSS px */
+  subtitleWidth: number;
+  /** Scrubber hover position percentage (0..100) */
+  hoverPercent: number;
+  /** Preview card width in CSS px (160px image + 8px glass frame + small breathing room) */
+  previewWidth?: number;
+  /** Extra horizontal safety margin in CSS px */
+  safetyMarginPx?: number;
+}
+
+/**
+ * Exact 1D horizontal interval intersection test between the centered subtitle block
+ * and the floating scrubber preview thumbnail (clamped to 8%..92% of stage width).
+ * Prevents subtitles from jumping upward unnecessarily when hovering far left/right.
+ */
+export function doesScrubPreviewOverlapSubtitle({
+  stageWidth,
+  subtitleWidth,
+  hoverPercent,
+  previewWidth = 176,
+  safetyMarginPx = 14,
+}: ScrubPreviewSubtitleOverlapInput): boolean {
+  if (
+    !Number.isFinite(stageWidth) ||
+    stageWidth <= 0 ||
+    !Number.isFinite(subtitleWidth) ||
+    subtitleWidth <= 0 ||
+    !Number.isFinite(hoverPercent)
+  ) {
+    return false;
+  }
+
+  const clampedPercent = Math.max(8, Math.min(92, hoverPercent));
+  const previewCenterX = (clampedPercent / 100) * stageWidth;
+  const previewLeft = previewCenterX - previewWidth / 2;
+  const previewRight = previewCenterX + previewWidth / 2;
+
+  const clampedSubWidth = Math.min(stageWidth, subtitleWidth);
+  const subLeft = (stageWidth - clampedSubWidth) / 2;
+  const subRight = (stageWidth + clampedSubWidth) / 2;
+
+  return (
+    previewRight + safetyMarginPx > subLeft &&
+    previewLeft - safetyMarginPx < subRight
+  );
+}
+
+export interface TimeRangeLike {
+  start: number;
+  end: number;
+}
+
+/**
+ * Extracts normalized `[start, end]` pairs from an HTMLMediaElement `TimeRanges` object.
+ */
+export function extractBufferedRanges(
+  buffered: { length: number; start(index: number): number; end(index: number): number } | null | undefined
+): TimeRangeLike[] {
+  if (!buffered || buffered.length <= 0) return [];
+  const out: TimeRangeLike[] = [];
+  for (let i = 0; i < buffered.length; i += 1) {
+    try {
+      const start = buffered.start(i);
+      const end = buffered.end(i);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        out.push({ start, end });
+      }
+    } catch {
+      // Ignore stale TimeRanges index access
+    }
+  }
+  return out;
+}
+
+/**
+ * Instant In-RAM Seek Resolver (Netflix / YouTube / Plex pattern):
+ * Given a target episode timestamp in `transcode` mode (where `<video>` local time 0
+ * corresponds to `transcodeOffset`), checks if `localTarget = targetSeconds - transcodeOffset`
+ * already lives inside any buffered browser RAM range.
+ *
+ * Returns the exact local `<video>.currentTime` when an instant (<15ms) in-RAM seek
+ * is possible without killing/restarting FFmpeg, or `null` when a cold server seek is needed.
+ */
+export function findBufferedLocalSeekTarget(
+  bufferedRanges: readonly TimeRangeLike[],
+  transcodeOffset: number,
+  targetSeconds: number,
+  trailingSafetyMarginSeconds = 0.25
+): number | null {
+  if (
+    !Number.isFinite(transcodeOffset) ||
+    !Number.isFinite(targetSeconds) ||
+    bufferedRanges.length === 0
+  ) {
+    return null;
+  }
+
+  const localTarget = targetSeconds - transcodeOffset;
+  if (localTarget < 0) return null;
+
+  for (const range of bufferedRanges) {
+    const safeEnd = Math.max(range.start, range.end - trailingSafetyMarginSeconds);
+    if (localTarget >= range.start && localTarget <= safeEnd) {
+      return localTarget;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes the accurate `[startPercent, endPercent]` of the active buffered interval
+ * on the full episode timeline (so `transcodeOffset > 0` never falsely paints 0%..offset as buffered).
+ */
+export function computeBufferedTimelineRange(
+  bufferedRanges: readonly TimeRangeLike[],
+  transcodeOffset: number,
+  currentTimeSeconds: number,
+  durationSeconds: number
+): { startPercent: number; endPercent: number } {
+  if (
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0 ||
+    bufferedRanges.length === 0
+  ) {
+    return { startPercent: 0, endPercent: 0 };
+  }
+
+  const offset = Number.isFinite(transcodeOffset) && transcodeOffset > 0 ? transcodeOffset : 0;
+  const localNow = Math.max(0, currentTimeSeconds - offset);
+
+  // Prefer the buffered range containing the playhead; otherwise pick the nearest/last range
+  let active = bufferedRanges.find((r) => localNow >= r.start - 0.5 && localNow <= r.end + 0.5);
+  if (!active) {
+    active = bufferedRanges[bufferedRanges.length - 1];
+  }
+
+  const startPercent = Math.max(0, Math.min(100, ((offset + active.start) / durationSeconds) * 100));
+  const endPercent = Math.max(
+    startPercent,
+    Math.min(100, ((offset + active.end) / durationSeconds) * 100)
+  );
+  return { startPercent, endPercent };
+}
+
+/**
+ * Extracts the resolved URL of the first media segment (e.g. `seg_0.ts?audio=1`)
+ * from an HLS `.m3u8` VOD playlist so predictive next-episode prefetching can
+ * pre-warm the server's FFmpeg HLS disk cache before the user advances.
+ */
+export function extractFirstHlsSegmentUrl(
+  playlistText: string,
+  playlistUrl: string
+): string | null {
+  if (!playlistText || !playlistUrl) return null;
+  const lines = playlistText.split(/\r?\n/);
+  let firstEntry: string | null = null;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    firstEntry = line;
+    break;
+  }
+  if (!firstEntry) return null;
+
+  if (/^https?:\/\//i.test(firstEntry) || firstEntry.startsWith('/')) {
+    return firstEntry;
+  }
+
+  try {
+    const isAbsoluteBase = /^https?:\/\//i.test(playlistUrl);
+    const resolved = new URL(
+      firstEntry,
+      isAbsoluteBase ? playlistUrl : `https://replay.local${playlistUrl.startsWith('/') ? '' : '/'}${playlistUrl}`
+    );
+    return isAbsoluteBase ? resolved.toString() : `${resolved.pathname}${resolved.search}`;
+  } catch {
+    const baseWithoutQuery = playlistUrl.split('?')[0];
+    const lastSlash = baseWithoutQuery.lastIndexOf('/');
+    const dir = lastSlash >= 0 ? baseWithoutQuery.slice(0, lastSlash + 1) : '/';
+    return `${dir}${firstEntry}`;
+  }
+}
+
+export type TimelineSliderKeyAction =
+  | { type: 'delta'; seconds: number; side: 'left' | 'right' }
+  | { type: 'absolute'; seconds: number };
+
+/**
+ * WAI-ARIA Slider keyboard specification for the cinema timeline scrubber:
+ * ArrowLeft/ArrowRight (±seekInterval), PageUp/PageDown (±30s), Home (0:00), End (near end).
+ */
+export function computeTimelineSliderKeyAction(
+  key: string,
+  duration: number,
+  seekIntervalSeconds: number,
+  pageStepSeconds = 30
+): TimelineSliderKeyAction | null {
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return { type: 'delta', seconds: seekIntervalSeconds, side: 'right' };
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return { type: 'delta', seconds: -seekIntervalSeconds, side: 'left' };
+    case 'PageUp':
+      return { type: 'delta', seconds: pageStepSeconds, side: 'right' };
+    case 'PageDown':
+      return { type: 'delta', seconds: -pageStepSeconds, side: 'left' };
+    case 'Home':
+      return { type: 'absolute', seconds: 0 };
+    case 'End':
+      if (!Number.isFinite(duration) || duration <= 0) return null;
+      return { type: 'absolute', seconds: Math.max(0, duration - 1) };
+    default:
+      return null;
+  }
 }

@@ -37,6 +37,9 @@ import {
   isSafeMediaDataOrHttpUrl,
   PROFILE_AVATAR_PRESETS,
   PROFILE_WALLPAPER_PRESETS,
+  RASTER_IMAGE_FILE_ACCEPT,
+  readRasterImageFileAsDataUrl,
+  toSafeCssBackgroundImageUrl,
   type UserProfile,
 } from '@/src/lib/profiles';
 import {
@@ -72,29 +75,6 @@ interface ProfileVisualStudioDialogProps {
       >
     >
   ) => void;
-}
-
-function readImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('invalid_type'));
-      return;
-    }
-    if (file.size > 1_800_000) {
-      reject(new Error('too_large'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('read_failed'));
-      }
-    };
-    reader.onerror = () => reject(new Error('read_failed'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export function ProfileVisualStudioDialog({
@@ -415,7 +395,7 @@ export function ProfileVisualStudioDialog({
     if (!file) return;
     setFeedbackError(null);
     try {
-      const dataUrl = await readImageAsDataUrl(file);
+      const dataUrl = await readRasterImageFileAsDataUrl(file);
       if (activeTab === 'wallpaper') {
         handleApplyWallpaperUrl(dataUrl);
       } else {
@@ -428,18 +408,24 @@ export function ProfileVisualStudioDialog({
           ? isPt
             ? 'Use uma imagem de até 1,8 MB.'
             : 'Please use an image up to 1.8 MB.'
-          : isPt
-            ? 'Não foi possível ler este arquivo de imagem.'
-            : 'Could not read this image file.'
+          : code === 'invalid_type'
+            ? isPt
+              ? 'Use uma imagem PNG, JPG, WebP, GIF ou AVIF.'
+              : 'Please choose a PNG, JPG, WebP, GIF, or AVIF image.'
+            : isPt
+              ? 'Não foi possível ler este arquivo de imagem.'
+              : 'Could not read this image file.'
       );
     } finally {
       if (uploadInputRef.current) uploadInputRef.current.value = '';
     }
   };
 
-  const previewWallpaperStyle = activeProfile.wallpaperUrl
-    ? { backgroundImage: `url("${activeProfile.wallpaperUrl}")` }
-    : { backgroundImage: getWallpaperPresetCss(activeProfile.wallpaperPreset) };
+  const previewWallpaperStyle = {
+    backgroundImage:
+      toSafeCssBackgroundImageUrl(activeProfile.wallpaperUrl) ??
+      getWallpaperPresetCss(activeProfile.wallpaperPreset),
+  };
 
   const hasSearchQuery = searchQuery.trim().length >= 2;
 
@@ -452,7 +438,7 @@ export function ProfileVisualStudioDialog({
         <input
           ref={uploadInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/avif"
+          accept={RASTER_IMAGE_FILE_ACCEPT}
           className="hidden"
           onChange={(e) => void handleUploadFile(e.target.files?.[0])}
         />

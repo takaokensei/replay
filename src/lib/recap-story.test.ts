@@ -139,13 +139,18 @@ test('buildRecapStoryTimeline orders chosen highlights chronologically Jan -> De
     ['Cyberpunk: Edgerunners', 'Steins;Gate', 'Sousou no Frieren']
   );
 
-  // Intro + 3 chronological milestones + Rhythm + Finale = 6 scenes
-  assert.equal(timeline.scenes.length, 6);
-  assert.equal(timeline.scenes[0].kind, 'intro');
+  // Intro + 3 chronological milestones + Seasonal Eras + Top 5 + Persona + Rhythm + Finale = 9 scenes
+  assert.equal(timeline.scenes.length, 9);
+  assert.deepEqual(
+    timeline.scenes.map((s) => s.kind),
+    ['intro', 'milestone', 'milestone', 'milestone', 'eras', 'top_list', 'persona', 'rhythm', 'finale']
+  );
   assert.equal(timeline.scenes[1].reason, 'fastest_binge');
   assert.equal(timeline.scenes[3].reason, 'top_favorite');
-  assert.equal(timeline.scenes[4].kind, 'rhythm');
-  assert.equal(timeline.scenes[5].kind, 'finale');
+  assert.equal(timeline.topRanked.length, 3);
+  assert.equal(timeline.seasonalEras.filter((e) => e.featured !== null).length, 3);
+  assert.ok(timeline.persona.title.length > 0);
+  assert.ok(timeline.genreShares.length > 0);
 
   // Verify seek / timeline cursor math (each milestone lasts > 10s so songs play generously)
   assert.ok(timeline.scenes[1].durationMs >= 10_000, 'Each anime chapter should play for at least 10 seconds');

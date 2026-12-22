@@ -15,6 +15,16 @@ import {
   type ReplayRecapData,
 } from '@/src/lib/activity-recap';
 import type { AppLocale } from '@/src/lib/i18n';
+import {
+  computeRecapGenreShare,
+  computeRecapPersona,
+  computeRecapSeasonalEras,
+  computeRecapTopRanked,
+  type RecapGenreShare,
+  type RecapPersonaProfile,
+  type RecapRankedHighlight,
+  type RecapSeasonalEra,
+} from '@/src/lib/recap-insights';
 
 export type StoryHighlightReason =
   | 'year_opener'
@@ -23,7 +33,14 @@ export type StoryHighlightReason =
   | 'season_highlight'
   | 'year_closer';
 
-export type RecapStorySceneKind = 'intro' | 'milestone' | 'rhythm' | 'finale';
+export type RecapStorySceneKind =
+  | 'intro'
+  | 'milestone'
+  | 'eras'
+  | 'top_list'
+  | 'persona'
+  | 'rhythm'
+  | 'finale';
 
 export type RecapVideoFormat = 'landscape' | 'vertical';
 
@@ -102,6 +119,10 @@ export interface RecapStoryTimeline {
   totalDurationMs: number;
   recap: ReplayRecapData;
   highlights: StoryHighlightMetrics[];
+  persona: RecapPersonaProfile;
+  seasonalEras: RecapSeasonalEra[];
+  topRanked: RecapRankedHighlight[];
+  genreShares: RecapGenreShare[];
   scenes: RecapStoryScene[];
 }
 
@@ -695,6 +716,105 @@ export function buildRecapStoryTimeline(
     });
   });
 
+  // Compute YouTube-Recap-inspired analytical keepsake layers from full period pool
+  const insightPool = selectionPool.length > 0 ? selectionPool : highlights;
+  const translateGenreFn = options.translateGenre ?? ((g: string) => g);
+  const persona = computeRecapPersona(recap, insightPool, locale, translateGenreFn);
+  const seasonalEras = computeRecapSeasonalEras(insightPool, locale, translateGenreFn);
+  const topRanked = computeRecapTopRanked(insightPool, locale, 5);
+  const genreShares = computeRecapGenreShare(insightPool, translateGenreFn);
+
+  // Seasonal Eras Chapter (when user has dated highlights across >= 2 quarters)
+  const activeEras = seasonalEras.filter((era) => era.featured !== null);
+  if (activeEras.length >= 2) {
+    const erasKicker =
+      locale === 'en'
+        ? 'Seasonal eras'
+        : locale === 'ja'
+          ? '季節ごとの軌跡'
+          : 'Fases do ano';
+    const erasHeadline =
+      locale === 'en'
+        ? `${activeEras.length} distinct chapters of ${recap.periodLabel}`
+        : locale === 'ja'
+          ? `${recap.periodLabel}を彩った${activeEras.length}つの季節`
+          : `Suas ${activeEras.length} fases em ${recap.periodLabel}`;
+    const erasSubline = activeEras
+      .map((era) => `${era.monthRange}: ${era.featured?.title ?? era.label}`)
+      .slice(0, 2)
+      .join(' · ');
+
+    pushScene({
+      id: 'eras',
+      kind: 'eras',
+      durationMs: 7500,
+      kicker: erasKicker,
+      headline: erasHeadline,
+      subline: erasSubline,
+      monthLabel: null,
+      preferredThemeType: 'OP',
+      highlight: activeEras[0]?.featured ?? highlights[0],
+    });
+  }
+
+  // Top 5 Ranked Countdown Chapter (when >= 3 standout highlights exist)
+  if (topRanked.length >= 3) {
+    const topCount = topRanked.length;
+    const topKicker =
+      locale === 'en'
+        ? `Top ${topCount} · ${recap.periodLabel}`
+        : locale === 'ja'
+          ? `ベスト ${topCount} · ${recap.periodLabel}`
+          : `Top ${topCount} · ${recap.periodLabel}`;
+    const topHeadline =
+      locale === 'en'
+        ? `Your Top ${topCount} of ${recap.periodLabel}`
+        : locale === 'ja'
+          ? `${recap.periodLabel}のトップ${topCount}`
+          : `Seu Top ${topCount} em ${recap.periodLabel}`;
+    const topSubline = topRanked[0]
+      ? locale === 'en'
+        ? `#1 ${topRanked[0].highlight.title} led the year`
+        : locale === 'ja'
+          ? `1位は「${topRanked[0].highlight.title}」`
+          : `#1 ${topRanked[0].highlight.title} liderou o ano`
+      : recap.signatureLine;
+
+    pushScene({
+      id: 'top-list',
+      kind: 'top_list',
+      durationMs: 8000,
+      kicker: topKicker,
+      headline: topHeadline,
+      subline: topSubline,
+      monthLabel: null,
+      preferredThemeType: 'OP',
+      highlight: topRanked[0]?.highlight ?? highlights[0],
+    });
+  }
+
+  // Viewing / Playing Persona Chapter (when >= 2 highlights exist)
+  if (highlights.length >= 2) {
+    const personaKicker =
+      locale === 'en'
+        ? `Your ${recap.periodLabel} persona`
+        : locale === 'ja'
+          ? `${recap.periodLabel}の視聴スタイル`
+          : `Seu arquétipo em ${recap.periodLabel}`;
+
+    pushScene({
+      id: 'persona',
+      kind: 'persona',
+      durationMs: 7500,
+      kicker: personaKicker,
+      headline: persona.title,
+      subline: persona.tagline,
+      monthLabel: null,
+      preferredThemeType: 'ED',
+      highlight: topRanked[0]?.highlight ?? highlights[0],
+    });
+  }
+
   // Rhythm Chapter: 12-Month Activity Curve + Top Genre / Studio
   const peakMonthIdx = recap.monthlyActivity.reduce(
     (best, bucket) =>
@@ -777,6 +897,10 @@ export function buildRecapStoryTimeline(
     totalDurationMs: cursorMs,
     recap,
     highlights,
+    persona,
+    seasonalEras,
+    topRanked,
+    genreShares,
     scenes,
   };
 }

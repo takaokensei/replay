@@ -90,3 +90,43 @@ test('stepGalleryIndex wraps cleanly in both directions and handles empty galler
   assert.equal(stepGalleryIndex(null, 1, 4), null);
   assert.equal(stepGalleryIndex(0, 1, 0), null);
 });
+
+test('resolveHeroBackdropCandidates uses resolved gameWallpapers for non-Steam games and softens cover fallback', () => {
+  const withWallpapers = resolveHeroBackdropCandidates({
+    isAnime: false,
+    gameWallpapers: [
+      { url: 'https://store-images.s-microsoft.com/image/genshin-hero?w=1920&q=85', aspect: 'wide' },
+      { url: 'https://store-images.s-microsoft.com/image/genshin-shot?w=1920&q=85', aspect: 'wide' },
+    ],
+    coverUrl: 'https://store-images.s-microsoft.com/image/genshin-poster',
+  });
+
+  assert.deepEqual(withWallpapers, [
+    'https://store-images.s-microsoft.com/image/genshin-hero?w=1920&q=85',
+    'https://store-images.s-microsoft.com/image/genshin-shot?w=1920&q=85',
+  ]);
+  assert.equal(
+    isWideHeroBackdrop({
+      isAnime: false,
+      activeHeroUrl: withWallpapers[0],
+      coverUrl: 'https://store-images.s-microsoft.com/image/genshin-poster',
+    }),
+    true
+  );
+
+  const fallbackOnly = resolveHeroBackdropCandidates({
+    isAnime: false,
+    coverUrl: 'https://store-images.s-microsoft.com/image/genshin-poster',
+  });
+  assert.deepEqual(fallbackOnly, [
+    'https://store-images.s-microsoft.com/image/genshin-poster',
+  ]);
+  assert.equal(
+    isWideHeroBackdrop({
+      isAnime: false,
+      activeHeroUrl: fallbackOnly[0],
+      coverUrl: 'https://store-images.s-microsoft.com/image/genshin-poster',
+    }),
+    false
+  );
+});

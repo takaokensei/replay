@@ -276,4 +276,134 @@ test('isFirestoreOfflineError detects offline/unavailable errors without masking
   assert.equal(isFirestoreOfflineError(null), false);
 });
 
+test('prepareWorkspaceForCloudSync and mergeCloudWorkspaceWithLocal bound and merge AI Curator feedback and history', () => {
+  const baseProfile = {
+    ...createDefaultProfile('Principal'),
+    id: 'profile-default',
+  };
+
+  const makeCard = (anilistId: number, title: string) => ({
+    anilistId,
+    malId: anilistId + 1000,
+    title,
+    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/1.jpg',
+    bannerUrl: 'javascript:alert(1)',
+    format: 'TV',
+    episodes: 12,
+    seasonYear: 2024,
+    averageScore: 84,
+    genres: ['Mystery', 'Drama'],
+    studios: ['Madhouse'],
+    synopsis: 'A tight atmospheric mystery.',
+    siteUrl: 'https://anilist.co/anime/1',
+    matchScore: 93,
+    headline: 'High-conviction pick',
+    whyItFits: 'Fits your psychological mystery DNA.',
+    connectedTo: ['Steins;Gate'],
+    vibeTags: ['Mystery'],
+    source: 'graph' as const,
+  });
+
+  const local: CloudWorkspaceData = {
+    activeProfileId: 'profile-default',
+    profiles: [baseProfile],
+    favoriteCharactersByProfile: {},
+    driveLinks: {},
+    driveIndexByProfile: {},
+    curatorFeedbackByProfile: {
+      'profile-default': [
+        {
+          anilistId: 101,
+          title: 'Local Seen Anime',
+          reason: 'already_watched',
+          createdAt: '2026-12-10T10:00:00.000Z',
+        },
+        {
+          anilistId: 202,
+          title: 'Shared Conflict Anime',
+          reason: 'not_interested',
+          createdAt: '2026-12-12T12:00:00.000Z',
+        },
+      ],
+      'orphan-profile': [
+        {
+          anilistId: 999,
+          title: 'Orphan',
+          reason: 'not_interested',
+          createdAt: '2026-12-10T10:00:00.000Z',
+        },
+      ],
+    },
+    curatorHistoryByProfile: {
+      'profile-default': [
+        {
+          id: 'cur-local-1',
+          createdAt: '2026-12-11T09:00:00.000Z',
+          mood: 'dna_hidden_gems',
+          prompt: 'Mistério curto',
+          quickFilters: ['under_13'],
+          summary: 'Seleção local',
+          recommendations: [makeCard(501, 'Odd Taxi')],
+        },
+      ],
+    },
+  };
+
+  const cloud: CloudWorkspaceData = {
+    activeProfileId: 'profile-default',
+    profiles: [baseProfile],
+    favoriteCharactersByProfile: {},
+    driveLinks: {},
+    driveIndexByProfile: {},
+    curatorFeedbackByProfile: {
+      'profile-default': [
+        {
+          anilistId: 202,
+          title: 'Shared Conflict Anime',
+          reason: 'already_watched',
+          createdAt: '2026-12-10T08:00:00.000Z',
+        },
+        {
+          anilistId: 303,
+          title: 'Cloud Skipped Anime',
+          reason: 'not_interested',
+          createdAt: '2026-12-11T08:00:00.000Z',
+        },
+      ],
+    },
+    curatorHistoryByProfile: {
+      'profile-default': [
+        {
+          id: 'cur-cloud-1',
+          createdAt: '2026-12-12T09:00:00.000Z',
+          mood: 'movies',
+          prompt: 'Filme fechado',
+          quickFilters: [],
+          summary: 'Seleção nuvem',
+          recommendations: [makeCard(601, 'Perfect Blue')],
+        },
+      ],
+    },
+  };
+
+  const preparedLocal = prepareWorkspaceForCloudSync(local);
+  assert.equal(preparedLocal.curatorFeedbackByProfile?.['orphan-profile'], undefined);
+  assert.equal(
+    preparedLocal.curatorHistoryByProfile?.['profile-default']?.[0]?.recommendations[0]?.bannerUrl,
+    null
+  );
+
+  const merged = mergeCloudWorkspaceWithLocal(cloud, local);
+  const mergedFb = merged.curatorFeedbackByProfile?.['profile-default'] ?? [];
+  assert.equal(mergedFb.length, 3);
+  const conflict = mergedFb.find((f) => f.anilistId === 202);
+  assert.equal(conflict?.reason, 'not_interested'); // newer local timestamp wins
+
+  const mergedHist = merged.curatorHistoryByProfile?.['profile-default'] ?? [];
+  assert.equal(mergedHist.length, 2);
+  assert.equal(mergedHist[0].id, 'cur-cloud-1'); // sorted newest first
+  assert.equal(mergedHist[1].id, 'cur-local-1');
+});
+
+
 

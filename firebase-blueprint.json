@@ -37,6 +37,14 @@
           "type": "object",
           "description": "Bounded map (up to 80 entries) of episode resume keys to { positionSeconds, durationSeconds, updatedAt } for cross-device Cinema Player resumption."
         },
+        "curatorFeedbackByProfile": {
+          "type": "object",
+          "description": "Map of profileId (up to 6 profiles) to up to 150 compact AI Curator feedback items (already_watched / not_interested) for cross-device anti-repeat memory."
+        },
+        "curatorHistoryByProfile": {
+          "type": "object",
+          "description": "Map of profileId (up to 6 profiles) to up to 12 compact saved AI Curator consultations for cross-device history and anti-repeat cooldown."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
