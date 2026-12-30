@@ -721,6 +721,16 @@ function buildDriveMediaDownloadUrl(fileId: string): string {
   )}?alt=media&supportsAllDrives=true`;
 }
 
+function driveRetryAfter(response: Response): string | null {
+  if (response.status !== 429 && response.status !== 503) return null;
+  const value = response.headers.get('retry-after')?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return value;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === value
+    ? value : null;
+}
+
 /**
  * Registers authenticated Google Drive Video Streaming Proxy routes:
  * - Short-lived opaque tickets keeping OAuth tokens out of URLs
@@ -1074,6 +1084,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         !upstream.ok &&
         upstream.status >= 500 &&
         upstream.status <= 503 &&
+        !driveRetryAfter(upstream) &&
         !controller.signal.aborted
       ) {
         void upstream.body?.cancel().catch(() => {});
@@ -1093,6 +1104,13 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         if (upstream.status === 401 || upstream.status === 403) {
           cleanupDriveTicket(ticket);
           await revokeTicket(ticket);
+        }
+        // Return the retry window to the player instead of holding a stream open.
+        const retryAfter = driveRetryAfter(upstream);
+        if (retryAfter) {
+          res.set('Retry-After', retryAfter).set('Cache-Control', 'private, no-store')
+            .status(upstream.status).end();
+          return;
         }
         const range = upstream.headers.get('content-range');
         if (upstream.status === 416 && range) res.set('Content-Range', range);
