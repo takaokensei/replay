@@ -4,6 +4,7 @@ import { createInitialSeedGames } from './games-logic.ts';
 import {
   buildReplayExportPayload,
   MAX_IMPORT_TEXT_CHARS,
+  parseCsvText,
   parseImportFileContent,
   parseRawImportText,
   partitionImportCandidates,
@@ -375,5 +376,49 @@ test('CSV export neutralizes spreadsheet formula triggers and import parser enfo
     /muito grande/i
   );
 });
+
+test('CSV parser ignores prototype-polluting headers, uses null-prototype records, and bounds oversized row counts', () => {
+  const craftedCsv = [
+    'Title,__proto__,constructor,prototype,Genre',
+    'Hollow Knight,polluted,bad,bad,Metroidvania',
+  ].join('\n');
+
+  const records = parseCsvText(craftedCsv);
+  assert.equal(records.length, 1);
+  assert.equal(Object.getPrototypeOf(records[0]), null);
+  assert.equal(records[0].Title, 'Hollow Knight');
+  assert.equal(records[0].Genre, 'Metroidvania');
+  assert.equal(Object.prototype.hasOwnProperty.call(records[0], '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(records[0], 'constructor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(records[0], 'prototype'), false);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+  const manyRowsCsv = [
+    'Title,Genre',
+    ...Array.from({ length: 5000 }, (_, i) => `Game #${i + 1},Action`),
+  ].join('\n');
+  const boundedRecords = parseCsvText(manyRowsCsv);
+  assert.ok(boundedRecords.length <= 1050, `expected bounded CSV parse, got ${boundedRecords.length}`);
+  assert.equal(boundedRecords[0].Title, 'Game #1');
+});
+
+test('JSON import rejects primitive arrays cleanly instead of throwing a TypeError', () => {
+  assert.throws(
+    () => parseImportFileContent('[1, 2, 3]', 'primitive.json'),
+    (err: unknown) =>
+      err instanceof Error &&
+      !(err instanceof TypeError) &&
+      /nenhum título válido/i.test(err.message)
+  );
+
+  assert.throws(
+    () => parseImportFileContent('["only-strings"]', 'strings.json'),
+    (err: unknown) =>
+      err instanceof Error &&
+      !(err instanceof TypeError) &&
+      /nenhum título válido/i.test(err.message)
+  );
+});
+
 
 

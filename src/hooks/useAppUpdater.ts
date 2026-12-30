@@ -2,18 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { detectAppPlatform } from '@/src/lib/api';
 import {
+  canStartUpdaterAction,
   computeDownloadPercent,
   mapUpdaterErrorToPt,
+  type UpdaterStatus,
 } from '@/src/lib/updater';
 
-export type UpdaterStatus =
-  | 'idle'
-  | 'checking'
-  | 'up-to-date'
-  | 'available'
-  | 'downloading'
-  | 'ready'
-  | 'error';
+export type { UpdaterStatus };
 
 export interface AvailableUpdateInfo {
   version: string;
@@ -53,6 +48,21 @@ export function useAppUpdater() {
 
   const pendingUpdateRef = useRef<Update | null>(null);
   const initialCheckTriggeredRef = useRef(false);
+  const currentVersionRef = useRef(FALLBACK_VERSION);
+  const statusRef = useRef<UpdaterStatus>('idle');
+  const checkInFlightRef = useRef(false);
+  const installInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  currentVersionRef.current = currentVersion;
+  statusRef.current = status;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Read native app version in Tauri Desktop
   useEffect(() => {
@@ -62,7 +72,10 @@ export function useAppUpdater() {
       try {
         const { getVersion } = await import('@tauri-apps/api/app');
         const ver = await getVersion();
-        if (active && ver) setCurrentVersion(ver);
+        if (active && ver) {
+          currentVersionRef.current = ver;
+          setCurrentVersion(ver);
+        }
       } catch {
         // Keep fallback version
       }
@@ -86,18 +99,31 @@ export function useAppUpdater() {
         return;
       }
 
+      if (
+        checkInFlightRef.current ||
+        !canStartUpdaterAction(
+          statusRef.current,
+          'check',
+          Boolean(pendingUpdateRef.current)
+        )
+      ) {
+        return;
+      }
+
+      checkInFlightRef.current = true;
       setStatus('checking');
       setErrorMessage(null);
 
       try {
         const { check } = await import('@tauri-apps/plugin-updater');
         const update = await check();
+        if (!mountedRef.current) return;
 
         if (update) {
           pendingUpdateRef.current = update;
           setAvailableUpdate({
             version: update.version,
-            currentVersion: update.currentVersion || currentVersion,
+            currentVersion: update.currentVersion || currentVersionRef.current,
             date: update.date,
             body: update.body,
           });
@@ -109,6 +135,7 @@ export function useAppUpdater() {
           setStatus('up-to-date');
         }
       } catch (error: unknown) {
+        if (!mountedRef.current) return;
         // Stay completely silent on automatic background startup checks
         if (!manual) {
           setStatus('idle');
@@ -116,16 +143,19 @@ export function useAppUpdater() {
         }
         setErrorMessage(mapUpdaterErrorToPt(error));
         setStatus('error');
+      } finally {
+        checkInFlightRef.current = false;
       }
     },
-    [isDesktopTauri, currentVersion]
+    [isDesktopTauri]
   );
 
   // Silent Apple-style background update check shortly after desktop launch
   useEffect(() => {
     if (!isDesktopTauri || initialCheckTriggeredRef.current) return;
-    initialCheckTriggeredRef.current = true;
     const timer = window.setTimeout(() => {
+      if (!mountedRef.current || initialCheckTriggeredRef.current) return;
+      initialCheckTriggeredRef.current = true;
       void checkForUpdates({ manual: false });
     }, 2500);
     return () => window.clearTimeout(timer);
@@ -133,8 +163,15 @@ export function useAppUpdater() {
 
   const installUpdate = useCallback(async () => {
     const pending = pendingUpdateRef.current;
-    if (!pending) return;
+    if (
+      !pending ||
+      installInFlightRef.current ||
+      !canStartUpdaterAction(statusRef.current, 'install', true)
+    ) {
+      return;
+    }
 
+    installInFlightRef.current = true;
     setStatus('downloading');
     setErrorMessage(null);
     let totalBytes: number | null = null;
@@ -148,6 +185,7 @@ export function useAppUpdater() {
 
     try {
       await pending.downloadAndInstall((event) => {
+        if (!mountedRef.current) return;
         if (event.event === 'Started') {
           totalBytes = event.data.contentLength ?? null;
           setDownloadProgress({
@@ -171,12 +209,16 @@ export function useAppUpdater() {
         }
       });
 
+      if (!mountedRef.current) return;
       setStatus('ready');
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (error: unknown) {
+      if (!mountedRef.current) return;
       setErrorMessage(mapUpdaterErrorToPt(error));
       setStatus('error');
+    } finally {
+      installInFlightRef.current = false;
     }
   }, []);
 

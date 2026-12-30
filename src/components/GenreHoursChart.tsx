@@ -1,19 +1,6 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { BarChart3, ChevronDown, PieChart as PieChartIcon } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { useI18n } from '@/src/hooks/useI18n';
 import type { GameItem } from '@/src/lib/games-logic';
 import { APPLE_EASE } from '@/src/lib/motion';
@@ -33,8 +20,7 @@ interface GenreHoursChartProps {
 }
 
 interface CustomTooltipProps {
-  active?: boolean;
-  payload?: Array<{ payload: DetailedGenreHoursDatum }>;
+  datum: DetailedGenreHoursDatum | null;
   locale: string;
   hoursShort: string;
   gameSingular: string;
@@ -47,9 +33,41 @@ interface CustomTooltipProps {
 
 const NEUTRAL_SLICE_OPACITIES = [0.92, 0.56, 0.42, 0.32, 0.24, 0.18, 0.14];
 
+function describeDonutArcPath(
+  cx: number,
+  cy: number,
+  innerRadius: number,
+  outerRadius: number,
+  startAngleDeg: number,
+  endAngleDeg: number
+): string {
+  const clampedEnd = Math.min(endAngleDeg, startAngleDeg + 359.6);
+  const toRad = (deg: number) => ((deg - 90) * Math.PI) / 180;
+  const startRad = toRad(startAngleDeg);
+  const endRad = toRad(clampedEnd);
+  const largeArc = clampedEnd - startAngleDeg > 180 ? 1 : 0;
+
+  const x1 = cx + outerRadius * Math.cos(startRad);
+  const y1 = cy + outerRadius * Math.sin(startRad);
+  const x2 = cx + outerRadius * Math.cos(endRad);
+  const y2 = cy + outerRadius * Math.sin(endRad);
+
+  const x3 = cx + innerRadius * Math.cos(endRad);
+  const y3 = cy + innerRadius * Math.sin(endRad);
+  const x4 = cx + innerRadius * Math.cos(startRad);
+  const y4 = cy + innerRadius * Math.sin(startRad);
+
+  return [
+    `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
 function GenreHoursTooltip({
-  active,
-  payload,
+  datum,
   locale,
   hoursShort,
   gameSingular,
@@ -59,8 +77,6 @@ function GenreHoursTooltip({
   avgPerGameShort,
   topGamePrefix,
 }: CustomTooltipProps) {
-  if (!active || !payload || payload.length === 0) return null;
-  const datum = payload[0]?.payload;
   if (!datum) return null;
 
   const gamesText =
@@ -107,7 +123,7 @@ function GenreHoursTooltip({
 }
 
 /**
- * Apple Health / Screen Time–inspired Recharts playtime-by-genre analytics view.
+ * Apple Health / Screen Time–inspired native SVG playtime-by-genre analytics view.
  * Supports switching between Horizontal Bars and Donut Proportion views, total
  * vs average hours/game metrics, cross-highlighted tooltips, and an interactive
  * hairline-divided breakdown that expands into individual games.
@@ -115,7 +131,7 @@ function GenreHoursTooltip({
  * Strict palette discipline (AGENTS.md): Apple Blue (--accent) reserved for
  * leading/active selection, calibrated neutral slate/gray steps for all others.
  */
-export function GenreHoursChart({
+export const GenreHoursChart = memo(function GenreHoursChart({
   allItems,
   onSelectGame,
 }: GenreHoursChartProps) {
@@ -256,20 +272,50 @@ export function GenreHoursChart({
   }, [chartData, activeDataKey]);
 
   const maxBarValue = useMemo(
-    () => computeNiceAxisMax(peakMetricValue),
+    () => Math.max(1, computeNiceAxisMax(peakMetricValue)),
     [peakMetricValue]
   );
 
-  const chartHeight = Math.max(204, chartData.length * 42 + 28);
-  const focusedKey = hoveredKey ?? selectedKey;
-  const focusedDatum = useMemo(
-    () => summary.items.find((d) => d.genreKey === focusedKey) ?? null,
-    [summary.items, focusedKey]
+  const xAxisTicks = useMemo(
+    () => [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(maxBarValue * r)),
+    [maxBarValue]
   );
 
-  const toggleGenreSelection = (genreKey: string) => {
+  const donutSegments = useMemo(() => {
+    const total = summary.items.reduce((sum, item) => sum + item.hours, 0);
+    if (total <= 0) return [];
+    const padDeg = summary.items.length > 1 ? 2.4 : 0;
+    let cursor = 0;
+    return summary.items.map((entry, idx) => {
+      const sweep = (entry.hours / total) * 360;
+      const startDeg = cursor + padDeg / 2;
+      const endDeg = Math.max(startDeg + 0.8, cursor + sweep - padDeg / 2);
+      cursor += sweep;
+      return {
+        entry,
+        idx,
+        path: describeDonutArcPath(124, 124, 74, 106, startDeg, endDeg),
+      };
+    });
+  }, [summary.items]);
+
+  const itemsByGenreKey = useMemo(() => {
+    const map = new Map<string, DetailedGenreHoursDatum>();
+    for (const item of summary.items) {
+      map.set(item.genreKey, item);
+    }
+    return map;
+  }, [summary.items]);
+
+  const focusedKey = hoveredKey ?? selectedKey;
+  const focusedDatum =
+    focusedKey !== null ? itemsByGenreKey.get(focusedKey) ?? null : null;
+  const hoveredDatum =
+    hoveredKey !== null ? itemsByGenreKey.get(hoveredKey) ?? null : null;
+
+  const toggleGenreSelection = useCallback((genreKey: string) => {
     setSelectedKey((prev) => (prev === genreKey ? null : genreKey));
-  };
+  }, []);
 
   return (
     <section
@@ -419,217 +465,201 @@ export function GenreHoursChart({
               : 'space-y-6'
           )}
         >
-          {/* Recharts Visualization Surface */}
+          {/* Native SVG Visualization Surface */}
           {viewMode === 'bars' ? (
             <div
-              role="img"
+              role="group"
               aria-label={copy.chartAria(
                 summary.totalHours.toLocaleString(locale),
                 summary.topGenre?.label ?? ''
               )}
               data-testid="genre-hours-chart"
-              className="w-full"
-              style={{ height: chartHeight }}
+              className="relative w-full select-none"
+              onMouseLeave={() => setHoveredKey(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && hoveredKey !== null) {
+                  e.stopPropagation();
+                  setHoveredKey(null);
+                }
+              }}
             >
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={chartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 72, left: 4, bottom: 4 }}
-                  barCategoryGap="24%"
-                  onMouseLeave={() => setHoveredKey(null)}
+              <div className="relative space-y-2">
+                {/* Vertical Dashed Gridlines */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-[128px] right-[68px] flex justify-between"
                 >
-                  <CartesianGrid
-                    horizontal={false}
-                    stroke="var(--border-hairline)"
-                    strokeDasharray="3 3"
-                  />
-                  <XAxis
-                    type="number"
-                    domain={[0, maxBarValue]}
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{
-                      fill: 'var(--text-tertiary)',
-                      fontSize: 11.5,
-                    }}
-                    tickFormatter={(value: number) =>
-                      value === 0 ? '0' : `${value}${t.sidebar.hoursShort}`
-                    }
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="label"
-                    width={126}
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{
-                      fill: 'var(--text-primary)',
-                      fontSize: 13,
-                      fontWeight: 500,
-                    }}
-                  />
-                  <Tooltip
-                    cursor={{
-                      fill: 'var(--bg-subtle)',
-                      fillOpacity: 0.65,
-                      radius: 8,
-                    }}
-                    content={
-                      <GenreHoursTooltip
-                        locale={locale}
-                        hoursShort={t.sidebar.hoursShort}
-                        gameSingular={copy.gameSingular}
-                        gamePlural={copy.gamePlural}
-                        completedWord={copy.completedWord}
-                        shareLabel={copy.shareLabel}
-                        avgPerGameShort={copy.avgPerGameShort}
-                        topGamePrefix={copy.topGamePrefix}
-                      />
-                    }
-                  />
-                  <Bar
-                    dataKey={activeDataKey}
-                    radius={[0, 7, 7, 0]}
-                    maxBarSize={24}
-                    isAnimationActive={false}
-                    onMouseEnter={(barData) => {
-                      const key = (barData as unknown as DetailedGenreHoursDatum)?.genreKey;
-                      if (key) setHoveredKey(key);
-                    }}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={(barData) => {
-                      const key = (barData as unknown as DetailedGenreHoursDatum)?.genreKey;
-                      if (key) toggleGenreSelection(key);
-                    }}
-                    className="cursor-pointer"
-                  >
-                    {chartData.map((entry, idx) => {
-                      const isHighlighted =
-                        focusedKey !== null
-                          ? focusedKey === entry.genreKey
-                          : idx === 0;
-                      const isDimmed =
-                        focusedKey !== null && focusedKey !== entry.genreKey;
-                      return (
-                        <Cell
-                          key={entry.genreKey}
-                          fill={
-                            isHighlighted
-                              ? 'var(--accent)'
-                              : 'var(--text-secondary)'
-                          }
-                          fillOpacity={
-                            isHighlighted ? 0.94 : isDimmed ? 0.2 : 0.38
-                          }
-                        />
-                      );
-                    })}
-                    <LabelList
-                      dataKey={activeDataKey}
-                      position="right"
-                      offset={10}
-                      formatter={(value: unknown) => {
-                        const num =
-                          typeof value === 'number' ? value : Number(value);
-                        if (!Number.isFinite(num)) return '';
-                        return metricMode === 'average'
-                          ? `${num.toLocaleString(locale)} ${t.sidebar.hoursShort}`
-                          : `${num.toLocaleString(locale)} ${t.sidebar.hoursShort}`;
-                      }}
-                      style={{
-                        fill: 'var(--text-secondary)',
-                        fontSize: 12,
-                        fontWeight: 500,
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
+                  {xAxisTicks.map((tick, idx) => (
+                    <div
+                      key={`vgrid-${tick}-${idx}`}
+                      className="h-full border-l border-dashed border-[var(--border-hairline)]"
                     />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+                  ))}
+                </div>
+
+                {chartData.map((entry, idx) => {
+                  const metricValue =
+                    activeDataKey === 'averageHoursPerGame'
+                      ? entry.averageHoursPerGame
+                      : entry.hours;
+                  const widthPct = Math.max(
+                    metricValue > 0 ? 2 : 0,
+                    Math.min(100, (metricValue / maxBarValue) * 100)
+                  );
+                  const isHighlighted =
+                    focusedKey !== null
+                      ? focusedKey === entry.genreKey
+                      : idx === 0;
+                  const isDimmed =
+                    focusedKey !== null && focusedKey !== entry.genreKey;
+
+                  return (
+                    <button
+                      key={entry.genreKey}
+                      type="button"
+                      aria-pressed={selectedKey === entry.genreKey}
+                      onMouseEnter={() => setHoveredKey(entry.genreKey)}
+                      onFocus={() => setHoveredKey(entry.genreKey)}
+                      onBlur={() =>
+                        setHoveredKey((prev) =>
+                          prev === entry.genreKey ? null : prev
+                        )
+                      }
+                      onClick={() => toggleGenreSelection(entry.genreKey)}
+                      className="group relative z-10 flex h-9 w-full items-center rounded-lg px-1 text-left transition-colors hover:bg-[var(--bg-subtle)]/65 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      <span className="w-[122px] shrink-0 truncate pr-3 text-right text-[13px] font-medium text-[var(--text-primary)]">
+                        {entry.label}
+                      </span>
+                      <div className="relative flex min-w-0 flex-1 items-center">
+                        <div
+                          className={cn(
+                            'h-6 rounded-r-[7px]',
+                            prefersReducedMotion
+                              ? 'transition-none'
+                              : 'transition-[width,background-color,opacity] duration-200'
+                          )}
+                          style={{
+                            width: `${widthPct}%`,
+                            backgroundColor: isHighlighted
+                              ? 'var(--accent)'
+                              : 'var(--text-secondary)',
+                            opacity: isHighlighted
+                              ? 0.94
+                              : isDimmed
+                                ? 0.2
+                                : 0.38,
+                          }}
+                        />
+                      </div>
+                      <span className="w-[64px] shrink-0 pl-2.5 text-right text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
+                        {metricValue.toLocaleString(locale)}{' '}
+                        {t.sidebar.hoursShort}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* X-Axis Ticks */}
+              <div
+                aria-hidden="true"
+                className="mt-2 ml-[128px] mr-[68px] flex justify-between text-[11.5px] text-[var(--text-tertiary)] tabular-nums"
+              >
+                {xAxisTicks.map((tick, idx) => (
+                  <span key={`xtick-${tick}-${idx}`}>
+                    {tick === 0 ? '0' : `${tick}${t.sidebar.hoursShort}`}
+                  </span>
+                ))}
+              </div>
+
+              {hoveredDatum && (
+                <div className="pointer-events-none absolute right-2 top-1 z-20">
+                  <GenreHoursTooltip
+                    datum={hoveredDatum}
+                    locale={locale}
+                    hoursShort={t.sidebar.hoursShort}
+                    gameSingular={copy.gameSingular}
+                    gamePlural={copy.gamePlural}
+                    completedWord={copy.completedWord}
+                    shareLabel={copy.shareLabel}
+                    avgPerGameShort={copy.avgPerGameShort}
+                    topGamePrefix={copy.topGamePrefix}
+                  />
+                </div>
+              )}
             </div>
           ) : (
             <div
-              role="img"
+              role="group"
               aria-label={copy.chartAria(
                 summary.totalHours.toLocaleString(locale),
                 summary.topGenre?.label ?? ''
               )}
               data-testid="genre-hours-donut-chart"
-              className="relative mx-auto h-[248px] w-full max-w-[260px]"
+              className="relative mx-auto h-[248px] w-full max-w-[260px] select-none"
+              onMouseLeave={() => setHoveredKey(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && hoveredKey !== null) {
+                  e.stopPropagation();
+                  setHoveredKey(null);
+                }
+              }}
             >
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={summary.items}
-                    dataKey="hours"
-                    nameKey="label"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius="62%"
-                    outerRadius="88%"
-                    paddingAngle={2.5}
-                    cornerRadius={5}
-                    stroke="none"
-                    isAnimationActive={!prefersReducedMotion}
-                    animationDuration={460}
-                    onMouseEnter={(_entry, idx) => {
-                      const item = summary.items[idx];
-                      if (item) setHoveredKey(item.genreKey);
-                    }}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={(_entry, idx) => {
-                      const item = summary.items[idx];
-                      if (item) toggleGenreSelection(item.genreKey);
-                    }}
-                    className="cursor-pointer"
-                  >
-                    {summary.items.map((entry, idx) => {
-                      const isHighlighted =
-                        focusedKey !== null
-                          ? focusedKey === entry.genreKey
-                          : idx === 0;
-                      const isDimmed =
-                        focusedKey !== null && focusedKey !== entry.genreKey;
-                      const baseOpacity =
-                        NEUTRAL_SLICE_OPACITIES[
-                          Math.min(idx, NEUTRAL_SLICE_OPACITIES.length - 1)
-                        ];
-                      return (
-                        <Cell
-                          key={entry.genreKey}
-                          fill={
-                            isHighlighted
-                              ? 'var(--accent)'
-                              : 'var(--text-secondary)'
-                          }
-                          fillOpacity={
-                            isHighlighted
-                              ? 0.96
-                              : isDimmed
-                                ? 0.16
-                                : baseOpacity
-                          }
-                        />
-                      );
-                    })}
-                  </Pie>
-                  <Tooltip
-                    content={
-                      <GenreHoursTooltip
-                        locale={locale}
-                        hoursShort={t.sidebar.hoursShort}
-                        gameSingular={copy.gameSingular}
-                        gamePlural={copy.gamePlural}
-                        completedWord={copy.completedWord}
-                        shareLabel={copy.shareLabel}
-                        avgPerGameShort={copy.avgPerGameShort}
-                        topGamePrefix={copy.topGamePrefix}
-                      />
-                    }
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+              <svg
+                viewBox="0 0 248 248"
+                className="h-full w-full overflow-visible"
+              >
+                {donutSegments.map(({ entry, idx, path }) => {
+                  const isHighlighted =
+                    focusedKey !== null
+                      ? focusedKey === entry.genreKey
+                      : idx === 0;
+                  const isDimmed =
+                    focusedKey !== null && focusedKey !== entry.genreKey;
+                  const baseOpacity =
+                    NEUTRAL_SLICE_OPACITIES[
+                      Math.min(idx, NEUTRAL_SLICE_OPACITIES.length - 1)
+                    ];
+                  return (
+                    <path
+                      key={entry.genreKey}
+                      d={path}
+                      fill={
+                        isHighlighted
+                          ? 'var(--accent)'
+                          : 'var(--text-secondary)'
+                      }
+                      fillOpacity={
+                        isHighlighted
+                          ? 0.96
+                          : isDimmed
+                            ? 0.16
+                            : baseOpacity
+                      }
+                      className="cursor-pointer transition-[fill,fill-opacity] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                      tabIndex={0}
+                      role="button"
+                      aria-pressed={selectedKey === entry.genreKey}
+                      aria-label={`${entry.label}: ${entry.hours} ${t.sidebar.hoursShort} (${entry.sharePercent}%)`}
+                      onMouseEnter={() => setHoveredKey(entry.genreKey)}
+                      onFocus={() => setHoveredKey(entry.genreKey)}
+                      onBlur={() =>
+                        setHoveredKey((prev) =>
+                          prev === entry.genreKey ? null : prev
+                        )
+                      }
+                      onClick={() => toggleGenreSelection(entry.genreKey)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleGenreSelection(entry.genreKey);
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </svg>
 
               {/* Center Apple Health KPI Readout */}
               <div
@@ -651,6 +681,22 @@ export function GenreHoursChart({
                   </span>
                 )}
               </div>
+
+              {hoveredDatum && (
+                <div className="pointer-events-none absolute left-1/2 top-full z-20 mt-2 -translate-x-1/2">
+                  <GenreHoursTooltip
+                    datum={hoveredDatum}
+                    locale={locale}
+                    hoursShort={t.sidebar.hoursShort}
+                    gameSingular={copy.gameSingular}
+                    gamePlural={copy.gamePlural}
+                    completedWord={copy.completedWord}
+                    shareLabel={copy.shareLabel}
+                    avgPerGameShort={copy.avgPerGameShort}
+                    topGamePrefix={copy.topGamePrefix}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -838,4 +884,4 @@ export function GenreHoursChart({
       )}
     </section>
   );
-}
+});

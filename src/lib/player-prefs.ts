@@ -56,6 +56,7 @@ export interface PlayerPreferences {
   preferredSubtitleLang: string;
   autoTranslateSubtitles: boolean;
   subtitleTranslationMode: SubtitleTranslationMode;
+  audioAssistedSubtitleTranslation: boolean;
 }
 
 export interface EpisodeResumeEntry {
@@ -77,6 +78,8 @@ export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem?(key: string): void;
+  readonly length?: number;
+  key?(index: number): string | null;
 }
 
 const PREFS_STORAGE_KEY = 'replay:player-prefs:v1';
@@ -104,6 +107,7 @@ export const DEFAULT_PLAYER_PREFERENCES: PlayerPreferences = {
   preferredSubtitleLang: 'auto',
   autoTranslateSubtitles: true,
   subtitleTranslationMode: 'smart',
+  audioAssistedSubtitleTranslation: false,
 };
 
 export const SUBTITLE_FONT_CSS_MAP: Record<SubtitleFontFamily, string> = {
@@ -240,6 +244,10 @@ export function sanitizePlayerPreferences(
         ? obj.autoTranslateSubtitles
         : DEFAULT_PLAYER_PREFERENCES.autoTranslateSubtitles,
     subtitleTranslationMode,
+    audioAssistedSubtitleTranslation:
+      typeof obj.audioAssistedSubtitleTranslation === 'boolean'
+        ? obj.audioAssistedSubtitleTranslation
+        : DEFAULT_PLAYER_PREFERENCES.audioAssistedSubtitleTranslation,
   };
 }
 
@@ -313,6 +321,30 @@ function readResumeMap(
   }
 }
 
+function writeLruMapWithQuotaFallback<T>(
+  store: StorageLike,
+  storageKey: string,
+  sortedEntries: Array<[string, T]>
+): boolean {
+  const attemptCounts = [
+    sortedEntries.length,
+    Math.floor(sortedEntries.length / 2),
+    Math.min(8, Math.floor(sortedEntries.length / 4)),
+    1,
+  ].filter((count, idx, arr) => count >= 0 && arr.indexOf(count) === idx);
+
+  for (const count of attemptCounts) {
+    const slice = count === sortedEntries.length ? sortedEntries : sortedEntries.slice(0, count);
+    try {
+      store.setItem(storageKey, JSON.stringify(Object.fromEntries(slice)));
+      return true;
+    } catch {
+      if (slice.length <= 1) return false;
+    }
+  }
+  return false;
+}
+
 function writeResumeMap(
   map: Record<string, EpisodeResumeEntry>,
   storage?: StorageLike | null,
@@ -326,13 +358,9 @@ function writeResumeMap(
     .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
     .slice(0, MAX_RESUME_ENTRIES);
 
-  try {
-    store.setItem(RESUME_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
-    if (notify && storage === undefined && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(EPISODE_RESUME_CHANGE_EVENT));
-    }
-  } catch {
-    // Ignore storage quota errors
+  const saved = writeLruMapWithQuotaFallback(store, RESUME_STORAGE_KEY, entries);
+  if (saved && notify && storage === undefined && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EPISODE_RESUME_CHANGE_EVENT));
   }
 }
 
@@ -461,14 +489,7 @@ export function saveEpisodeSubtitleOffset(
     .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
     .slice(0, MAX_SUBTITLE_OFFSET_ENTRIES);
 
-  try {
-    store.setItem(
-      SUBTITLE_OFFSET_STORAGE_KEY,
-      JSON.stringify(Object.fromEntries(entries))
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeLruMapWithQuotaFallback(store, SUBTITLE_OFFSET_STORAGE_KEY, entries);
 }
 
 /**
@@ -547,3 +568,73 @@ export function formatMediaTrackLabel(
 
   return extras.length > 0 ? `${primary} (${extras.join(' · ')})` : primary;
 }
+
+export interface SubtitlePreviewStyle {
+  fontSizeClass: string;
+  positionClass: string;
+  boxClass: string;
+  textShadow: string;
+  fontFamily: string;
+  color: string;
+}
+
+const SUBTITLE_PREVIEW_FONT_SIZE_CLASS: Record<SubtitleFontSize, string> = {
+  small: 'text-[14px]',
+  medium: 'text-[17px]',
+  large: 'text-[21px]',
+  xlarge: 'text-[25px]',
+};
+
+const SUBTITLE_PREVIEW_POSITION_CLASS: Record<SubtitleBottomPosition, string> = {
+  low: 'bottom-3',
+  normal: 'bottom-7',
+  high: 'bottom-12',
+};
+
+const SUBTITLE_PREVIEW_BOX_CLASS: Record<SubtitleVisualStyle, string> = {
+  shadow: 'px-2 py-0.5',
+  outline: 'px-2 py-0.5',
+  glass: 'bg-black/55 backdrop-blur-md px-3.5 py-1 rounded-[10px] border border-white/15',
+  'high-contrast': 'bg-black/90 px-3.5 py-1 rounded-[8px]',
+};
+
+const SUBTITLE_PREVIEW_TEXT_SHADOW: Record<SubtitleVisualStyle, string> = {
+  shadow: '0 2px 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.9)',
+  outline:
+    '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)',
+  glass: '0 1px 2px rgba(0,0,0,0.7)',
+  'high-contrast': '0 1px 2px rgba(0,0,0,0.7)',
+};
+
+export function resolveSubtitlePreviewStyle(
+  prefs: Pick<
+    PlayerPreferences,
+    | 'subtitleSize'
+    | 'subtitleBottomPosition'
+    | 'subtitleStyle'
+    | 'subtitleFontFamily'
+    | 'subtitleColor'
+  >
+): SubtitlePreviewStyle {
+  return {
+    fontSizeClass:
+      SUBTITLE_PREVIEW_FONT_SIZE_CLASS[prefs.subtitleSize] ??
+      SUBTITLE_PREVIEW_FONT_SIZE_CLASS.medium,
+    positionClass:
+      SUBTITLE_PREVIEW_POSITION_CLASS[prefs.subtitleBottomPosition] ??
+      SUBTITLE_PREVIEW_POSITION_CLASS.normal,
+    boxClass:
+      SUBTITLE_PREVIEW_BOX_CLASS[prefs.subtitleStyle] ??
+      SUBTITLE_PREVIEW_BOX_CLASS.shadow,
+    textShadow:
+      SUBTITLE_PREVIEW_TEXT_SHADOW[prefs.subtitleStyle] ??
+      SUBTITLE_PREVIEW_TEXT_SHADOW.shadow,
+    fontFamily:
+      SUBTITLE_FONT_CSS_MAP[prefs.subtitleFontFamily] ??
+      SUBTITLE_FONT_CSS_MAP.system,
+    color:
+      SUBTITLE_COLOR_HEX_MAP[prefs.subtitleColor] ??
+      SUBTITLE_COLOR_HEX_MAP.white,
+  };
+}
+

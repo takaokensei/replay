@@ -30,16 +30,11 @@ import {
   saveCuratorHistory,
   type ConciergeFeedbackItem,
   type CuratorHistoryEntry,
-} from '@/src/lib/recommender-engine';
-import {
-  computeWorkspaceFingerprint,
-  loadUserWorkspaceFromCloud,
-  mergeCloudWorkspaceWithLocal,
-  saveUserWorkspaceToCloud,
-  type CloudWorkspaceData,
-} from '@/src/lib/workspace-cloud-sync';
+} from '@/src/lib/curator-storage';
+import type { CloudWorkspaceData } from '@/src/lib/workspace-cloud-sync';
 import {
   computePostHydrationCloudBaseline,
+  decideOnlineWorkspaceSyncAction,
   shouldCommitCloudWriteResult,
 } from '@/src/lib/workspace-sync-state';
 
@@ -83,10 +78,15 @@ export function useCloudWorkspaceSync({
   const cloudWorkspaceDocExistsRef = useRef<boolean>(false);
   const lastCloudFingerprintRef = useRef<string>('');
   const syncGenerationRef = useRef<number>(0);
+  const cloudSyncModRef = useRef<
+    typeof import('@/src/lib/workspace-cloud-sync') | null
+  >(null);
 
   const [readySyncUid, setReadySyncUid] = useState<string | null>(null);
   const [resumeSyncVersion, setResumeSyncVersion] = useState(0);
   const [curatorSyncVersion, setCuratorSyncVersion] = useState(0);
+  const [hydrationRetryTick, setHydrationRetryTick] = useState(0);
+  const [onlineFlushTick, setOnlineFlushTick] = useState(0);
 
   const buildLocalCloudWorkspaceSnapshot = useCallback((): CloudWorkspaceData => {
     const favoriteCharactersByProfile: Record<string, FavoriteCharacterItem[]> = {};
@@ -142,22 +142,63 @@ export function useCloudWorkspaceSync({
   const buildSnapshotRef = useRef(buildLocalCloudWorkspaceSnapshot);
   buildSnapshotRef.current = buildLocalCloudWorkspaceSnapshot;
 
-  // Subscribe to cross-component local mutations that happen outside App.tsx React state
+  const authIdentityRef = useRef({
+    authLoading,
+    userUid,
+    userEmailVerified,
+  });
+  authIdentityRef.current = { authLoading, userUid, userEmailVerified };
+
+  // Subscribe to cross-component local mutations & browser connectivity recovery
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onResumeChange = () => setResumeSyncVersion((v) => v + 1);
     const onCuratorChange = () => setCuratorSyncVersion((v) => v + 1);
+    const onOnline = () => {
+      const {
+        authLoading: isAuthLoading,
+        userUid: currentUid,
+        userEmailVerified: isVerified,
+      } = authIdentityRef.current;
+      const readyUid = cloudWorkspaceReadyRef.current;
+      const cloudSync = cloudSyncModRef.current;
+      const localFingerprint =
+        readyUid && currentUid && readyUid === currentUid && cloudSync
+          ? cloudSync.computeWorkspaceFingerprint(buildSnapshotRef.current())
+          : null;
+
+      const action = decideOnlineWorkspaceSyncAction({
+        authLoading: isAuthLoading,
+        userUid: currentUid,
+        userEmailVerified: isVerified,
+        readySyncUid: readyUid,
+        localFingerprint,
+        lastCloudFingerprint: lastCloudFingerprintRef.current,
+      });
+
+      if (action === 'hydrate') {
+        setHydrationRetryTick((t) => t + 1);
+      } else if (action === 'flush') {
+        setOnlineFlushTick((t) => t + 1);
+      }
+    };
+
     window.addEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
     window.addEventListener(CURATOR_SYNC_CHANGE_EVENT, onCuratorChange);
+    window.addEventListener('online', onOnline);
     return () => {
       window.removeEventListener(EPISODE_RESUME_CHANGE_EVENT, onResumeChange);
       window.removeEventListener(CURATOR_SYNC_CHANGE_EVENT, onCuratorChange);
+      window.removeEventListener('online', onOnline);
     };
   }, []);
 
-  // Hydrate workspace metadata from Firestore on verified sign-in
+  // Hydrate workspace metadata from Firestore on verified sign-in (and retry on reconnect if offline at boot)
   useEffect(() => {
     if (authLoading) return;
+    if (userUid && userEmailVerified && cloudWorkspaceReadyRef.current === userUid) {
+      return;
+    }
     syncGenerationRef.current += 1;
     const generation = syncGenerationRef.current;
 
@@ -174,8 +215,11 @@ export function useCloudWorkspaceSync({
     cloudWorkspaceReadyRef.current = null;
     setReadySyncUid(null);
 
-    void loadUserWorkspaceFromCloud(uid)
-      .then((res) => {
+    void import('@/src/lib/workspace-cloud-sync')
+      .then(async (cloudSync) => {
+        cloudSyncModRef.current = cloudSync;
+        if (cancelled || syncGenerationRef.current !== generation) return;
+        const res = await cloudSync.loadUserWorkspaceFromCloud(uid);
         if (cancelled || syncGenerationRef.current !== generation) return;
         if (res.offline) {
           return;
@@ -188,7 +232,7 @@ export function useCloudWorkspaceSync({
 
         if (res.exists && res.data) {
           const localSnap = buildSnapshotRef.current();
-          const merged = mergeCloudWorkspaceWithLocal(res.data, localSnap);
+          const merged = cloudSync.mergeCloudWorkspaceWithLocal(res.data, localSnap);
           const savedProfiles = saveProfiles(merged.profiles);
           setProfiles(savedProfiles);
           saveActiveProfileId(merged.activeProfileId);
@@ -243,9 +287,9 @@ export function useCloudWorkspaceSync({
     return () => {
       cancelled = true;
     };
-    // Intentionally scoped to authentication identity changes only
+    // Intentionally scoped to authentication identity and offline-recovery retry ticks only
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userUid, userEmailVerified, authLoading]);
+  }, [userUid, userEmailVerified, authLoading, hydrationRetryTick]);
 
   // Debounced cloud write when any synchronized workspace field changes while authenticated
   useEffect(() => {
@@ -254,18 +298,22 @@ export function useCloudWorkspaceSync({
       return;
     }
 
+    const cloudSync = cloudSyncModRef.current;
+    if (!cloudSync) return;
+
     const uid = userUid;
     const writeGeneration = syncGenerationRef.current;
     const snapshot = buildLocalCloudWorkspaceSnapshot();
-    const fingerprint = computeWorkspaceFingerprint(snapshot);
+    const fingerprint = cloudSync.computeWorkspaceFingerprint(snapshot);
     if (fingerprint === lastCloudFingerprintRef.current) return;
 
     const timer = window.setTimeout(() => {
-      void saveUserWorkspaceToCloud(
-        uid,
-        snapshot,
-        cloudWorkspaceDocExistsRef.current
-      )
+      void cloudSync
+        .saveUserWorkspaceToCloud(
+          uid,
+          snapshot,
+          cloudWorkspaceDocExistsRef.current
+        )
         .then((saved) => {
           if (!saved) return;
           if (
@@ -299,6 +347,7 @@ export function useCloudWorkspaceSync({
     driveLinkVersion,
     resumeSyncVersion,
     curatorSyncVersion,
+    onlineFlushTick,
     buildLocalCloudWorkspaceSnapshot,
   ]);
 }

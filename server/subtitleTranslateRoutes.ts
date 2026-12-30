@@ -1,7 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
+  applyKnownAddresseeGenderInflection,
+  applyKnownSpeakerGenderInflection,
   clusterContinuationCues,
+  computeBatchAudioWindow,
   hasLeakedTranslationSentinel,
   isContextSensitiveSubtitleCue,
   isPlausibleSubtitleTranslation,
@@ -9,20 +12,36 @@ import {
   normalizeCueTextForDedup,
   polishAnimeSubtitleTranslation,
   preserveQuestionPunctuation,
+  reapplyLocalizedStutter,
+  repairMismatchedStutterInTranslation,
+  resolveSpeakerGenderFromCast,
   splitTranslatedClusterProportionally,
+  stripLeadingStutterForMt,
   unmaskGlossaryTerms,
   type DiscourseCueCluster,
+  type LeadingStutterMatch,
+  type SubtitleCastMember,
+  type SubtitleSpeakerGender,
+  type SubtitleStoryContext,
   type SubtitleTargetLanguage,
   type SubtitleTranslationBatchItem,
   type SubtitleTranslationEngine,
 } from '../src/lib/subtitle-translator.ts';
+import {
+  extractDriveAudioClipForTranslation,
+  type ExtractedDriveAudioClip,
+} from './driveStreamRoutes.ts';
+import { asPlainObject } from './apiSecurity.ts';
 
 const VALID_TARGET_LANGS = new Set<SubtitleTargetLanguage>(['pt-BR', 'en', 'ja']);
+const VALID_SPEAKER_GENDERS = new Set<SubtitleSpeakerGender>(['female', 'male', 'unknown']);
 const MAX_BATCH_SIZE = 60;
 const MAX_TM_ENTRIES = 8000;
 const GTX_MAX_CHUNK_CHARS = 1550;
+const GEMINI_SUBTITLE_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_COOLDOWN_MS = 5 * 60 * 1000;
-const GEMINI_TRANSLATE_TIMEOUT_MS = 8000;
+const GEMINI_TRANSLATE_TIMEOUT_MS = 15_000;
+const GEMINI_AUDIO_TRANSLATE_TIMEOUT_MS = 20_000;
 const TRANSLATE_REQUEST_BUDGET_MS = 9500;
 const MAX_MISSING_FALLBACK_ITEMS = 8;
 const FALLBACK_CONCURRENCY = 3;
@@ -197,10 +216,11 @@ export function parseContextualLineBatchTranslation(
 }
 
 /**
- * Builds a server-side Translation Memory key scoped by translation mode
- * ('smart' vs 'fast') and — for short context-sensitive lines like "Get along?" —
- * by the immediate preceding source line so context-free or lower-tier entries
- * never poison contextual dialogue translations.
+ * Builds a server-side Translation Memory key scoped by translation tier
+ * ('smart' vs 'fast' vs 'audio-smart'), speaker identity/gender when known,
+ * and — for short or gender-sensitive lines like "Get along?" or "Thank you." —
+ * by the immediate preceding source line so context-free or opposite-gender
+ * entries never poison contextual dialogue translations.
  */
 export function buildSubtitleTmKey(params: {
   normSourceLang: string;
@@ -208,16 +228,29 @@ export function buildSubtitleTmKey(params: {
   mode: 'smart' | 'fast';
   cueText: string;
   previousSourceText?: string;
+  speaker?: string;
+  speakerGender?: SubtitleSpeakerGender;
+  audioAssisted?: boolean;
 }): string | null {
   const normText = normalizeCueTextForDedup(params.cueText);
   if (!normText) return null;
+  const tier = params.audioAssisted ? `audio-${params.mode}` : params.mode;
+  const speakerNorm = params.speaker
+    ? params.speaker.trim().toLowerCase().slice(0, 32)
+    : '';
+  const speakerScope = speakerNorm
+    ? `spk=${speakerNorm}(${params.speakerGender ?? 'unknown'}):`
+    : params.speakerGender && params.speakerGender !== 'unknown'
+      ? `gen=${params.speakerGender}:`
+      : '';
+
   if (isContextSensitiveSubtitleCue(normText)) {
     const prevNorm = normalizeCueTextForDedup(params.previousSourceText ?? '').slice(0, 160);
-    // Without preceding dialogue context, never serve or write global TM for ambiguous short lines
+    // Without preceding dialogue context, never serve or write global TM for ambiguous short/gendered lines
     if (!prevNorm) return null;
-    return `${params.mode}:${params.normSourceLang}:${params.targetLang}:${prevNorm}::${normText}`;
+    return `${tier}:${params.normSourceLang}:${params.targetLang}:${speakerScope}${prevNorm}::${normText}`;
   }
-  return `${params.mode}:${params.normSourceLang}:${params.targetLang}:${normText}`;
+  return `${tier}:${params.normSourceLang}:${params.targetLang}:${speakerScope}${normText}`;
 }
 
 export function parseDelimiterPackedTranslation(
@@ -378,6 +411,7 @@ export function assignClusterTranslationsToCues(
     id: number;
     cluster: DiscourseCueCluster;
     tokens: ReadonlyArray<{ token: string; original: string }>;
+    leadingStutter?: LeadingStutterMatch | null;
   }>,
   clusterTranslatedMap: ReadonlyMap<number, string>,
   targetLang: SubtitleTargetLanguage
@@ -392,16 +426,23 @@ export function assignClusterTranslationsToCues(
       entry.id,
       entry.cluster.mergedText
     );
-    const restored = polishAnimeSubtitleTranslation(
+    let restored = polishAnimeSubtitleTranslation(
       unmaskGlossaryTerms(sanitizedRaw, entry.tokens),
       targetLang
     );
+    if (entry.leadingStutter) {
+      restored = reapplyLocalizedStutter(restored, entry.leadingStutter, targetLang);
+    }
 
     if (entry.cluster.items.length === 1) {
       const singleItem = entry.cluster.items[0];
-      const finalSingle = preserveQuestionPunctuation(
-        singleItem.text,
-        restored,
+      const finalSingle = applyKnownSpeakerGenderInflection(
+        repairMismatchedStutterInTranslation(
+          singleItem.text,
+          preserveQuestionPunctuation(singleItem.text, restored, targetLang),
+          targetLang
+        ),
+        singleItem.speakerGender,
         targetLang
       );
       if (finalSingle && isPlausibleSubtitleTranslation(singleItem.text, finalSingle, targetLang)) {
@@ -416,9 +457,17 @@ export function assignClusterTranslationsToCues(
       );
       for (let k = 0; k < entry.cluster.items.length; k += 1) {
         const item = entry.cluster.items[k];
-        const piece = preserveQuestionPunctuation(
-          item.text,
-          polishAnimeSubtitleTranslation(splitPieces[k] || '', targetLang),
+        const piece = applyKnownSpeakerGenderInflection(
+          repairMismatchedStutterInTranslation(
+            item.text,
+            preserveQuestionPunctuation(
+              item.text,
+              polishAnimeSubtitleTranslation(splitPieces[k] || '', targetLang),
+              targetLang
+            ),
+            targetLang
+          ),
+          item.speakerGender,
           targetLang
         );
         // Never omit a cue index from a translated cluster — fallback keeps the worker moving
@@ -463,8 +512,9 @@ async function translateClustersWithFreeNeuralMt(params: {
   const remainingMs = () => Math.max(0, deadline - Date.now());
 
   const maskedClusters = params.clusters.map((cluster, id) => {
-    const { masked, tokens } = maskGlossaryTerms(cluster.mergedText, params.glossary);
-    return { id, cluster, masked, tokens };
+    const strippedResult = stripLeadingStutterForMt(cluster.mergedText);
+    const { masked, tokens } = maskGlossaryTerms(strippedResult.stripped, params.glossary);
+    return { id, cluster, masked, tokens, leadingStutter: strippedResult.stutter };
   });
 
   const chunks = packClustersForDelimiterBatch(
@@ -627,6 +677,8 @@ export function buildGeminiSubtitleTranslationPrompt(params: {
   previousContextSource?: readonly string[];
   nextContext?: readonly string[];
   glossary: readonly string[];
+  storyContext?: SubtitleStoryContext;
+  audioClip?: { startSeconds: number; durationSeconds: number } | null;
 }): { systemInstruction: string; input: string } {
   const targetLangName =
     params.targetLang === 'pt-BR'
@@ -635,40 +687,113 @@ export function buildGeminiSubtitleTranslationPrompt(params: {
         ? 'natural Japanese'
         : 'natural English';
 
+  const hasAudio = Boolean(params.audioClip);
   const ptBrGuidance =
     params.targetLang === 'pt-BR'
       ? [
+          '- Professional Brazilian Portuguese localization (CRITICAL): Write crisp, natural, idiomatic spoken PT-BR at Crunchyroll/Netflix BR subtitle quality. Translate MEANING, TONE, and RHYTHM — NEVER word-for-word English syntax, stiff passives ("pode também ser dito ser..."), or literal dictionary calques for idioms, expressions, and everyday professions/cultural terms. Always pick the word a native Brazilian would actually say.',
+          '- Spotless PT-BR grammar & abstract nouns (CRITICAL): NEVER use a bare adjective as a noun (never broken phrasing like "o tipo de patética" or "o tipo de tosco"). Convert English abstract "-ness" nouns into real Portuguese nouns (e.g. "cafonice", "tosqueira", "estranheza", "constrangimento") or natural rephrasing ("aquele tipo de coisa brega/ridícula").',
+          '- Abstract/neuter English "it": When English "it" refers to an idea, situation, or action (not a specific feminine noun named right before), use masculine/neuter PT-BR agreement ("é meio tosco", "é ridículo", "isso é patético") rather than randomly choosing feminine.',
+          '- Character voice & wit: Preserve sarcasm, dry humor, deadpan comebacks, wordplay, and character register (sharp/eloquent for witty characters, casual for teens, playful/polite for kids).',
+          '- Speaker AND Addressee grammatical gender agreement (CRITICAL): For EVERY cue, resolve BOTH the speaker gender (`spk`: "f" female, "m" male, "u" unknown) AND the addressee/listener gender (`to`: "f" female, "m" male, "u" unknown) using (1) attached Japanese voice audio timbre & spoken Japanese pronouns/particles (atashi/watashi/wa/kashira/no yo = female; ore/boku/ze/zo/da na = male) across the ENTIRE turn-taking exchange (listen to who speaks BEFORE and AFTER each line to know who is being addressed!), (2) cue speaker/speakerGender metadata, and (3) storyContext.cast, episode title, and dialogue vocatives.',
+          '- 1st-person agreement (controlled by `spk`): Inflect self-referential expressions accurately ("Obrigada" / "cansada" / "pronta" / "perdida" / "mestra" when `spk` is "f"; "Obrigado" / "cansado" / "pronto" / "perdido" / "mestre" when `spk` is "m").',
+          '- 2nd-person agreement (controlled by `to` — CRITICAL): Whenever a line addresses "you" ("você") with an adjective or participle, inflect it to match the LISTENER (`to`), NOT the speaker! Example: when a male speaker (`spk:"m"`, e.g. Araragi) talks to a female listener (`to:"f"`, e.g. Mayoi), "No. Like I was saying, you\'re lost, aren\'t you?" MUST be translated as "Não. Como eu estava dizendo, você está perdida, não está?" (NEVER "perdido"!). Likewise, when a female speaker talks to a male listener (`to:"m"`), use masculine ("você está cansado", "você está perdido").',
+          '- If gender is genuinely unknowable from audio, cast, and context, set `spk`/`to` to "u" and prefer natural neutral PT-BR ("Agradeço", "Que alívio", "Não aguento mais") rather than defaulting blindly to masculine.',
+          '- Phonetic stutter localization (CRITICAL): Adapt stuttering to the initial letter or syllable of the translated PT-BR word (e.g. "B-But" -> "M-Mas", "W-What?!" -> "O-O quê?!", "S-Sorry" -> "D-Desculpa"). NEVER leave an English stutter letter on a Portuguese word (never "B-Mas" or "W-O quê").',
+          '- Context-faithful phrasal verbs & idioms: Disambiguate idioms using neighboring cues and storyContext (e.g. "taken in by this master" = "acolhido por esse/essa mestre/mestra" when referring to rescue/mentorship, NOT "enganado" unless the scene is about deception).',
           '- For elliptical echo questions that repeat a phrase from the previous line, keep the clipped/infinitive echo form instead of inventing a subject or conjugating into plural: e.g. after "I hope we can get along.", translate "Get along?" as "Se dar bem?" (NEVER "Vocês se dão bem?").',
-          '- Prefer natural spoken Brazilian Portuguese anime dialogue ("você", idiomatic phrasing) over stiff literal translations.',
         ]
       : [
+          '- Translate meaning, tone, wit, and character voice naturally — never stiff word-for-word calques or ungrammatical constructions.',
+          '- For every cue, resolve both speaker gender (`spk`: "f"/"m"/"u") and addressee gender (`to`: "f"/"m"/"u") from attached Japanese audio (when provided), cue speaker/speakerGender metadata, and storyContext.cast.',
+          '- Localize stuttering naturally into the target language rather than carrying over source-language stutter initials.',
           '- For elliptical echo questions repeating a word/phrase from the preceding line, preserve the elliptical echoing form instead of inventing an unstated subject.',
         ];
 
+  const audioGuidance = hasAudio
+    ? [
+        '- An original Japanese dialogue audio clip is attached for this batch; each cue includes clipStart/clipEnd offsets (in seconds relative to clip start) when available. Listen carefully to every voice across the dialogue to identify BOTH who is speaking (`spk`) AND who they are talking to (`to`), plus Japanese pronouns, sentence-final particles, and emotional tone.',
+      ]
+    : [];
+
   const systemInstruction = [
-    `You are an expert anime subtitle localizer translating captions into ${targetLangName}.`,
+    `You are a veteran anime subtitle translator (streaming/professional localization standard) adapting dialogue into ${targetLangName}.`,
     'Rules:',
-    '- Read previousContextSource, previousContext, nextContext, and neighboring cues BEFORE translating so pronouns, gender, formality, and clipped replies stay faithful to the scene.',
+    '- Read storyContext (synopsis and cast with genders), previousContextSource, previousContext, nextContext, and neighboring cues BEFORE translating so pronouns, gender, formality, phrasal verbs, wordplay, and clipped replies stay faithful to the scene.',
     '- Translate each cue strictly 1-to-1 by its sequential integer id (1..N).',
     '- NEVER merge, skip, reorder, or shift ids between adjacent lines.',
+    ...audioGuidance,
     ...ptBrGuidance,
     '- Preserve terminal punctuation (?, !, ..., —) faithfully when the original cue asks a question or trails off.',
     '- Keep lines concise and natural for on-screen subtitle reading speed.',
-    '- Keep character names and Japanese honorifics consistent with lockedGlossary and context.',
+    '- Keep character names and Japanese honorifics consistent with lockedGlossary, storyContext.cast, and context.',
     '- Preserve line breaks (\\n) when two speakers appear in one cue.',
     '- Return strictly valid JSON matching the schema.',
   ].join('\n');
 
-  const denseCues = params.items.map((it, pos) => ({
-    id: pos + 1,
-    text: it.text,
-  }));
+  const clipStartBase = params.audioClip?.startSeconds;
+  const clipDuration = params.audioClip?.durationSeconds;
+  const denseCues = params.items.map((it, pos) => {
+    const cueObj: Record<string, unknown> = {
+      id: pos + 1,
+      text: it.text,
+    };
+    if (it.speaker) cueObj.speaker = it.speaker;
+    if (it.speakerGender && it.speakerGender !== 'unknown') {
+      cueObj.speakerGender = it.speakerGender;
+    }
+    if (
+      typeof clipStartBase === 'number' &&
+      typeof clipDuration === 'number' &&
+      typeof it.startSeconds === 'number' &&
+      Number.isFinite(it.startSeconds)
+    ) {
+      const relStart = Math.round((it.startSeconds - clipStartBase) * 10) / 10;
+      const relEnd =
+        typeof it.endSeconds === 'number' && Number.isFinite(it.endSeconds)
+          ? Math.round((it.endSeconds - clipStartBase) * 10) / 10
+          : relStart + 2;
+      if (relEnd >= -0.5 && relStart <= clipDuration + 0.5) {
+        cueObj.clipStart = Math.max(0, relStart);
+        cueObj.clipEnd = Math.min(clipDuration, Math.max(0, relEnd));
+      }
+    }
+    return cueObj;
+  });
+
+  const compactStoryContext =
+    params.storyContext &&
+    (params.storyContext.synopsis ||
+      (params.storyContext.cast && params.storyContext.cast.length > 0))
+      ? {
+          synopsis: params.storyContext.synopsis || undefined,
+          cast:
+            params.storyContext.cast && params.storyContext.cast.length > 0
+              ? params.storyContext.cast.slice(0, 14).map((member) => ({
+                  name: member.name,
+                  gender: member.gender,
+                  role: member.role || undefined,
+                  aliases:
+                    member.aliases && member.aliases.length > 0
+                      ? member.aliases.slice(0, 3)
+                      : undefined,
+                }))
+              : undefined,
+        }
+      : undefined;
 
   const userPayload = JSON.stringify({
     animeTitle: params.animeTitle || undefined,
     sourceLang: params.sourceLang,
     targetLang: params.targetLang,
-    lockedGlossary: params.glossary.slice(0, 24),
+    storyContext: compactStoryContext,
+    audioClipWindow: params.audioClip
+      ? {
+          startSeconds: params.audioClip.startSeconds,
+          durationSeconds: params.audioClip.durationSeconds,
+        }
+      : undefined,
+    lockedGlossary: params.glossary.slice(0, 28),
     previousContextSource:
       params.previousContextSource && params.previousContextSource.length > 0
         ? params.previousContextSource
@@ -716,19 +841,48 @@ async function tryTranslateWithGeminiInteractions(params: {
   previousContextSource?: readonly string[];
   nextContext?: readonly string[];
   glossary: readonly string[];
+  storyContext?: SubtitleStoryContext;
+  audioClip?: ExtractedDriveAudioClip | null;
 }): Promise<Map<number, string> | null> {
   const ai = getOptionalGeminiClient();
   if (!ai) return null;
 
-  const { systemInstruction, input } = buildGeminiSubtitleTranslationPrompt(params);
+  const { systemInstruction, input } = buildGeminiSubtitleTranslationPrompt({
+    ...params,
+    audioClip: params.audioClip
+      ? {
+          startSeconds: params.audioClip.startSeconds,
+          durationSeconds: params.audioClip.durationSeconds,
+        }
+      : null,
+  });
+
+  const multimodalInput = params.audioClip
+    ? [
+        {
+          type: 'audio' as const,
+          mime_type: params.audioClip.mimeType,
+          data: params.audioClip.base64,
+        },
+        {
+          type: 'text' as const,
+          text: input,
+        },
+      ]
+    : input;
+
+  const mapCompactGenderCode = (code: unknown): SubtitleSpeakerGender | undefined => {
+    if (code === 'f') return 'female';
+    if (code === 'm') return 'male';
+    return undefined;
+  };
 
   try {
     const interaction = await resolveWithTimeout(
       ai.interactions.create({
-        model: 'gemini-helium',
-        input,
+        model: GEMINI_SUBTITLE_MODEL,
+        input: multimodalInput,
         system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'minimal' },
         store: false,
         response_format: {
           type: 'text',
@@ -742,9 +896,11 @@ async function tryTranslateWithGeminiInteractions(params: {
                   type: 'object',
                   properties: {
                     id: { type: 'integer' },
+                    spk: { type: 'string', enum: ['f', 'm', 'u'] },
+                    to: { type: 'string', enum: ['f', 'm', 'u'] },
                     text: { type: 'string' },
                   },
-                  required: ['id', 'text'],
+                  required: ['id', 'spk', 'to', 'text'],
                 },
               },
             },
@@ -752,13 +908,13 @@ async function tryTranslateWithGeminiInteractions(params: {
           },
         },
       }),
-      GEMINI_TRANSLATE_TIMEOUT_MS
+      params.audioClip ? GEMINI_AUDIO_TRANSLATE_TIMEOUT_MS : GEMINI_TRANSLATE_TIMEOUT_MS
     );
 
     const rawText = interaction?.output_text?.trim();
     if (!rawText) return null;
     const parsed = JSON.parse(rawText) as {
-      translations?: Array<{ id?: number; text?: string }>;
+      translations?: Array<{ id?: number; spk?: string; to?: string; text?: string }>;
     };
     const rows = Array.isArray(parsed.translations) ? parsed.translations : [];
     if (rows.length === 0) return null;
@@ -783,9 +939,28 @@ async function tryTranslateWithGeminiInteractions(params: {
       }
       seenIds.add(localId);
       const sourceItem = params.items[localId - 1];
-      const cleaned = preserveQuestionPunctuation(
-        sourceItem.text,
-        polishAnimeSubtitleTranslation(row.text.trim().slice(0, 600), params.targetLang),
+      const effectiveSpeakerGender =
+        sourceItem.speakerGender && sourceItem.speakerGender !== 'unknown'
+          ? sourceItem.speakerGender
+          : mapCompactGenderCode(row.spk);
+      const effectiveAddresseeGender = mapCompactGenderCode(row.to);
+
+      const speakerGuarded = applyKnownSpeakerGenderInflection(
+        repairMismatchedStutterInTranslation(
+          sourceItem.text,
+          preserveQuestionPunctuation(
+            sourceItem.text,
+            polishAnimeSubtitleTranslation(row.text.trim().slice(0, 600), params.targetLang),
+            params.targetLang
+          ),
+          params.targetLang
+        ),
+        effectiveSpeakerGender,
+        params.targetLang
+      );
+      const cleaned = applyKnownAddresseeGenderInflection(
+        speakerGuarded,
+        effectiveAddresseeGender,
         params.targetLang
       );
       if (!isPlausibleSubtitleTranslation(sourceItem.text, cleaned, params.targetLang)) {
@@ -863,8 +1038,14 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
       previousContext?: unknown;
       previousContextSource?: unknown;
       nextContext?: unknown;
+      storyContext?: unknown;
+      audioAssist?: unknown;
       cues?: unknown;
     };
+
+    if (body.audioAssist !== undefined) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
 
     const targetLang =
       typeof body.targetLang === 'string' &&
@@ -883,6 +1064,54 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
       return;
     }
 
+    // Sanitize optional Stage 2 storyContext (synopsis + cast gender roster)
+    let storyContext: SubtitleStoryContext | undefined;
+    const rawStory = asPlainObject(body.storyContext);
+    if (rawStory) {
+      const synopsis =
+        typeof rawStory.synopsis === 'string'
+          ? rawStory.synopsis.replace(/\s+/g, ' ').trim().slice(0, 600)
+          : undefined;
+      const cast: SubtitleCastMember[] = [];
+      if (Array.isArray(rawStory.cast)) {
+        for (const rawMember of rawStory.cast.slice(0, 16)) {
+          const memberObj = asPlainObject(rawMember);
+          if (!memberObj || typeof memberObj.name !== 'string') continue;
+          const name = memberObj.name.replace(/\s+/g, ' ').trim().slice(0, 64);
+          if (name.length < 2) continue;
+          const rawGender =
+            typeof memberObj.gender === 'string' ? memberObj.gender.trim().toLowerCase() : 'unknown';
+          const gender: SubtitleSpeakerGender = VALID_SPEAKER_GENDERS.has(
+            rawGender as SubtitleSpeakerGender
+          )
+            ? (rawGender as SubtitleSpeakerGender)
+            : 'unknown';
+          const rawRole =
+            typeof memberObj.role === 'string' ? memberObj.role.trim().toLowerCase() : '';
+          const role: SubtitleCastMember['role'] =
+            rawRole === 'main' ? 'main' : rawRole === 'supporting' ? 'supporting' : undefined;
+          const aliases = Array.isArray(memberObj.aliases)
+            ? memberObj.aliases
+                .filter((a): a is string => typeof a === 'string' && a.trim().length >= 2)
+                .slice(0, 4)
+                .map((a) => a.trim().slice(0, 48))
+            : undefined;
+          cast.push({
+            name,
+            gender,
+            ...(role ? { role } : {}),
+            ...(aliases && aliases.length > 0 ? { aliases } : {}),
+          });
+        }
+      }
+      if (synopsis || cast.length > 0) {
+        storyContext = {
+          ...(synopsis ? { synopsis } : {}),
+          ...(cast.length > 0 ? { cast } : {}),
+        };
+      }
+    }
+
     const sanitizedCues: SubtitleTranslationBatchItem[] = [];
     for (const raw of body.cues) {
       if (
@@ -895,15 +1124,43 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
       ) {
         continue;
       }
-      const text = (raw as { text: string }).text.trim().slice(0, 500);
+      const rawObj = raw as Record<string, unknown>;
+      const text = String(rawObj.text).trim().slice(0, 500);
       if (!text) continue;
-      const startSeconds = Number((raw as { startSeconds?: unknown }).startSeconds);
-      const endSeconds = Number((raw as { endSeconds?: unknown }).endSeconds);
+      const startSeconds = Number(rawObj.startSeconds);
+      const endSeconds = Number(rawObj.endSeconds);
+      const speaker =
+        typeof rawObj.speaker === 'string' && rawObj.speaker.trim()
+          ? rawObj.speaker.replace(/\s+/g, ' ').trim().slice(0, 48)
+          : undefined;
+      const rawSpeakerGender =
+        typeof rawObj.speakerGender === 'string'
+          ? rawObj.speakerGender.trim().toLowerCase()
+          : '';
+      let speakerGender: SubtitleSpeakerGender | undefined = VALID_SPEAKER_GENDERS.has(
+        rawSpeakerGender as SubtitleSpeakerGender
+      )
+        ? (rawSpeakerGender as SubtitleSpeakerGender)
+        : undefined;
+      if (
+        speaker &&
+        (!speakerGender || speakerGender === 'unknown') &&
+        storyContext?.cast &&
+        storyContext.cast.length > 0
+      ) {
+        const resolvedGender = resolveSpeakerGenderFromCast(speaker, storyContext.cast);
+        if (resolvedGender !== 'unknown') {
+          speakerGender = resolvedGender;
+        }
+      }
+
       sanitizedCues.push({
-        index: (raw as { index: number }).index,
+        index: rawObj.index as number,
         text,
         startSeconds: Number.isFinite(startSeconds) ? startSeconds : undefined,
         endSeconds: Number.isFinite(endSeconds) ? endSeconds : undefined,
+        ...(speaker ? { speaker } : {}),
+        ...(speakerGender && speakerGender !== 'unknown' ? { speakerGender } : {}),
       });
     }
 
@@ -920,19 +1177,19 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
     const glossary = Array.isArray(body.glossary)
       ? body.glossary
           .filter((x): x is string => typeof x === 'string' && x.trim().length >= 2)
-          .slice(0, 40)
-          .map((x) => x.trim().slice(0, 40))
+          .slice(0, 48)
+          .map((x) => x.trim().slice(0, 48))
       : [];
     const previousContext = Array.isArray(body.previousContext)
       ? body.previousContext
           .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-          .slice(0, 6)
+          .slice(0, 8)
           .map((x) => x.trim().slice(0, 240))
       : [];
     const previousContextSource = Array.isArray(body.previousContextSource)
       ? body.previousContextSource
           .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-          .slice(0, 6)
+          .slice(0, 8)
           .map((x) => x.trim().slice(0, 240))
       : previousContext;
     const nextContext = Array.isArray(body.nextContext)
@@ -942,7 +1199,25 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
           .map((x) => x.trim().slice(0, 240))
       : [];
 
-    // Tier 0: Server-side LRU Translation Memory lookup (mode + context scoped)
+    // Sanitize optional Stage 3 audioAssist (strictly validated against server-side Drive tickets)
+    const rawAudioAssist = asPlainObject(body.audioAssist);
+    const audioAssistTicket =
+      rawAudioAssist && typeof rawAudioAssist.driveTicket === 'string'
+        ? rawAudioAssist.driveTicket.trim()
+        : '';
+    const rawAudioStreamIdx =
+      rawAudioAssist &&
+      rawAudioAssist.audioStreamIndex !== undefined &&
+      rawAudioAssist.audioStreamIndex !== null
+        ? Number.parseInt(String(rawAudioAssist.audioStreamIndex), 10)
+        : NaN;
+    const audioAssistStreamIndex =
+      Number.isInteger(rawAudioStreamIdx) && rawAudioStreamIdx >= 0 && rawAudioStreamIdx <= 64
+        ? rawAudioStreamIdx
+        : null;
+    const wantsAudioAssist = Boolean(mode === 'smart' && audioAssistTicket);
+
+    // Tier 0: Server-side LRU Translation Memory lookup (mode + speaker + context scoped)
     const finalMap = new Map<number, string>();
     const uncached: SubtitleTranslationBatchItem[] = [];
     const tmKeyByIndex = new Map<number, string>();
@@ -961,6 +1236,9 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
         mode,
         cueText: cue.text,
         previousSourceText: prevCueSource,
+        speaker: cue.speaker,
+        speakerGender: cue.speakerGender,
+        audioAssisted: wantsAudioAssist,
       });
       if (tmKey) {
         tmKeyByIndex.set(cue.index, tmKey);
@@ -978,21 +1256,57 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
     if (uncached.length > 0) {
       let resolved: Map<number, string> | null = null;
 
-      // Optional Tier 3: Gemini Helium if user enabled 'smart' mode & quota is healthy
+      // Optional Tier 3: Gemini Helium (with optional Stage 3 multimodal Japanese audio clip)
       if (mode === 'smart') {
-        const geminiResult = await tryTranslateWithGeminiInteractions({
-          items: uncached,
-          sourceLang,
-          targetLang,
-          animeTitle,
-          previousContext,
-          previousContextSource,
-          nextContext,
-          glossary,
-        });
-        if (geminiResult && geminiResult.size > 0) {
-          resolved = geminiResult;
-          engine = 'gemini-ai';
+        let audioClip: ExtractedDriveAudioClip | null = null;
+        if (wantsAudioAssist && getOptionalGeminiClient()) {
+          const audioWindow = computeBatchAudioWindow(uncached);
+          if (audioWindow) {
+            audioClip = await extractDriveAudioClipForTranslation({
+              ticket: audioAssistTicket,
+              startSeconds: audioWindow.startSeconds,
+              durationSeconds: audioWindow.durationSeconds,
+              audioStreamIndex: audioAssistStreamIndex,
+            });
+          }
+        }
+
+        if (audioClip) {
+          const audioGeminiResult = await tryTranslateWithGeminiInteractions({
+            items: uncached,
+            sourceLang,
+            targetLang,
+            animeTitle,
+            previousContext,
+            previousContextSource,
+            nextContext,
+            glossary,
+            storyContext,
+            audioClip,
+          });
+          if (audioGeminiResult && audioGeminiResult.size > 0) {
+            resolved = audioGeminiResult;
+            engine = 'gemini-audio';
+          }
+        }
+
+        // Seamless text-only Gemini fallback if audio clip unavailable or multimodal attempt returned null
+        if (!resolved && getOptionalGeminiClient()) {
+          const geminiResult = await tryTranslateWithGeminiInteractions({
+            items: uncached,
+            sourceLang,
+            targetLang,
+            animeTitle,
+            previousContext,
+            previousContextSource,
+            nextContext,
+            glossary,
+            storyContext,
+          });
+          if (geminiResult && geminiResult.size > 0) {
+            resolved = geminiResult;
+            engine = 'gemini-ai';
+          }
         }
       }
 
@@ -1043,7 +1357,10 @@ export function registerSubtitleTranslateRoutes(app: Express): void {
             translatedText.length <= 400 &&
             isPlausibleSubtitleTranslation(sourceText, translatedText, targetLang)
           ) {
-            setTm(tmKey, translatedText);
+            // Only cache audio-scoped TM keys if audio-assisted Gemini actually produced them
+            if (!wantsAudioAssist || engine === 'gemini-audio') {
+              setTm(tmKey, translatedText);
+            }
           }
         }
       }

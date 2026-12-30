@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
@@ -13,6 +13,7 @@ import { useI18n } from '@/src/hooks/useI18n';
 import { APPLE_EASE } from '@/src/lib/motion';
 import type { CinemaChapter } from '@/src/lib/cinema-pro';
 import { formatVideoTime } from '@/src/lib/player-utils';
+import { getVisibleFocusableElements } from '@/src/lib/focus-trap';
 import { cn } from '@/src/lib/utils';
 
 interface CinemaChaptersMenuProps {
@@ -28,7 +29,7 @@ interface CinemaChaptersMenuProps {
   prefersReducedMotion: boolean;
 }
 
-export function CinemaChaptersMenu({
+export const CinemaChaptersMenu = memo(function CinemaChaptersMenu({
   open,
   onClose,
   chapters,
@@ -46,6 +47,23 @@ export function CinemaChaptersMenu({
 
   const [addingBookmark, setAddingBookmark] = useState(false);
   const [bookmarkTitle, setBookmarkTitle] = useState('');
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      const container = popoverRef.current;
+      if (!container) return;
+      const activeBtn = container.querySelector<HTMLElement>('[aria-current="true"]');
+      if (activeBtn) {
+        activeBtn.focus({ preventScroll: true });
+        return;
+      }
+      const focusables = getVisibleFocusableElements(container);
+      focusables[0]?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
 
   const copy = isPt
     ? {
@@ -127,6 +145,7 @@ export function CinemaChaptersMenu({
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={popoverRef}
           role="dialog"
           aria-label={copy.title}
           data-cinema-control="true"
@@ -230,7 +249,7 @@ export function CinemaChaptersMenu({
                 <button
                   type="submit"
                   data-testid="cinema-bookmark-save-button"
-                  className="h-7 rounded-lg bg-[#0A84FF] px-3 text-[11.5px] font-semibold text-white hover:bg-[#0A84FF]/90 cursor-pointer"
+                  className="h-7 rounded-lg bg-[#0070E0] px-3 text-[11.5px] font-semibold text-white hover:bg-[#005EC4] cursor-pointer"
                 >
                   {copy.save}
                 </button>
@@ -288,7 +307,7 @@ export function CinemaChaptersMenu({
                     key={chapter.id}
                     className={cn(
                       'group relative flex items-center gap-1 rounded-xl transition-colors',
-                      isActive ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10'
+                      isActive ? 'bg-[#0070E0] text-white' : 'hover:bg-white/10'
                     )}
                   >
                     <button
@@ -386,11 +405,11 @@ export function CinemaChaptersMenu({
           </div>
 
           {/* Subtle desktop keyboard hint */}
-          <div className="hidden sm:block border-t border-white/10 px-3.5 py-2 text-center text-[11px] text-white/45">
+          <div className="hidden sm:block border-t border-white/10 px-3.5 py-2 text-center text-[11px] text-white/65">
             {copy.shortcutHint}
           </div>
         </motion.div>
       )}
     </AnimatePresence>
   );
-}
+});

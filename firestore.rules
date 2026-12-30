@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidHandle(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 32 && handle.matches('^[a-z0-9_]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -23,10 +27,14 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedOwner(userId) {
+    function isVerifiedSignedIn() {
       return isSignedIn()
-        && request.auth.uid == userId
         && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedSignedIn()
+        && request.auth.uid == userId;
     }
 
     function isValidUserWorkspace(data) {
@@ -77,6 +85,224 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCommunityProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'handle',
+          'displayName',
+          'bio',
+          'avatarUrl',
+          'accentPreset',
+          'favoriteAnimeTitles',
+          'animeCount',
+          'gamesCount',
+          'episodesWatched',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'handle',
+          'displayName',
+          'bio',
+          'avatarUrl',
+          'accentPreset',
+          'favoriteAnimeTitles',
+          'animeCount',
+          'gamesCount',
+          'episodesWatched',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidHandle(data.handle)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.bio is string
+        && data.bio.size() <= 240
+        && data.avatarUrl is string
+        && data.avatarUrl.size() <= 1200
+        && data.accentPreset is string
+        && data.accentPreset.size() <= 24
+        && data.favoriteAnimeTitles is list
+        && data.favoriteAnimeTitles.size() <= 6
+        && (data.favoriteAnimeTitles.size() == 0 || (data.favoriteAnimeTitles[0] is string && data.favoriteAnimeTitles[0].size() <= 160))
+        && data.animeCount is int
+        && data.animeCount >= 0
+        && data.animeCount <= 50000
+        && data.gamesCount is int
+        && data.gamesCount >= 0
+        && data.gamesCount <= 50000
+        && data.episodesWatched is int
+        && data.episodesWatched >= 0
+        && data.episodesWatched <= 500000
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnimeReview(data) {
+      return data.keys().hasAll([
+          'animeKey',
+          'animeTitle',
+          'animeCoverUrl',
+          'authorUid',
+          'authorHandle',
+          'authorName',
+          'authorAvatarUrl',
+          'rating',
+          'body',
+          'spoiler',
+          'episodeNumber',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'animeKey',
+          'animeTitle',
+          'animeCoverUrl',
+          'authorUid',
+          'authorHandle',
+          'authorName',
+          'authorAvatarUrl',
+          'rating',
+          'body',
+          'spoiler',
+          'episodeNumber',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.animeKey is string
+        && data.animeKey.size() >= 1
+        && data.animeKey.size() <= 80
+        && data.animeTitle is string
+        && data.animeTitle.size() >= 1
+        && data.animeTitle.size() <= 160
+        && data.animeCoverUrl is string
+        && data.animeCoverUrl.size() <= 1200
+        && data.authorUid is string
+        && data.authorUid.size() >= 1
+        && data.authorUid.size() <= 128
+        && data.authorUid == request.auth.uid
+        && isValidHandle(data.authorHandle)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 60
+        && data.authorAvatarUrl is string
+        && data.authorAvatarUrl.size() <= 1200
+        && data.rating is int
+        && data.rating >= 0
+        && data.rating <= 10
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 1500
+        && data.spoiler is bool
+        && data.episodeNumber is int
+        && data.episodeNumber >= 0
+        && data.episodeNumber <= 5000
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnimeGift(data) {
+      return data.keys().hasAll([
+          'animeKey',
+          'animeTitle',
+          'animeCoverUrl',
+          'malId',
+          'driveFolderId',
+          'driveFolderName',
+          'driveKind',
+          'driveMimeType',
+          'episodeCount',
+          'personalNote',
+          'senderUid',
+          'senderHandle',
+          'senderName',
+          'recipientUid',
+          'recipientHandle',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'animeKey',
+          'animeTitle',
+          'animeCoverUrl',
+          'malId',
+          'driveFolderId',
+          'driveFolderName',
+          'driveKind',
+          'driveMimeType',
+          'episodeCount',
+          'personalNote',
+          'senderUid',
+          'senderHandle',
+          'senderName',
+          'recipientUid',
+          'recipientHandle',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.animeKey is string
+        && data.animeKey.size() >= 1
+        && data.animeKey.size() <= 80
+        && data.animeTitle is string
+        && data.animeTitle.size() >= 1
+        && data.animeTitle.size() <= 160
+        && data.animeCoverUrl is string
+        && data.animeCoverUrl.size() <= 1200
+        && data.malId is int
+        && data.malId >= 0
+        && data.malId <= 10000000
+        && data.driveFolderId is string
+        && data.driveFolderId.size() >= 1
+        && data.driveFolderId.size() <= 160
+        && data.driveFolderName is string
+        && data.driveFolderName.size() >= 1
+        && data.driveFolderName.size() <= 200
+        && data.driveKind is string
+        && data.driveKind in ['folder', 'video']
+        && data.driveMimeType is string
+        && data.driveMimeType.size() <= 120
+        && data.episodeCount is int
+        && data.episodeCount >= 0
+        && data.episodeCount <= 5000
+        && data.personalNote is string
+        && data.personalNote.size() <= 320
+        && data.senderUid is string
+        && data.senderUid.size() >= 1
+        && data.senderUid.size() <= 128
+        && isValidHandle(data.senderHandle)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && data.recipientUid is string
+        && data.recipientUid.size() >= 1
+        && data.recipientUid.size() <= 128
+        && isValidHandle(data.recipientHandle)
+        && data.status is string
+        && data.status in ['pending', 'opened', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGiftTransition(prevStatus, nextStatus) {
+      return (prevStatus == 'pending' && nextStatus in ['opened', 'accepted', 'declined'])
+        || (prevStatus == 'opened' && nextStatus in ['accepted', 'declined']);
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
       allow list: if false;
@@ -106,6 +332,128 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    match /communityProfiles/{userId} {
+      allow get: if isValidId(userId)
+        && (isVerifiedOwner(userId) || (isSignedIn() && existing().isPublic == true));
+
+      allow list: if isSignedIn() && existing().isPublic == true;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidCommunityProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidCommunityProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'handle',
+          'displayName',
+          'bio',
+          'avatarUrl',
+          'accentPreset',
+          'favoriteAnimeTitles',
+          'animeCount',
+          'gamesCount',
+          'episodesWatched',
+          'isPublic',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    match /animeReviews/{reviewId} {
+      allow get: if isValidId(reviewId)
+        && isSignedIn()
+        && (existing().isPublic == true || existing().authorUid == request.auth.uid);
+
+      allow list: if isSignedIn() && existing().isPublic == true;
+
+      allow create: if isValidId(reviewId)
+        && isVerifiedSignedIn()
+        && isValidAnimeReview(incoming())
+        && incoming().isPublic == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/communityProfiles/$(request.auth.uid));
+
+      allow update: if isValidId(reviewId)
+        && isVerifiedSignedIn()
+        && isValidAnimeReview(incoming())
+        && existing().authorUid == request.auth.uid
+        && incoming().authorUid == existing().authorUid
+        && incoming().animeKey == existing().animeKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rating',
+          'body',
+          'spoiler',
+          'episodeNumber',
+          'authorHandle',
+          'authorName',
+          'authorAvatarUrl',
+          'isPublic',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(reviewId)
+        && isVerifiedSignedIn()
+        && existing().authorUid == request.auth.uid;
+    }
+
+    match /animeGifts/{giftId} {
+      allow get: if isValidId(giftId)
+        && isVerifiedSignedIn()
+        && (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
+
+      allow list: if isVerifiedSignedIn()
+        && (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
+
+      allow create: if isValidId(giftId)
+        && isVerifiedSignedIn()
+        && isValidAnimeGift(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().recipientUid != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/communityProfiles/$(incoming().recipientUid));
+
+      allow update: if isValidId(giftId)
+        && isVerifiedSignedIn()
+        && isValidAnimeGift(incoming())
+        && existing().status != 'accepted'
+        && existing().status != 'declined'
+        && incoming().senderUid == existing().senderUid
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().animeKey == existing().animeKey
+        && incoming().driveFolderId == existing().driveFolderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Recipient opens, accepts, or declines gift
+          (existing().recipientUid == request.auth.uid
+            && isValidGiftTransition(existing().status, incoming().status)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action: Sender edits personal note while still pending
+          (existing().senderUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['personalNote', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(giftId)
+        && isVerifiedSignedIn()
+        && (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
     }
   }
 }

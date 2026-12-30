@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_PLAYER_PREFERENCES,
+  SUBTITLE_COLOR_HEX_MAP,
+  SUBTITLE_FONT_CSS_MAP,
   clearEpisodeResume,
   computeResumablePosition,
   convertSrtToWebVtt,
@@ -9,6 +11,7 @@ import {
   loadEpisodeResume,
   loadEpisodeSubtitleOffset,
   loadPlayerPreferences,
+  resolveSubtitlePreviewStyle,
   saveEpisodeResume,
   saveEpisodeSubtitleOffset,
   savePlayerPreferences,
@@ -30,6 +33,7 @@ function createMemoryStorage(): StorageLike {
 test('player preferences persist and sanitize invalid fields cleanly', () => {
   const store = createMemoryStorage();
   assert.deepEqual(loadPlayerPreferences(store), DEFAULT_PLAYER_PREFERENCES);
+  assert.equal(DEFAULT_PLAYER_PREFERENCES.audioAssistedSubtitleTranslation, false);
 
   const saved = savePlayerPreferences(
     {
@@ -43,6 +47,7 @@ test('player preferences persist and sanitize invalid fields cleanly', () => {
       subtitleFontFamily: 'rounded',
       subtitleColor: 'yellow',
       subtitleBottomPosition: 'high',
+      audioAssistedSubtitleTranslation: true,
     },
     store
   );
@@ -56,6 +61,7 @@ test('player preferences persist and sanitize invalid fields cleanly', () => {
   assert.equal(saved.subtitleFontFamily, 'rounded');
   assert.equal(saved.subtitleColor, 'yellow');
   assert.equal(saved.subtitleBottomPosition, 'high');
+  assert.equal(saved.audioAssistedSubtitleTranslation, true);
 
   const reloaded = loadPlayerPreferences(store);
   assert.deepEqual(reloaded, saved);
@@ -148,3 +154,90 @@ test('per-episode subtitle sync offsets persist, round cleanly, and clear at zer
   saveEpisodeSubtitleOffset('drive:ep02', 0, store, 3000);
   assert.equal(loadEpisodeSubtitleOffset('drive:ep02', store), 0);
 });
+
+test('resolveSubtitlePreviewStyle maps all subtitle sizes, positions, visual styles, fonts, and colors', () => {
+  const defaults = resolveSubtitlePreviewStyle(DEFAULT_PLAYER_PREFERENCES);
+  assert.deepEqual(defaults, {
+    fontSizeClass: 'text-[17px]',
+    positionClass: 'bottom-7',
+    boxClass: 'px-2 py-0.5',
+    textShadow: '0 2px 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.9)',
+    fontFamily: SUBTITLE_FONT_CSS_MAP.system,
+    color: SUBTITLE_COLOR_HEX_MAP.white,
+  });
+
+  const highContrastLarge = resolveSubtitlePreviewStyle({
+    subtitleSize: 'large',
+    subtitleBottomPosition: 'high',
+    subtitleStyle: 'high-contrast',
+    subtitleFontFamily: 'cinema',
+    subtitleColor: 'yellow',
+  });
+  assert.equal(highContrastLarge.fontSizeClass, 'text-[21px]');
+  assert.equal(highContrastLarge.positionClass, 'bottom-12');
+  assert.equal(highContrastLarge.boxClass, 'bg-black/90 px-3.5 py-1 rounded-[8px]');
+  assert.equal(highContrastLarge.textShadow, '0 1px 2px rgba(0,0,0,0.7)');
+  assert.equal(highContrastLarge.fontFamily, SUBTITLE_FONT_CSS_MAP.cinema);
+  assert.equal(highContrastLarge.color, SUBTITLE_COLOR_HEX_MAP.yellow);
+
+  const glassSmall = resolveSubtitlePreviewStyle({
+    subtitleSize: 'small',
+    subtitleBottomPosition: 'low',
+    subtitleStyle: 'glass',
+    subtitleFontFamily: 'mono',
+    subtitleColor: 'ice',
+  });
+  assert.equal(glassSmall.fontSizeClass, 'text-[14px]');
+  assert.equal(glassSmall.positionClass, 'bottom-3');
+  assert.equal(
+    glassSmall.boxClass,
+    'bg-black/55 backdrop-blur-md px-3.5 py-1 rounded-[10px] border border-white/15'
+  );
+  assert.equal(glassSmall.fontFamily, SUBTITLE_FONT_CSS_MAP.mono);
+  assert.equal(glassSmall.color, SUBTITLE_COLOR_HEX_MAP.ice);
+
+  const outlineXLarge = resolveSubtitlePreviewStyle({
+    subtitleSize: 'xlarge',
+    subtitleBottomPosition: 'normal',
+    subtitleStyle: 'outline',
+    subtitleFontFamily: 'serif',
+    subtitleColor: 'white',
+  });
+  assert.equal(outlineXLarge.fontSizeClass, 'text-[25px]');
+  assert.equal(outlineXLarge.positionClass, 'bottom-7');
+  assert.equal(outlineXLarge.boxClass, 'px-2 py-0.5');
+  assert.equal(
+    outlineXLarge.textShadow,
+    '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)'
+  );
+  assert.equal(outlineXLarge.fontFamily, SUBTITLE_FONT_CSS_MAP.serif);
+});
+
+test('episode resume and subtitle offset storage recover from QuotaExceededError by evicting oldest entries', () => {
+  const data = new Map<string, string>();
+  const tightStore: StorageLike = {
+    getItem(key) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    setItem(key, value) {
+      // Allow up to ~480 bytes per key so 12 entries overflow while trimmed halves succeed
+      if (value.length > 480) {
+        throw new Error('QuotaExceededError');
+      }
+      data.set(key, value);
+    },
+  };
+
+  for (let i = 1; i <= 12; i += 1) {
+    saveEpisodeResume(`drive:ep${i}`, 120 + i, 1440, tightStore, i * 1000);
+    saveEpisodeSubtitleOffset(`drive:ep${i}`, 0.5, tightStore, i * 1000);
+  }
+
+  // Newest episode progress & subtitle offset must survive quota eviction
+  assert.equal(loadEpisodeResume('drive:ep12', tightStore), 132);
+  assert.equal(loadEpisodeSubtitleOffset('drive:ep12', tightStore), 0.5);
+  // Oldest entries were evicted to make room
+  assert.equal(loadEpisodeResume('drive:ep1', tightStore), 0);
+});
+
+

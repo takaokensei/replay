@@ -59,16 +59,10 @@ export default defineConfig(() => {
                 test: /[\\/]node_modules[\\/](?:motion|framer-motion)[\\/]/,
                 priority: 25,
               },
-              {
-                name: 'vendor-radix',
-                test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
-                priority: 20,
-              },
-              {
-                name: 'vendor-charts',
-                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+|victory-vendor)[\\/]/,
-                priority: 15,
-              },
+              // Note: Do NOT force `@radix-ui/*` into a non-recursive manual chunk —
+              // its transitive deps (react-remove-scroll, @floating-ui/*, aria-hidden)
+              // land in `dialog` / `index`, creating circular ESM chunks that crash at
+              // runtime (`Cannot read properties of undefined (reading 'displayName')`).
               {
                 name: 'vendor-media',
                 test: /[\\/]node_modules[\\/]mp4-muxer[\\/]/,
@@ -87,7 +81,6 @@ export default defineConfig(() => {
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
         'motion/react',
-        'recharts',
         'mp4-muxer',
         '@firebase/app',
         '@firebase/auth',

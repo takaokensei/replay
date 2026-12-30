@@ -8,6 +8,7 @@ import {
   isLibraryScopeCurrent,
   isNetworkOrOfflineError,
   markPgMutationRetry,
+  remapPgTempIdInQueue,
   removePgMutation,
   sanitizePgQueuePayload,
   type PgQueuedMutation,
@@ -296,4 +297,80 @@ test('isLibraryScopeCurrent rejects stale async commits after profile or user sw
     ),
     false
   );
+});
+
+test('enqueuePgMutation folds favorites-sync patches targeting unsynced tempIds into pending creates', () => {
+  const q1 = enqueuePgMutation([], {
+    id: 'c1',
+    kind: 'create',
+    tempId: -500,
+    createInput: { ...SAMPLE_INPUT, isFavorite: false },
+    queuedAt: '2026-12-22T10:00:00.000Z',
+    retries: 0,
+  });
+
+  const q2 = enqueuePgMutation(q1, {
+    id: 'f1',
+    kind: 'favorites-sync',
+    favoritePatches: [
+      { id: -500, isFavorite: true },
+      { id: 42, isFavorite: true },
+    ],
+    queuedAt: '2026-12-22T10:01:00.000Z',
+    retries: 0,
+  });
+
+  assert.equal(q2.length, 2);
+  assert.equal(q2[0].createInput?.isFavorite, true);
+  assert.deepEqual(q2[1].favoritePatches, [{ id: 42, isFavorite: true }]);
+
+  // When every patch targets an unsynced create, no orphan favorites-sync entry is queued
+  const q3 = enqueuePgMutation(q1, {
+    id: 'f2',
+    kind: 'favorites-sync',
+    favoritePatches: [{ id: -500, isFavorite: true }],
+    queuedAt: '2026-12-22T10:02:00.000Z',
+    retries: 0,
+  });
+  assert.equal(q3.length, 1);
+  assert.equal(q3[0].kind, 'create');
+  assert.equal(q3[0].createInput?.isFavorite, true);
+});
+
+test('remapPgTempIdInQueue rewrites queued update, delete, and favorites-sync entries to server ID', () => {
+  const queue: PgQueuedMutation[] = [
+    {
+      id: 'u1',
+      kind: 'update',
+      gameId: -700,
+      updatePatch: { hoursPlayed: 15 },
+      queuedAt: '2026-12-22T10:00:00.000Z',
+      retries: 0,
+    },
+    {
+      id: 'f1',
+      kind: 'favorites-sync',
+      favoritePatches: [
+        { id: -700, isFavorite: true },
+        { id: 9, isFavorite: false },
+      ],
+      queuedAt: '2026-12-22T10:01:00.000Z',
+      retries: 0,
+    },
+    {
+      id: 'd1',
+      kind: 'delete',
+      gameId: -700,
+      queuedAt: '2026-12-22T10:02:00.000Z',
+      retries: 0,
+    },
+  ];
+
+  const remapped = remapPgTempIdInQueue(queue, -700, 901);
+  assert.equal(remapped[0].gameId, 901);
+  assert.deepEqual(remapped[1].favoritePatches, [
+    { id: 901, isFavorite: true },
+    { id: 9, isFavorite: false },
+  ]);
+  assert.equal(remapped[2].gameId, 901);
 });

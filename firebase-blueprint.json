@@ -66,6 +66,322 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommunityProfile": {
+      "title": "CommunityProfile",
+      "description": "Opt-in public REPLAY Community profile (strictly PII-free: no email, phone, or private account data). Visible to other signed-in Community members only while isPublic is true.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "handle": {
+          "type": "string",
+          "description": "Unique lowercase public handle without leading @.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown in profiles, reviews, and gifts.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short personal bio about anime and gaming tastes.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar image URL (empty string if none).",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "accentPreset": {
+          "type": "string",
+          "description": "Neutral monochrome surface identifier for the member card.",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "favoriteAnimeTitles": {
+          "type": "array",
+          "description": "Up to 6 favorite anime titles highlighted on the public profile."
+        },
+        "animeCount": {
+          "type": "integer",
+          "description": "Total anime tracked in the member's library."
+        },
+        "gamesCount": {
+          "type": "integer",
+          "description": "Total games tracked in the member's library."
+        },
+        "episodesWatched": {
+          "type": "integer",
+          "description": "Total anime episodes watched."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "True while the user explicitly opted into REPLAY Community mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the community profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "handle",
+        "displayName",
+        "bio",
+        "avatarUrl",
+        "accentPreset",
+        "favoriteAnimeTitles",
+        "animeCount",
+        "gamesCount",
+        "episodesWatched",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnimeReview": {
+      "title": "AnimeReview",
+      "description": "Opt-in community review or episode comment attached to an anime entry.",
+      "type": "object",
+      "properties": {
+        "animeKey": {
+          "type": "string",
+          "description": "Normalized anime identifier (e.g. mal-52991 or slug).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "animeTitle": {
+          "type": "string",
+          "description": "Display title of the reviewed anime.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "animeCoverUrl": {
+          "type": "string",
+          "description": "Optional anime cover artwork URL.",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the review author.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authorHandle": {
+          "type": "string",
+          "description": "Public handle snapshot of the author.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name snapshot of the author.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "description": "Optional avatar URL snapshot of the author.",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Optional 1-10 MAL-style score (0 means comment without score)."
+        },
+        "body": {
+          "type": "string",
+          "description": "Review or episode comment text.",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "spoiler": {
+          "type": "boolean",
+          "description": "Whether the review contains spoilers and should be blurred until revealed."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "Optional episode number (0 for series-wide review)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Visibility flag enforced by list rules."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the review was published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the review was last edited."
+        }
+      },
+      "required": [
+        "animeKey",
+        "animeTitle",
+        "animeCoverUrl",
+        "authorUid",
+        "authorHandle",
+        "authorName",
+        "authorAvatarUrl",
+        "rating",
+        "body",
+        "spoiler",
+        "episodeNumber",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnimeGift": {
+      "title": "AnimeGift",
+      "description": "Scoped single-anime Google Drive library gift sent privately between two opted-in REPLAY Community users.",
+      "type": "object",
+      "properties": {
+        "animeKey": {
+          "type": "string",
+          "description": "Normalized anime identifier for the single gifted title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "animeTitle": {
+          "type": "string",
+          "description": "Display title of the gifted anime.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "animeCoverUrl": {
+          "type": "string",
+          "description": "Cover artwork URL for the Gift Reveal Ceremony.",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "malId": {
+          "type": "integer",
+          "description": "Optional MyAnimeList numeric ID (0 if unknown)."
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Scoped Google Drive folder or file ID for ONLY this gifted anime.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "driveFolderName": {
+          "type": "string",
+          "description": "Display name of the gifted Google Drive folder or video.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "driveKind": {
+          "type": "string",
+          "enum": ["folder", "video"],
+          "description": "Whether the gifted Drive resource is a folder of episodes or a single movie file."
+        },
+        "driveMimeType": {
+          "type": "string",
+          "description": "MIME type of the gifted Google Drive resource.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "episodeCount": {
+          "type": "integer",
+          "description": "Known episode count for the gifted anime (0 if unknown)."
+        },
+        "personalNote": {
+          "type": "string",
+          "description": "Optional personal gift message displayed during the Apple-style reveal.",
+          "minLength": 0,
+          "maxLength": 320
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gift sender.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "senderHandle": {
+          "type": "string",
+          "description": "Public handle of the gift sender.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the gift sender.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "recipientUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gift recipient.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "recipientHandle": {
+          "type": "string",
+          "description": "Public handle of the gift recipient.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "opened", "accepted", "declined"],
+          "description": "Lifecycle state of the gift."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the gift was sent."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest status update."
+        }
+      },
+      "required": [
+        "animeKey",
+        "animeTitle",
+        "animeCoverUrl",
+        "malId",
+        "driveFolderId",
+        "driveFolderName",
+        "driveKind",
+        "driveMimeType",
+        "episodeCount",
+        "personalNote",
+        "senderUid",
+        "senderHandle",
+        "senderName",
+        "recipientUid",
+        "recipientHandle",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -74,6 +390,24 @@
         "$ref": "#/entities/UserWorkspace"
       },
       "description": "Private owner-only workspace document storing profiles, favorite characters, and Google Drive folder links."
+    },
+    "/communityProfiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityProfile"
+      },
+      "description": "Opt-in public REPLAY Community member profiles (PII-free)."
+    },
+    "/animeReviews/{reviewId}": {
+      "schema": {
+        "$ref": "#/entities/AnimeReview"
+      },
+      "description": "Public anime reviews and episode comments written by opted-in Community members."
+    },
+    "/animeGifts/{giftId}": {
+      "schema": {
+        "$ref": "#/entities/AnimeGift"
+      },
+      "description": "Private single-anime Google Drive library gifts readable only by sender and recipient."
     }
   }
 }

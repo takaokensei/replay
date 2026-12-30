@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computePostHydrationCloudBaseline,
+  decideOnlineWorkspaceSyncAction,
   shouldCommitCloudWriteResult,
 } from './workspace-sync-state.ts';
 import {
@@ -106,3 +107,69 @@ test('shouldCommitCloudWriteResult blocks stale writes after sign-out or account
     false
   );
 });
+
+test('decideOnlineWorkspaceSyncAction retries offline hydration and flushes dirty local edits on reconnect', () => {
+  // Unauthenticated, loading, or unverified -> noop
+  assert.equal(
+    decideOnlineWorkspaceSyncAction({
+      authLoading: true,
+      userUid: 'user-a',
+      userEmailVerified: true,
+      readySyncUid: null,
+      localFingerprint: null,
+      lastCloudFingerprint: '',
+    }),
+    'noop'
+  );
+  assert.equal(
+    decideOnlineWorkspaceSyncAction({
+      authLoading: false,
+      userUid: 'user-a',
+      userEmailVerified: false,
+      readySyncUid: null,
+      localFingerprint: null,
+      lastCloudFingerprint: '',
+    }),
+    'noop'
+  );
+
+  // Authenticated & verified, but initial hydration failed offline -> hydrate
+  assert.equal(
+    decideOnlineWorkspaceSyncAction({
+      authLoading: false,
+      userUid: 'user-a',
+      userEmailVerified: true,
+      readySyncUid: null,
+      localFingerprint: null,
+      lastCloudFingerprint: '',
+    }),
+    'hydrate'
+  );
+
+  // Already hydrated, local edits diverged while offline -> flush
+  assert.equal(
+    decideOnlineWorkspaceSyncAction({
+      authLoading: false,
+      userUid: 'user-a',
+      userEmailVerified: true,
+      readySyncUid: 'user-a',
+      localFingerprint: 'fp-new',
+      lastCloudFingerprint: 'fp-old',
+    }),
+    'flush'
+  );
+
+  // Already hydrated and cleanly in sync -> noop (zero redundant Firestore calls)
+  assert.equal(
+    decideOnlineWorkspaceSyncAction({
+      authLoading: false,
+      userUid: 'user-a',
+      userEmailVerified: true,
+      readySyncUid: 'user-a',
+      localFingerprint: 'fp-same',
+      lastCloudFingerprint: 'fp-same',
+    }),
+    'noop'
+  );
+});
+

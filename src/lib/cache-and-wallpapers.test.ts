@@ -352,3 +352,47 @@ test('wallpaper quality engine rejects low-res thumbnails and portrait posters w
   assert.equal(ranked[0].id, 'wh-1080');
   assert.equal(ranked[1].id, 'anilist-banner');
 });
+
+test('saveCachedAnimeWallpapers self-heals from corrupt JSON and evicts oldest entries under storage quota pressure', () => {
+  const corruptStorage = createMemoryStorage();
+  corruptStorage.setItem('replay:anime-wallpapers-api-cache:v3', 'null');
+  saveCachedAnimeWallpapers(
+    '52991',
+    [{ id: 'w1', url: 'https://images.example.com/frieren.jpg', label: 'Frieren', source: 'anilist' }],
+    corruptStorage
+  );
+  assert.equal(getCachedAnimeWallpapers('52991', corruptStorage)?.length, 1);
+
+  // Simulate tight quota that fits 1 cached anime entry (~180 chars) but rejects 2+ entries
+  const map = new Map<string, string>();
+  const quotaStorage: StorageLike = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (v.length > 260) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+
+  saveCachedAnimeWallpapers(
+    '1001',
+    [{ id: 'a1', url: 'https://images.example.com/old-anime.jpg', label: 'Old', source: 'anilist' }],
+    quotaStorage
+  );
+  assert.equal(getCachedAnimeWallpapers('1001', quotaStorage)?.length, 1);
+
+  // Writing a second anime exceeds quota -> oldest entry ('1001') is trimmed so '2002' succeeds!
+  saveCachedAnimeWallpapers(
+    '2002',
+    [{ id: 'a2', url: 'https://images.example.com/new-anime.jpg', label: 'New', source: 'anilist' }],
+    quotaStorage
+  );
+  assert.equal(getCachedAnimeWallpapers('2002', quotaStorage)?.length, 1);
+  assert.equal(getCachedAnimeWallpapers('1001', quotaStorage), null);
+});

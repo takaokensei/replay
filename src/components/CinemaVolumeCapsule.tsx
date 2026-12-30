@@ -1,5 +1,6 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Volume1, Volume2, VolumeX } from 'lucide-react';
+import { computeVolumeSliderKeyTarget } from '@/src/lib/cinema-a11y';
 import { clampVolume } from '@/src/lib/player-utils';
 import { cn } from '@/src/lib/utils';
 
@@ -18,7 +19,7 @@ interface CinemaVolumeCapsuleProps {
  * Replaces raw browser `<input type="range">` with a precision pill track
  * supporting pointer-capture drag, scroll-wheel fine adjustments, and keyboard.
  */
-export function CinemaVolumeCapsule({
+export const CinemaVolumeCapsule = memo(function CinemaVolumeCapsule({
   volume,
   isMuted,
   onChangeVolume,
@@ -101,13 +102,11 @@ export function CinemaVolumeCapsule({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            onChangeVolume(clampVolume(effectiveVolume + 0.05));
-          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-            e.preventDefault();
-            onChangeVolume(clampVolume(effectiveVolume - 0.05));
-          }
+          const nextVol = computeVolumeSliderKeyTarget(e.key, effectiveVolume);
+          if (nextVol === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onChangeVolume(nextVol);
         }}
         className="hidden sm:flex h-7 w-[76px] items-center cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF] focus-visible:outline-offset-2 rounded-full"
       >
@@ -125,4 +124,4 @@ export function CinemaVolumeCapsule({
       </div>
     </div>
   );
-}
+});

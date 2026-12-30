@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   buildDriveThumbUrl,
   formatVideoTime,
@@ -29,7 +29,7 @@ interface DisplayedThumbFrame {
  * - Strict freshness invariant: NEVER stays stuck showing a stale frame from minutes away
  *   when hovering a new timestamp; shows a subtle 16:9 glass loading skeleton while fetching.
  */
-export function CinemaScrubberPreview({
+export const CinemaScrubberPreview = memo(function CinemaScrubberPreview({
   hoverTime,
   hoverPercent,
   duration,
@@ -308,4 +308,4 @@ export function CinemaScrubberPreview({
       </span>
     </div>
   );
-}
+});

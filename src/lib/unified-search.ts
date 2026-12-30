@@ -244,3 +244,76 @@ export function filterSpotlightCommands<T extends SpotlightCommandItem>(
   return scored.map((entry) => entry.command);
 }
 
+export const UNIFIED_SEARCH_LISTBOX_ID = 'replay-unified-search-listbox';
+
+/**
+ * Deterministic, DOM-safe option id for WAI-ARIA 1.2 combobox `aria-activedescendant`.
+ */
+export function getUnifiedSearchOptionId(hitId: string): string {
+  const safe = hitId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `replay-unified-search-opt-${safe}`;
+}
+
+/**
+ * Resolves the active option DOM id for `aria-activedescendant`, returning undefined
+ * whenever the popover is closed or there are no hits (avoiding dangling IDREFs).
+ */
+export function resolveUnifiedSearchActiveDescendant(
+  flatHits: readonly Pick<UnifiedSearchHit, 'id'>[],
+  activeIndex: number,
+  isOpen: boolean
+): string | undefined {
+  if (!isOpen || flatHits.length === 0) return undefined;
+  const clamped = Math.min(Math.max(0, activeIndex), flatHits.length - 1);
+  return getUnifiedSearchOptionId(flatHits[clamped].id);
+}
+
+export type UnifiedSearchNavKey = 'ArrowDown' | 'ArrowUp' | 'Home' | 'End';
+
+/**
+ * Pure keyboard navigation step for combobox options (wrapping on Arrow keys,
+ * jumping to boundaries on Home/End).
+ */
+export function stepUnifiedSearchIndex(
+  currentIndex: number,
+  total: number,
+  key: UnifiedSearchNavKey
+): number {
+  if (total <= 0) return 0;
+  const clamped = Math.min(Math.max(0, currentIndex), total - 1);
+  switch (key) {
+    case 'ArrowDown':
+      return (clamped + 1) % total;
+    case 'ArrowUp':
+      return (clamped - 1 + total) % total;
+    case 'Home':
+      return 0;
+    case 'End':
+      return total - 1;
+  }
+}
+
+/**
+ * Concise, polite screen-reader announcement for unified search results.
+ */
+export function formatUnifiedSearchLiveStatus(
+  resultCount: number,
+  query: string,
+  isPt: boolean
+): string {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return '';
+  if (resultCount === 0) {
+    return isPt
+      ? `Nenhum resultado rápido para "${trimmed}".`
+      : `No quick results for "${trimmed}".`;
+  }
+  if (isPt) {
+    return resultCount === 1
+      ? `1 resultado rápido disponível para "${trimmed}".`
+      : `${resultCount} resultados rápidos disponíveis para "${trimmed}".`;
+  }
+  return resultCount === 1
+    ? `1 quick result available for "${trimmed}".`
+    : `${resultCount} quick results available for "${trimmed}".`;
+}

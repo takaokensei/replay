@@ -86,3 +86,34 @@ export function buildAppUrlSearch(
   const serialized = params.toString();
   return serialized ? `?${serialized}` : '';
 }
+
+export function getPrimaryViewSignature(state: {
+  profileOpen: boolean;
+  itemId: number | null;
+}): string {
+  if (state.profileOpen) return 'profile';
+  if (state.itemId !== null) return `item:${state.itemId}`;
+  return 'library';
+}
+
+export type HistoryWriteMode = 'none' | 'push' | 'replace';
+
+/**
+ * Decides whether a URL state transition should push a new browser history entry
+ * (navigating between library, item detail, and profile) or replace in place
+ * (initial mount or in-view filter/collection changes).
+ */
+export function decideHistoryWriteMode(input: {
+  nextUrl: string;
+  currentUrl: string;
+  hasMounted: boolean;
+  prevViewSig: string;
+  nextViewSig: string;
+}): HistoryWriteMode {
+  if (input.nextUrl === input.currentUrl) return 'none';
+  if (input.hasMounted && input.nextViewSig !== input.prevViewSig) {
+    return 'push';
+  }
+  return 'replace';
+}
+

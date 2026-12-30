@@ -22,7 +22,7 @@ import {
   type GameStatus,
 } from '../src/lib/games-logic.ts';
 import { buildReplayExportPayload } from '../src/lib/import-export.ts';
-import { parsePositiveIntId } from './apiSecurity.ts';
+import { asPlainObject, parsePositiveIntId } from './apiSecurity.ts';
 
 export function sanitizeIncomingGameBody(
   body: Record<string, unknown>
@@ -105,7 +105,10 @@ export function sanitizeIncomingGamePatch(
   const patch: Partial<GameFormInput> = {};
 
   if (body.title !== undefined) {
-    const title = String(body.title).trim();
+    if (typeof body.title !== 'string') {
+      return { error: 'Título inválido.' };
+    }
+    const title = body.title.trim();
     if (!title || title.length > MAX_PATCH_FIELD_LENGTHS.title) {
       return { error: 'Título inválido.' };
     }
@@ -113,7 +116,10 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.developer !== undefined) {
-    const dev = String(body.developer).trim();
+    if (typeof body.developer !== 'string') {
+      return { error: 'Desenvolvedora inválida.' };
+    }
+    const dev = body.developer.trim();
     if (!dev || dev.length > MAX_PATCH_FIELD_LENGTHS.developer) {
       return { error: 'Desenvolvedora inválida.' };
     }
@@ -121,7 +127,10 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.platform !== undefined) {
-    const platform = String(body.platform).trim();
+    if (typeof body.platform !== 'string') {
+      return { error: 'Plataforma inválida.' };
+    }
+    const platform = body.platform.trim();
     if (platform.length > MAX_PATCH_FIELD_LENGTHS.platform) {
       return { error: 'Plataforma inválida.' };
     }
@@ -129,7 +138,10 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.genre !== undefined) {
-    const genre = String(body.genre).trim();
+    if (typeof body.genre !== 'string') {
+      return { error: 'Gênero inválido.' };
+    }
+    const genre = body.genre.trim();
     if (genre.length > MAX_PATCH_FIELD_LENGTHS.genre) {
       return { error: 'Gênero inválido.' };
     }
@@ -145,7 +157,10 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.status !== undefined) {
-    const status = String(body.status) as GameStatus;
+    if (typeof body.status !== 'string') {
+      return { error: 'Status inválido.' };
+    }
+    const status = body.status as GameStatus;
     if (!GAME_STATUS_LIST.includes(status)) {
       return { error: 'Status inválido.' };
     }
@@ -173,14 +188,20 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.isFavorite !== undefined) {
-    patch.isFavorite = Boolean(body.isFavorite);
+    if (typeof body.isFavorite !== 'boolean') {
+      return { error: 'Valor de favorito inválido.' };
+    }
+    patch.isFavorite = body.isFavorite;
   }
 
   if (body.coverUrl !== undefined) {
+    if (body.coverUrl !== null && typeof body.coverUrl !== 'string') {
+      return { error: 'URL de capa inválida.' };
+    }
     const coverUrl =
       body.coverUrl === null || body.coverUrl === ''
         ? null
-        : String(body.coverUrl).trim();
+        : body.coverUrl.trim();
     if (!isSafeCoverUrl(coverUrl)) {
       return { error: 'URL de capa inválida.' };
     }
@@ -188,7 +209,10 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.accentTone !== undefined) {
-    const tone = String(body.accentTone).trim();
+    if (typeof body.accentTone !== 'string') {
+      return { error: 'Tom de destaque inválido.' };
+    }
+    const tone = body.accentTone.trim();
     if (tone.length > MAX_PATCH_FIELD_LENGTHS.accentTone) {
       return { error: 'Tom de destaque inválido.' };
     }
@@ -196,19 +220,23 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.summary !== undefined) {
-    const summary = String(body.summary);
-    if (summary.length > MAX_PATCH_FIELD_LENGTHS.summary) {
+    if (typeof body.summary !== 'string') {
+      return { error: 'Sinopse inválida.' };
+    }
+    if (body.summary.length > MAX_PATCH_FIELD_LENGTHS.summary) {
       return { error: 'Sinopse excede o limite permitido.' };
     }
-    patch.summary = summary;
+    patch.summary = body.summary;
   }
 
   if (body.notes !== undefined) {
-    const notes = String(body.notes);
-    if (notes.length > MAX_PATCH_FIELD_LENGTHS.notes) {
+    if (typeof body.notes !== 'string') {
+      return { error: 'Notas inválidas.' };
+    }
+    if (body.notes.length > MAX_PATCH_FIELD_LENGTHS.notes) {
       return { error: 'Notas excedem o limite permitido.' };
     }
-    patch.notes = notes;
+    patch.notes = body.notes;
   }
 
   if (body.sessions !== undefined) {
@@ -221,7 +249,10 @@ export function sanitizeIncomingGamePatch(
     patch.achievements = sanitizeAchievements(body.achievements);
   }
   if (body.mediaType !== undefined) {
-    patch.mediaType = body.mediaType === 'anime' ? 'anime' : 'game';
+    if (body.mediaType !== 'anime' && body.mediaType !== 'game') {
+      return { error: 'Tipo de mídia inválido.' };
+    }
+    patch.mediaType = body.mediaType;
   }
 
   if (body.episodesWatched !== undefined) {
@@ -245,10 +276,17 @@ export function sanitizeIncomingGamePatch(
   }
 
   if (body.externalId !== undefined) {
+    if (body.externalId !== null && typeof body.externalId !== 'string') {
+      return { error: 'Identificador externo inválido.' };
+    }
     patch.externalId =
       body.externalId === null || body.externalId === ''
         ? null
-        : String(body.externalId).trim().slice(0, MAX_PATCH_FIELD_LENGTHS.externalId);
+        : body.externalId.trim().slice(0, MAX_PATCH_FIELD_LENGTHS.externalId);
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { error: 'Nenhum campo válido enviado para atualização.' };
   }
 
   return { patch };
@@ -273,6 +311,7 @@ function resolveRequestProfileId(req: AuthRequest): string {
 export function registerLibraryRoutes(app: Express): void {
   app.get('/api/games', requireAuth, async (req: AuthRequest, res) => {
     try {
+      res.setHeader('Cache-Control', 'private, no-store');
       const dbUser = await resolveDbUser(req);
       const profileId = resolveRequestProfileId(req);
       const items = await listGamesForUser(dbUser.id, profileId);
@@ -285,6 +324,7 @@ export function registerLibraryRoutes(app: Express): void {
 
   app.get('/api/games/export', requireAuth, async (req: AuthRequest, res) => {
     try {
+      res.setHeader('Cache-Control', 'private, no-store');
       const dbUser = await resolveDbUser(req);
       const profileId = resolveRequestProfileId(req);
       const items = await listGamesForUser(dbUser.id, profileId);
@@ -302,8 +342,14 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.post('/api/games/import', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
-      const rawGames = Array.isArray(req.body?.games) ? req.body.games : null;
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawGames = Array.isArray(body.games) ? body.games : null;
       if (!rawGames || rawGames.length === 0) {
         res.status(400).json({ error: 'Nenhum título enviado para importação.' });
         return;
@@ -334,8 +380,14 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.post('/api/games/favorites-sync', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
-      const rawPatches = Array.isArray(req.body?.patches) ? req.body.patches : null;
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawPatches = Array.isArray(body.patches) ? body.patches : null;
       if (!rawPatches) {
         res.status(400).json({ error: 'Lista de favoritos inválida.' });
         return;
@@ -370,8 +422,14 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.post('/api/games', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
-      const sanitized = sanitizeIncomingGameBody((req.body ?? {}) as Record<string, unknown>);
+      const rawBody = asPlainObject(req.body);
+      if (!rawBody) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const sanitized = sanitizeIncomingGameBody(rawBody);
       if (!sanitized.input) {
         res.status(400).json({
           error: sanitized.error || 'Dados inválidos.',
@@ -391,6 +449,7 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.patch('/api/games/:id', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const gameId = parsePositiveIntId(req.params.id);
       if (gameId === null) {
@@ -398,10 +457,11 @@ export function registerLibraryRoutes(app: Express): void {
         return;
       }
 
-      const rawBody =
-        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-          ? (req.body as Record<string, unknown>)
-          : {};
+      const rawBody = asPlainObject(req.body);
+      if (!rawBody) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
       const sanitized = sanitizeIncomingGamePatch(rawBody);
       if (!sanitized.patch) {
         res.status(400).json({ error: sanitized.error || 'Dados inválidos.' });
@@ -429,6 +489,7 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.delete('/api/games/profile/:profileId', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const targetProfileId = sanitizeProfileId(String(req.params.profileId ?? ''));
       const dbUser = await resolveDbUser(req);
@@ -441,6 +502,7 @@ export function registerLibraryRoutes(app: Express): void {
   });
 
   app.delete('/api/games/:id', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const gameId = parsePositiveIntId(req.params.id);
       if (gameId === null) {

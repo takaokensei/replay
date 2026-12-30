@@ -56,6 +56,79 @@ export function parsePositiveIntId(raw: unknown): number | null {
 }
 
 /**
+ * Narrowing guard for Express JSON bodies so arrays and primitive payloads
+ * are rejected cleanly instead of coercing unexpectedly.
+ */
+export function asPlainObject(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  return raw as Record<string, unknown>;
+}
+
+/**
+ * Streams an upstream Fetch text response with a strict byte ceiling,
+ * cancelling the underlying stream immediately if the payload exceeds `maxBytes`.
+ */
+export async function readResponseTextWithLimit(
+  response: globalThis.Response,
+  maxBytes: number
+): Promise<string | null> {
+  const cap = Math.max(1024, Math.floor(maxBytes));
+  const declaredLen = Number(response.headers.get('content-length') || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > cap) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Ignore stream cancellation failures
+    }
+    return null;
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    return Buffer.byteLength(text, 'utf8') > cap ? null : text;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+/**
+ * Redacts OAuth Bearer tokens and sensitive query parameters from diagnostic
+ * log lines (e.g. FFmpeg stderr tails or upstream fetch errors) before logging.
+ */
+export function redactSensitiveLogText(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/(Authorization\s*:\s*Bearer\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
+    .replace(/\b(Bearer\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
+    .replace(
+      /([?&](?:access_token|token|api_key|key|signature|sig|auth)=)[^&\s\r\n"']+/gi,
+      '$1[REDACTED]'
+    );
+}
+
+/**
  * Centralized JSON error fallback middleware for Express so malformed JSON payloads
  * or unexpected exceptions never leak stack traces to clients.
  */

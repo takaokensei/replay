@@ -20,6 +20,7 @@ import { registerGeminiAiRoutes } from './server/geminiAi.ts';
 import { registerSubtitleTranslateRoutes } from './server/subtitleTranslateRoutes.ts';
 import { registerRecapMediaRoutes } from './server/recapMedia.ts';
 import { registerImdbImportRoutes } from './server/imdbImport.ts';
+import { getMediaBinaries } from './server/mediaBinaries.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,7 +69,15 @@ app.use(cookieParser());
 app.use(express.json({ limit: '4mb' }));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  const media = getMediaBinaries();
+  res.json({
+    ok: true,
+    media: {
+      ffmpeg: media.ffmpegAvailable,
+      ffprobe: media.ffprobeAvailable,
+      hls: media.hlsAvailable,
+    },
+  });
 });
 
 // Modular domain route registrations

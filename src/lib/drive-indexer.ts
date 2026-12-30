@@ -498,7 +498,11 @@ export function saveDriveIndexSnapshot(
   const key = `${INDEX_STORAGE_PREFIX}${profileId}`;
   try {
     if (!snapshot) {
-      store.setItem(key, '');
+      if (typeof store.removeItem === 'function') {
+        store.removeItem(key);
+      } else {
+        store.setItem(key, '');
+      }
       return;
     }
     store.setItem(key, JSON.stringify(snapshot));
@@ -900,42 +904,50 @@ export function loadAllLinkedDriveSourcesMap(
   if (!store) return result;
 
   try {
-    // Support both browser window.localStorage and mock StorageLike
+    // Support both browser window.localStorage and iterable StorageLike adapters
     const keys: string[] = [];
-    if (typeof window !== 'undefined' && store === window.localStorage) {
-      for (let i = 0; i < window.localStorage.length; i += 1) {
-        const key = window.localStorage.key(i);
+    if (typeof store.length === 'number' && typeof store.key === 'function') {
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
         if (key && key.startsWith(DRIVE_LINK_PREFIX)) {
           keys.push(key);
         }
       }
     }
+
     for (const fullKey of keys) {
-      const raw = store.getItem(fullKey);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as Partial<LinkedDriveSource>;
-      if (
-        typeof parsed?.id === 'string' &&
-        parsed.id.trim() &&
-        typeof parsed?.name === 'string' &&
-        parsed.name.trim() &&
-        (parsed.kind === 'folder' || parsed.kind === 'video')
-      ) {
-        const animeKey = fullKey.slice(DRIVE_LINK_PREFIX.length);
-        result.set(animeKey, {
-          id: parsed.id,
-          name: parsed.name,
-          kind: parsed.kind,
-          mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : '',
-          linkedAt:
-            typeof parsed.linkedAt === 'string'
-              ? parsed.linkedAt
-              : new Date().toISOString(),
-        });
+      try {
+        const raw = store.getItem(fullKey);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as Partial<LinkedDriveSource>;
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          typeof parsed.id === 'string' &&
+          parsed.id.trim() &&
+          typeof parsed.name === 'string' &&
+          parsed.name.trim() &&
+          (parsed.kind === 'folder' || parsed.kind === 'video')
+        ) {
+          const animeKey = fullKey.slice(DRIVE_LINK_PREFIX.length);
+          if (!animeKey) continue;
+          result.set(animeKey, {
+            id: parsed.id,
+            name: parsed.name,
+            kind: parsed.kind,
+            mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : '',
+            linkedAt:
+              typeof parsed.linkedAt === 'string'
+                ? parsed.linkedAt
+                : new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Isolate a single corrupted entry so valid linked folders still load
       }
     }
   } catch {
-    // Ignore storage read errors
+    // Ignore storage enumeration errors
   }
   return result;
 }

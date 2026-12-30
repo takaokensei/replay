@@ -9,11 +9,13 @@ import {
   Globe,
   Languages,
   Layers,
+  Lock,
   Moon,
   Sparkles,
   Subtitles,
   Sun,
   Tv,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
@@ -55,6 +57,7 @@ interface OnboardingWizardProps {
   initialPlayerPrefs: PlayerPreferences;
   initialMediaHome: PreferredMediaHome;
   initialTasteProfile: OnboardingDraft['tasteProfile'];
+  initialCommunityEnabled?: boolean;
   theme: ThemeMode;
   onSelectTheme: (next: ThemeMode) => void;
   reduceTransparency: boolean;
@@ -147,6 +150,14 @@ interface WizardCopy {
   focusGameDesc: string;
   focusBoth: string;
   focusBothDesc: string;
+  privacyModeLabel: string;
+  privacyLocalTitle: string;
+  privacyLocalTag: string;
+  privacyLocalDesc: string;
+  privacyCommunityTitle: string;
+  privacyCommunityTag: string;
+  privacyCommunityDesc: string;
+  summaryMode: string;
   subtitlesTitle: string;
   subtitlesSubtitle: string;
   cinemaStageLabel: string;
@@ -228,6 +239,16 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
       focusGameDesc: 'Coleção, horas e conquistas',
       focusBoth: 'Ambos',
       focusBothDesc: 'Biblioteca unificada',
+      privacyModeLabel: 'Privacidade e modo de uso',
+      privacyLocalTitle: 'Local-First Privado',
+      privacyLocalTag: 'Padrão',
+      privacyLocalDesc:
+        'Sem perfis públicos, comentários ou interação social. Tudo permanece privado no seu espaço.',
+      privacyCommunityTitle: 'Comunidade REPLAY',
+      privacyCommunityTag: 'Opcional',
+      privacyCommunityDesc:
+        'Perfis públicos estilo MAL, reviews nos animes e envio de presentes de biblioteca do Drive.',
+      summaryMode: 'Modo de uso',
       subtitlesTitle: 'Áudio, legendas e tradução',
       subtitlesSubtitle:
         'Personalize como as legendas aparecem no Player Cinema e defina seu idioma preferido para tradução simultânea quando faltar legenda no arquivo.',
@@ -329,6 +350,16 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
       focusGameDesc: 'プレイ時間と実績管理',
       focusBoth: 'どちらも',
       focusBothDesc: '統合ライブラリ',
+      privacyModeLabel: 'プライバシーと利用モード',
+      privacyLocalTitle: 'ローカルファースト（非公開）',
+      privacyLocalTag: '標準',
+      privacyLocalDesc:
+        '公開プロフィールやソーシャル機能なし。すべてを自分のライブラリだけに保ちます。',
+      privacyCommunityTitle: 'REPLAY コミュニティ',
+      privacyCommunityTag: '任意',
+      privacyCommunityDesc:
+        '公開プロフィール、アニメのレビュー、Drive 作品ギフトの送受信を利用します。',
+      summaryMode: '利用モード',
       subtitlesTitle: '音声・字幕・自動翻訳',
       subtitlesSubtitle:
         'シネマプレーヤーの字幕表示をライブで確認し、希望言語の字幕がない場合の同時翻訳設定を選べます。',
@@ -426,6 +457,16 @@ function getWizardCopy(locale: AppLocale): WizardCopy {
     focusGameDesc: 'Collection, hours & achievements',
     focusBoth: 'Both',
     focusBothDesc: 'Unified personal library',
+    privacyModeLabel: 'Privacy & experience mode',
+    privacyLocalTitle: 'Private Local-First',
+    privacyLocalTag: 'Default',
+    privacyLocalDesc:
+      'No public profiles, reviews, or social interactions. Everything stays purely personal.',
+    privacyCommunityTitle: 'REPLAY Community',
+    privacyCommunityTag: 'Optional',
+    privacyCommunityDesc:
+      'MAL-style public profiles, anime reviews, and scoped Google Drive anime gifting.',
+    summaryMode: 'Experience mode',
     subtitlesTitle: 'Audio, subtitles & live translation',
     subtitlesSubtitle:
       'Customize how captions look in the Cinema Player and choose your target language for automatic subtitle translation when a track is missing.',
@@ -511,6 +552,7 @@ export function OnboardingWizard({
   initialPlayerPrefs,
   initialMediaHome,
   initialTasteProfile,
+  initialCommunityEnabled = false,
   theme,
   onSelectTheme,
   reduceTransparency,
@@ -563,6 +605,7 @@ export function OnboardingWizard({
       pacingPreference: initialTasteProfile.pacingPreference,
       avoidSpoilers: initialTasteProfile.avoidSpoilers,
     },
+    communityEnabled: Boolean(initialCommunityEnabled),
   }));
 
   // Reset to step 0 when opened fresh
@@ -1029,6 +1072,94 @@ export function OnboardingWizard({
                                   {opt.desc}
                                 </p>
                               </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+
+                    {/* Privacy & Mode Choice (Local-First Private by default vs Optional Community) */}
+                    <section className="space-y-2.5">
+                      <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                        {copy.privacyModeLabel}
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {(
+                          [
+                            {
+                              id: 'local' as const,
+                              enabled: false,
+                              icon: Lock,
+                              title: copy.privacyLocalTitle,
+                              tag: copy.privacyLocalTag,
+                              desc: copy.privacyLocalDesc,
+                            },
+                            {
+                              id: 'community' as const,
+                              enabled: true,
+                              icon: Users,
+                              title: copy.privacyCommunityTitle,
+                              tag: copy.privacyCommunityTag,
+                              desc: copy.privacyCommunityDesc,
+                            },
+                          ] as const
+                        ).map((modeOpt) => {
+                          const Icon = modeOpt.icon;
+                          const active =
+                            Boolean(draft.communityEnabled) === modeOpt.enabled;
+                          return (
+                            <button
+                              key={modeOpt.id}
+                              type="button"
+                              aria-pressed={active}
+                              data-testid={`onboarding-mode-${modeOpt.id}`}
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  communityEnabled: modeOpt.enabled,
+                                }))
+                              }
+                              className={cn(
+                                'flex items-start justify-between gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] cursor-pointer',
+                                active
+                                  ? 'border-[var(--accent)] bg-[var(--bg-active)]/75 ring-1 ring-[var(--accent)]/30'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/45 hover:border-[var(--border-strong)]'
+                              )}
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <Icon
+                                  className={cn(
+                                    'mt-0.5 h-4 w-4 shrink-0',
+                                    active
+                                      ? 'text-[var(--accent)]'
+                                      : 'text-[var(--text-secondary)]'
+                                  )}
+                                  strokeWidth={1.9}
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                                      {modeOpt.title}
+                                    </p>
+                                    <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                                      · {modeOpt.tag}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-[12px] leading-[1.45] text-[var(--text-secondary)]">
+                                    {modeOpt.desc}
+                                  </p>
+                                </div>
+                              </div>
+                              <span
+                                className={cn(
+                                  'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                    : 'border-[var(--border-strong)]'
+                                )}
+                              >
+                                {active && <Check className="h-3 w-3" strokeWidth={2.8} />}
+                              </span>
                             </button>
                           );
                         })}
@@ -2112,6 +2243,17 @@ export function OnboardingWizard({
 
                       <div className="flex items-center justify-between gap-4 px-4 py-3 text-[13.5px]">
                         <span className="text-[var(--text-secondary)] shrink-0">
+                          {copy.summaryMode}
+                        </span>
+                        <span className="font-medium text-[var(--text-primary)] text-right">
+                          {draft.communityEnabled
+                            ? copy.privacyCommunityTitle
+                            : copy.privacyLocalTitle}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 px-4 py-3 text-[13.5px]">
+                        <span className="text-[var(--text-secondary)] shrink-0">
                           {copy.summaryTaste}
                         </span>
                         <span className="truncate font-medium text-[var(--text-primary)] text-right">
@@ -2158,26 +2300,32 @@ export function OnboardingWizard({
                 )}
               </div>
 
-              {/* Clickable Step Dots */}
-              <div className="flex items-center gap-1.5">
+              {/* Clickable Step Dots (>= 24×24px WCAG 2.5.8 hit targets) */}
+              <div className="flex items-center gap-0.5">
                 {Array.from({ length: TOTAL_STEPS }).map((_, idx) => (
                   <button
                     key={idx}
                     type="button"
                     aria-label={copy.stepOf(idx + 1, TOTAL_STEPS)}
+                    aria-current={idx === step ? 'step' : undefined}
                     onClick={() => {
                       setDirection(idx >= step ? 1 : -1);
                       setStep(idx);
                     }}
-                    className={cn(
-                      'h-2 rounded-full transition-[width,background-color] duration-200 cursor-pointer',
-                      idx === step
-                        ? 'w-5 bg-[var(--accent)]'
-                        : idx < step
-                          ? 'w-2 bg-[var(--accent)]/45'
-                          : 'w-2 bg-[var(--separator)] hover:bg-[var(--text-tertiary)]'
-                    )}
-                  />
+                    className="group inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'block h-2 rounded-full transition-[width,background-color] duration-200',
+                        idx === step
+                          ? 'w-5 bg-[var(--accent)]'
+                          : idx < step
+                            ? 'w-2 bg-[var(--accent)]/45 group-hover:bg-[var(--accent)]/70'
+                            : 'w-2 bg-[var(--separator)] group-hover:bg-[var(--text-tertiary)]'
+                      )}
+                    />
+                  </button>
                 ))}
               </div>
 

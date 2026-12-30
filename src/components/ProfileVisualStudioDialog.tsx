@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/src/components/ui/dialog';
-import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import { ProfileAvatarBadge } from '@/src/components/ProfileAvatarBadge';
 import { useI18n } from '@/src/hooks/useI18n';
 import { buildApiUrl } from '@/src/lib/api';
 import {

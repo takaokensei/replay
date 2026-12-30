@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyKnownAddresseeGenderInflection,
+  applyKnownSpeakerGenderInflection,
   applyTranslatedBatchToCurrentCues,
   buildContextualSourceCacheKey,
   buildCueEquivalenceClasses,
   buildSourceKeyedTranslationCache,
+  buildSubtitleStoryContextFromDetails,
   buildSubtitleTranslationCacheKey,
   clusterContinuationCues,
+  computeBatchAudioWindow,
+  computeRemainingRateLimitCooldownMs,
+  extractCastGlossaryNames,
+  extractLeadingStutter,
   extractStatisticalAnimeGlossary,
   hydrateCachedTranslationsForCues,
   inferSourceTrackCode,
   isContextSensitiveSubtitleCue,
+  isGenderSensitiveSubtitleCue,
   isNonTranslatableCueText,
   isPlausibleSubtitleTranslation,
   loadCachedTranslatedCues,
@@ -19,13 +27,18 @@ import {
   mergeTranslatedCues,
   polishAnimeSubtitleTranslation,
   preserveQuestionPunctuation,
+  reapplyLocalizedStutter,
   remapTranslatedCuesAfterMerge,
+  repairMismatchedStutterInTranslation,
+  resolveSpeakerGenderFromCast,
   resolveTranslationTargetLang,
   saveCachedTranslatedCues,
   saveCachedTranslatedCuesBySource,
   selectNextTranslationBatch,
   shouldAutoTranslateSubtitleTrack,
+  shouldCommitTranslationBatchResult,
   splitTranslatedClusterProportionally,
+  stripLeadingStutterForMt,
   unmaskGlossaryTerms,
 } from './subtitle-translator.ts';
 import type { SubtitleCue } from './subtitles.ts';
@@ -431,6 +444,369 @@ test('preserveQuestionPunctuation restores missing trailing question mark on tra
   assert.equal(preserveQuestionPunctuation('Get along?', 'Se dar bem.', 'pt-BR'), 'Se dar bem?');
   assert.equal(preserveQuestionPunctuation('Get along?', 'Se dar bem?', 'pt-BR'), 'Se dar bem?');
   assert.equal(preserveQuestionPunctuation('Get along?', 'Se dar bem?!', 'pt-BR'), 'Se dar bem?!');
+});
+
+test('saveCachedTranslatedCuesBySource evicts oldest tracked episodes on QuotaExceededError and recovers from corrupt index', () => {
+  // Simulate a tight storage quota (~420 chars total across all values)
+  const map = new Map<string, string>();
+  const MAX_CHARS = 420;
+  const totalSize = () => Array.from(map.values()).reduce((sum, v) => sum + v.length, 0);
+  const quotaStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      const prevLen = map.get(k)?.length ?? 0;
+      if (totalSize() - prevLen + v.length > MAX_CHARS) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+
+  const k1 = buildSubtitleTranslationCacheKey('ep-1', 't0', 'pt-BR');
+  const k2 = buildSubtitleTranslationCacheKey('ep-2', 't0', 'pt-BR');
+  const k3 = buildSubtitleTranslationCacheKey('ep-3', 't0', 'pt-BR');
+
+  saveCachedTranslatedCuesBySource(k1, 'pt-BR', { 'Line A': 'Linha A '.repeat(8).trim() }, quotaStorage);
+  saveCachedTranslatedCuesBySource(k2, 'pt-BR', { 'Line B': 'Linha B '.repeat(8).trim() }, quotaStorage);
+  assert.equal(loadCachedTranslatedCuesBySource(k1, quotaStorage)['Line A'], 'Linha A '.repeat(8).trim());
+
+  // Third write exceeds quota -> must evict oldest (k1) and still persist k3 cleanly!
+  saveCachedTranslatedCuesBySource(k3, 'pt-BR', { 'Line C': 'Linha C '.repeat(8).trim() }, quotaStorage);
+  assert.equal(loadCachedTranslatedCuesBySource(k3, quotaStorage)['Line C'], 'Linha C '.repeat(8).trim());
+  assert.equal(map.has(k1), false);
+
+  // Corrupt index JSON (non-array) should heal cleanly without throwing
+  const corruptStorage = makeMemoryStorage();
+  corruptStorage.setItem('replay:sub-translate:index:v1', '{"broken":true}');
+  saveCachedTranslatedCuesBySource(k3, 'pt-BR', { 'Hello.': 'Olá.' }, corruptStorage);
+  assert.equal(loadCachedTranslatedCuesBySource(k3, corruptStorage)['Hello.'], 'Olá.');
+});
+
+test('Stage 1 stutter localization strips English stammering for MT, reapplies localized PT-BR initial, and repairs mismatches like B-Mas', () => {
+  const info = extractLeadingStutter('B-But then it says that he was taken in by this "master,"');
+  assert.ok(info);
+  assert.equal(info.stutterOnset, 'B');
+  assert.equal(info.isCapitalized, true);
+
+  // Legitimate English compounds must NOT be treated as stutters
+  assert.equal(extractLeadingStutter('X-ray vision is cool.'), null);
+  assert.equal(extractLeadingStutter('T-shirt weather today.'), null);
+
+  const strippedResult = stripLeadingStutterForMt(
+    'B-But then it says that he was taken in by this "master,"'
+  );
+  assert.equal(
+    strippedResult.stripped,
+    'But then it says that he was taken in by this "master,"'
+  );
+  assert.ok(strippedResult.stutter);
+
+  const reapplied = reapplyLocalizedStutter(
+    'Mas aí diz que ele foi acolhido por esse "mestre",',
+    strippedResult.stutter,
+    'pt-BR'
+  );
+  assert.equal(reapplied, 'M-Mas aí diz que ele foi acolhido por esse "mestre",');
+
+  // Repair catches leaked foreign stutter prefixes from any engine (GTX / Gemini / cache)
+  assert.equal(
+    repairMismatchedStutterInTranslation(
+      'B-But then it says that he was taken in by this "master,"',
+      'B-Mas aí diz que ele foi acolhido por esse "mestre",',
+      'pt-BR'
+    ),
+    'M-Mas aí diz que ele foi acolhido por esse "mestre",'
+  );
+  assert.equal(
+    repairMismatchedStutterInTranslation('W-What?!', 'W-O quê?!', 'pt-BR'),
+    'O-O quê?!'
+  );
+  assert.equal(
+    repairMismatchedStutterInTranslation('S-Sorry!', 'S-Desculpa!', 'pt-BR'),
+    'D-Desculpa!'
+  );
+  // Already localized PT-BR stutter remains untouched
+  assert.equal(
+    repairMismatchedStutterInTranslation('B-But wait!', 'M-Mas espera!', 'pt-BR'),
+    'M-Mas espera!'
+  );
+});
+
+test('Stage 1 continuation clustering merges mid-sentence comma-before-quote cues and never merges across distinct speakers', () => {
+  const clusters = clusterContinuationCues([
+    {
+      index: 0,
+      text: 'B-But then it says that he was taken in by this "master,"',
+      startSeconds: 60.0,
+      endSeconds: 63.0,
+      speaker: 'Michiru',
+    },
+    {
+      index: 1,
+      text: 'and spent years training in the mountains.',
+      startSeconds: 63.1,
+      endSeconds: 66.0,
+      speaker: 'Michiru',
+    },
+    {
+      index: 2,
+      text: 'Wait, really?',
+      startSeconds: 66.2,
+      endSeconds: 67.5,
+      speaker: 'Yumiko',
+    },
+  ]);
+
+  assert.equal(clusters.length, 2);
+  assert.equal(clusters[0].items.length, 2);
+  assert.match(clusters[0].mergedText, /"master," and spent years training/);
+  assert.equal(clusters[1].items.length, 1);
+
+  // Even without terminal punctuation, a speaker change forces a new cluster
+  const speakerBreak = clusterContinuationCues([
+    {
+      index: 10,
+      text: 'If you really want to know,',
+      startSeconds: 10,
+      endSeconds: 12,
+      speaker: 'Senjougahara',
+    },
+    {
+      index: 11,
+      text: 'I can tell you right now.',
+      startSeconds: 12.1,
+      endSeconds: 14,
+      speaker: 'Araragi',
+    },
+  ]);
+  assert.equal(speakerBreak.length, 2);
+});
+
+test('Stage 1+2 gender-sensitive detection, cast storyContext hydration, speaker gender resolution, and speaker-scoped v5 cache isolation', () => {
+  assert.equal(isGenderSensitiveSubtitleCue('Thank you.'), true);
+  assert.equal(isGenderSensitiveSubtitleCue("I'm tired."), true);
+  assert.equal(isContextSensitiveSubtitleCue('Thank you.'), true);
+  assert.equal(isGenderSensitiveSubtitleCue('The train arrives at seven o clock.'), false);
+
+  const storyContext = buildSubtitleStoryContextFromDetails({
+    summary: 'Koyomi Araragi encounters oddities alongside Hitagi Senjougahara.',
+    characters: [
+      {
+        id: 1,
+        name: 'Hitagi Senjougahara',
+        alternativeNames: ['Senjougahara', 'Gahara-san'],
+        role: 'MAIN',
+        gender: 'Female',
+        imageUrl: null,
+      },
+      {
+        id: 2,
+        name: 'Koyomi Araragi',
+        alternativeNames: ['Araragi'],
+        role: 'MAIN',
+        gender: 'Male',
+        imageUrl: null,
+      },
+    ],
+  });
+
+  assert.ok(storyContext?.cast && storyContext.cast.length === 2);
+  assert.equal(resolveSpeakerGenderFromCast('Senjougahara', storyContext.cast), 'female');
+  assert.equal(resolveSpeakerGenderFromCast('Hitagi', storyContext.cast), 'female');
+  assert.equal(resolveSpeakerGenderFromCast('Araragi', storyContext.cast), 'male');
+  assert.equal(resolveSpeakerGenderFromCast('Unknown', storyContext.cast), 'unknown');
+  assert.ok(extractCastGlossaryNames(storyContext.cast).includes('Hitagi Senjougahara'));
+
+  // selectNextTranslationBatch attaches speakerGender and speaker-labeled previousContext
+  const dialogueCues: SubtitleCue[] = [
+    { id: 'd0', startSeconds: 1, endSeconds: 3, lines: ['Here is your umbrella.'], speaker: 'Araragi' },
+    { id: 'd1', startSeconds: 3.5, endSeconds: 5, lines: ['Thank you.'], speaker: 'Senjougahara' },
+    { id: 'd2', startSeconds: 6, endSeconds: 8, lines: ['Thank you.'], speaker: 'Araragi' },
+  ];
+  const batch = selectNextTranslationBatch(
+    dialogueCues,
+    { 0: 'Aqui está seu guarda-chuva.' },
+    3.5,
+    10,
+    6,
+    { deduplicate: true, cast: storyContext.cast }
+  );
+  assert.ok(batch);
+  assert.equal(batch.items.length, 2); // Both cues kept separate because speakers differ!
+  assert.equal(batch.items[0].speaker, 'Senjougahara');
+  assert.equal(batch.items[0].speakerGender, 'female');
+  assert.equal(batch.items[1].speaker, 'Araragi');
+  assert.equal(batch.items[1].speakerGender, 'male');
+  assert.match(batch.previousContext[0], /^\[Araragi \(M\)\]:/);
+
+  // Speaker-scoped v5 cache preserves Obrigada vs Obrigado for identical "Thank you." cues
+  const storage = makeMemoryStorage();
+  const textKey = buildSubtitleTranslationCacheKey('ep-monogatari-1', 't0', 'pt-BR');
+  const audioKey = buildSubtitleTranslationCacheKey('ep-monogatari-1', 't0', 'pt-BR', {
+    audioAssisted: true,
+  });
+  assert.notEqual(textKey, audioKey);
+
+  const bySource = buildSourceKeyedTranslationCache(
+    dialogueCues,
+    { 0: 'Aqui está seu guarda-chuva.', 1: 'Obrigada.', 2: 'Obrigado.' },
+    undefined,
+    { sourceCode: 'EN', targetLang: 'pt-BR' }
+  );
+  saveCachedTranslatedCuesBySource(textKey, 'pt-BR', bySource, storage);
+  const hydrated = hydrateCachedTranslationsForCues(
+    dialogueCues,
+    loadCachedTranslatedCuesBySource(textKey, storage),
+    undefined,
+    { sourceCode: 'EN', targetLang: 'pt-BR' }
+  );
+  assert.equal(hydrated[1], 'Obrigada.');
+  assert.equal(hydrated[2], 'Obrigado.');
+});
+
+test('Stage 3 computeBatchAudioWindow pads and clamps batch timestamps cleanly', () => {
+  const win = computeBatchAudioWindow([
+    { index: 0, text: 'Line 1', startSeconds: 60.0, endSeconds: 62.5 },
+    { index: 1, text: 'Line 2', startSeconds: 63.0, endSeconds: 70.0 },
+  ]);
+  assert.ok(win);
+  assert.equal(win.startSeconds, 59.4);
+  assert.ok(win.durationSeconds >= 4 && win.durationSeconds <= 32);
+
+  // Contiguous wide span clamps to maxSpanSeconds (30s)
+  const clamped = computeBatchAudioWindow([
+    { index: 0, text: 'Early', startSeconds: 10, endSeconds: 12 },
+    { index: 1, text: 'Mid', startSeconds: 55, endSeconds: 60 },
+  ]);
+  assert.ok(clamped);
+  assert.equal(clamped.durationSeconds, 30);
+
+  // Widely scattered outlier cues anchor tightly around the leading cluster
+  const scattered = computeBatchAudioWindow([
+    { index: 0, text: 'Early', startSeconds: 10, endSeconds: 12 },
+    { index: 1, text: 'Far later', startSeconds: 120, endSeconds: 125 },
+  ]);
+  assert.ok(scattered);
+  assert.ok(scattered.durationSeconds >= 4 && scattered.durationSeconds <= 8);
+
+  // Missing timestamps return null
+  assert.equal(computeBatchAudioWindow([{ index: 0, text: 'No time' }]), null);
+});
+
+test('Stage 1+2 applyKnownSpeakerGenderInflection inflects unambiguous PT-BR 1st-person cues cleanly while guarding 3rd-person mentions', () => {
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Obrigado.', 'female', 'pt-BR'),
+    'Obrigada.'
+  );
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Muito obrigado, Araragi!', 'female', 'pt-BR'),
+    'Muito obrigada, Araragi!'
+  );
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Estou muito cansado e fiquei surpreso.', 'female', 'pt-BR'),
+    'Estou muito cansada e fiquei surpresa.'
+  );
+  // Third-person mention must stay untouched
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Ele disse obrigado.', 'female', 'pt-BR'),
+    'Ele disse obrigado.'
+  );
+  // Male speaker preserves masculine / corrects accidental feminine
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Obrigada.', 'male', 'pt-BR'),
+    'Obrigado.'
+  );
+  // Unknown speaker never forces a gender change
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Obrigado.', 'unknown', 'pt-BR'),
+    'Obrigado.'
+  );
+  // Mid-sentence female gratitude still inflects cleanly
+  assert.equal(
+    applyKnownSpeakerGenderInflection('Eu não estou perdida! Obrigado por se preocupar.', 'female', 'pt-BR'),
+    'Eu não estou perdida! Obrigada por se preocupar.'
+  );
+});
+
+test('applyKnownAddresseeGenderInflection inflects 2nd-person PT-BR predicates to match the listener gender', () => {
+  // Exact Araragi (male) -> Mayoi (female) dialogue case
+  assert.equal(
+    applyKnownAddresseeGenderInflection(
+      'Não. Como eu estava dizendo, você está perdido, não está?',
+      'female',
+      'pt-BR'
+    ),
+    'Não. Como eu estava dizendo, você está perdida, não está?'
+  );
+  // Adverbs and contractions
+  assert.equal(
+    applyKnownAddresseeGenderInflection(
+      'Você parece muito cansado e cê ficou sozinho aqui.',
+      'female',
+      'pt-BR'
+    ),
+    'Você parece muito cansada e cê ficou sozinha aqui.'
+  );
+  // Male addressee corrects accidental feminine
+  assert.equal(
+    applyKnownAddresseeGenderInflection(
+      'Você ainda está perdida ou já ficou pronta?',
+      'male',
+      'pt-BR'
+    ),
+    'Você ainda está perdido ou já ficou pronto?'
+  );
+  // Unknown addressee leaves text untouched
+  assert.equal(
+    applyKnownAddresseeGenderInflection(
+      'Não. Como eu estava dizendo, você está perdido, não está?',
+      'unknown',
+      'pt-BR'
+    ),
+    'Não. Como eu estava dizendo, você está perdido, não está?'
+  );
+  // 2nd-person gendered lines are marked gender-sensitive so they never collide across listeners in cache/TM
+  assert.equal(
+    isGenderSensitiveSubtitleCue("No. Like I was saying, you're lost, aren't you?"),
+    true
+  );
+});
+
+test('shouldCommitTranslationBatchResult rejects stale mode/track/episode batches and computeRemainingRateLimitCooldownMs preserves Retry-After', () => {
+  const base = {
+    requestEpisodeKey: 'drive:ep-03',
+    currentEpisodeKey: 'drive:ep-03',
+    requestTrackId: 'embedded:2',
+    currentTrackId: 'embedded:2',
+    requestAudioAssisted: false,
+    currentAudioAssisted: false,
+  };
+  assert.equal(shouldCommitTranslationBatchResult(base), true);
+  // User toggled AI+Audio ON while text-only batch was in flight -> reject so audio cache is never poisoned
+  assert.equal(
+    shouldCommitTranslationBatchResult({ ...base, currentAudioAssisted: true }),
+    false
+  );
+  // User switched subtitle track or episode mid-flight -> reject
+  assert.equal(
+    shouldCommitTranslationBatchResult({ ...base, currentTrackId: 'embedded:3' }),
+    false
+  );
+  assert.equal(
+    shouldCommitTranslationBatchResult({ ...base, currentEpisodeKey: 'drive:ep-04' }),
+    false
+  );
+
+  const now = 1_700_000_000_000;
+  assert.equal(computeRemainingRateLimitCooldownMs(now + 6500, now), 6500);
+  assert.equal(computeRemainingRateLimitCooldownMs(now - 500, now), 0);
+  assert.equal(computeRemainingRateLimitCooldownMs(now + 120_000, now), 30_000);
+  assert.equal(computeRemainingRateLimitCooldownMs(Number.NaN, now), 0);
 });
 
 

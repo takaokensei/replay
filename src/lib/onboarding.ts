@@ -60,6 +60,8 @@ export interface OnboardingDraft {
   subtitleColor: SubtitleTextColor;
   subtitleBottomPosition: SubtitleBottomPosition;
   tasteProfile: UserTasteProfileSeed;
+  /** Strictly false by default (local-first private). Opt-in before starting. */
+  communityEnabled?: boolean;
 }
 
 const ONBOARDING_STORAGE_KEY = 'replay:onboarding:v1';

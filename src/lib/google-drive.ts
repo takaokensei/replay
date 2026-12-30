@@ -73,16 +73,24 @@ export function buildDriveWebViewUrl(fileId: string, isFolder = false): string {
     : `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
 }
 
+export interface DriveStreamCapabilities {
+  directStream: boolean;
+  transcode: boolean;
+  hls: boolean;
+  probe: boolean;
+}
+
 export interface DriveStreamSession {
   ticket?: string;
   streamUrl: string;
-  transcodeUrl: string;
+  transcodeUrl?: string;
   hlsPlaylistUrl?: string;
   transcodeTimingUrl?: string;
   probeUrl: string;
   subtitleBaseUrl: string;
   thumbBaseUrl: string;
   subtitleAutoSyncUrl?: string;
+  capabilities?: DriveStreamCapabilities;
 }
 
 export interface DriveAudioTrack {
@@ -129,6 +137,7 @@ export async function requestDriveStreamSession(
     fileId: string;
     fileName?: string;
     mimeType?: string;
+    priority?: 'active' | 'prefetch';
     signal?: AbortSignal;
   }
 ): Promise<DriveStreamSession> {
@@ -143,6 +152,7 @@ export async function requestDriveStreamSession(
       fileId: options.fileId,
       fileName: options.fileName ?? '',
       mimeType: options.mimeType ?? '',
+      ...(options.priority ? { priority: options.priority } : {}),
     }),
     signal: options.signal,
   });
@@ -165,27 +175,50 @@ export async function requestDriveStreamSession(
     subtitleBaseUrl?: string;
     thumbBaseUrl?: string;
     subtitleAutoSyncUrl?: string;
+    capabilities?: Partial<DriveStreamCapabilities>;
   };
   if (!data.streamUrl) {
     throw new Error('Invalid stream ticket response');
   }
 
+  const capabilities: DriveStreamCapabilities = {
+    directStream: data.capabilities?.directStream ?? true,
+    transcode: data.capabilities?.transcode ?? Boolean(data.transcodeUrl),
+    hls: data.capabilities?.hls ?? Boolean(data.hlsPlaylistUrl),
+    probe: data.capabilities?.probe ?? Boolean(data.probeUrl),
+  };
+
   return {
     ticket: data.ticket,
     streamUrl: buildApiUrl(data.streamUrl),
-    transcodeUrl: buildApiUrl(data.transcodeUrl ?? data.streamUrl),
-    hlsPlaylistUrl: data.hlsPlaylistUrl
-      ? buildApiUrl(data.hlsPlaylistUrl)
-      : undefined,
+    transcodeUrl:
+      capabilities.transcode && data.transcodeUrl
+        ? buildApiUrl(data.transcodeUrl)
+        : undefined,
+    hlsPlaylistUrl:
+      capabilities.hls && data.hlsPlaylistUrl
+        ? buildApiUrl(data.hlsPlaylistUrl)
+        : undefined,
     transcodeTimingUrl: data.transcodeTimingUrl
       ? buildApiUrl(data.transcodeTimingUrl)
       : undefined,
-    probeUrl: data.probeUrl ? buildApiUrl(data.probeUrl) : '',
-    subtitleBaseUrl: data.subtitleBaseUrl ? buildApiUrl(data.subtitleBaseUrl) : '',
-    thumbBaseUrl: data.thumbBaseUrl ? buildApiUrl(data.thumbBaseUrl) : '',
-    subtitleAutoSyncUrl: data.subtitleAutoSyncUrl
-      ? buildApiUrl(data.subtitleAutoSyncUrl)
-      : buildApiUrl('/api/drive/subtitle-autosync'),
+    probeUrl:
+      capabilities.probe && data.probeUrl ? buildApiUrl(data.probeUrl) : '',
+    subtitleBaseUrl:
+      capabilities.transcode && data.subtitleBaseUrl
+        ? buildApiUrl(data.subtitleBaseUrl)
+        : '',
+    thumbBaseUrl:
+      capabilities.transcode && data.thumbBaseUrl
+        ? buildApiUrl(data.thumbBaseUrl)
+        : '',
+    subtitleAutoSyncUrl:
+      capabilities.transcode && data.subtitleAutoSyncUrl
+        ? buildApiUrl(data.subtitleAutoSyncUrl)
+        : capabilities.transcode
+          ? buildApiUrl('/api/drive/subtitle-autosync')
+          : undefined,
+    capabilities,
   };
 }
 

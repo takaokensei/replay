@@ -59,3 +59,61 @@ test('all PROFILE_AVATAR_PRESETS meet WCAG 2.2 AA (>= 4.5:1) initials contrast',
     );
   }
 });
+
+test('Cinema OSD CSS provides prefers-contrast and prefers-reduced-transparency fallbacks and avoids low-contrast solid #0A84FF white-text buttons', () => {
+  const css = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/index.css'),
+    'utf8'
+  );
+  const contrastIdx = css.indexOf('@media (prefers-contrast: more)');
+  assert.ok(contrastIdx >= 0, 'Expected @media (prefers-contrast: more) block');
+  const contrastBlock = css.slice(contrastIdx, css.indexOf('/* ===', contrastIdx));
+  assert.ok(
+    contrastBlock.includes('.replay-cinema-glass') &&
+      contrastBlock.includes('.replay-cinema-popover'),
+    'Expected .replay-cinema-glass and .replay-cinema-popover fallbacks inside @media (prefers-contrast: more)'
+  );
+
+  // Verify accessible Cinema solid Apple Blue (#0070E0) meets WCAG 2.2 AA with white text
+  assert.ok(contrastRatioHex('#ffffff', '#0070e0') >= 4.5);
+
+  // Guard against regressions introducing solid bg-[#0A84FF] with white text in Cinema OSD components
+  const cinemaFiles = [
+    'src/components/AnimeCinemaPlayer.tsx',
+    'src/components/CinemaSettingsMenu.tsx',
+    'src/components/CinemaChaptersMenu.tsx',
+    'src/components/CinemaEpisodesDrawer.tsx',
+    'src/components/CinemaStageOverlays.tsx',
+  ];
+  for (const relPath of cinemaFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    const badMatches = src.match(/bg-\[#0A84FF\](?!\/)[^'"\n`]*text-white/g);
+    assert.equal(
+      badMatches,
+      null,
+      `Found low-contrast solid bg-[#0A84FF] white-text button in ${relPath}: ${badMatches?.join(', ')}`
+    );
+  }
+});
+
+test('Community and Gifting components avoid low-contrast dark-mode bg-[var(--accent)] / bg-[#0A84FF] white-text pills', () => {
+  const communityFiles = [
+    'src/components/CommunityHubView.tsx',
+    'src/components/AppleGiftRevealModal.tsx',
+    'src/components/SendAnimeGiftDialog.tsx',
+    'src/components/AnimeCommunityReviewsSection.tsx',
+  ];
+  for (const relPath of communityFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    const badAccentMatches = src.match(
+      /bg-\[(?:var\(--accent\)|#0A84FF)\](?!\/)[^'"\n`]*text-white/g
+    );
+    assert.equal(
+      badAccentMatches,
+      null,
+      `Found low-contrast solid white-text pill in ${relPath} (use --accent-solid or .replay-primary-pill): ${badAccentMatches?.join(', ')}`
+    );
+  }
+});
+
+

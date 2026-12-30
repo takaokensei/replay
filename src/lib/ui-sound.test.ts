@@ -4,9 +4,12 @@ import {
   UI_SOUND_GAIN_FLOOR,
   UI_SOUND_STOP_PADDING_SEC,
   classifyInteractiveAudioTarget,
+  classifyKeyboardAudioEvent,
   computeRapidNavigationGainScale,
+  isTouchTapWithinSlop,
   playAppleUiSound,
   shouldPlayUiSound,
+  suspendSharedUiAudioContext,
   type AudioContextLike,
   type AudioTargetLike,
 } from './ui-sound.ts';
@@ -18,9 +21,12 @@ function makeTarget(opts: {
   type?: string;
   ariaChecked?: string;
   ariaPressed?: string;
+  ariaExpanded?: string;
+  ariaActiveDescendant?: string;
   disabled?: boolean;
   dataUiSound?: string;
   insideCard?: boolean;
+  insideTvFocusable?: boolean;
   insideOptOut?: boolean;
 }): AudioTargetLike {
   const attrs: Record<string, string | null> = {
@@ -28,6 +34,8 @@ function makeTarget(opts: {
     type: opts.type ?? null,
     'aria-checked': opts.ariaChecked ?? null,
     'aria-pressed': opts.ariaPressed ?? null,
+    'aria-expanded': opts.ariaExpanded ?? null,
+    'aria-activedescendant': opts.ariaActiveDescendant ?? null,
     'data-ui-sound': opts.dataUiSound ?? null,
   };
   const el: AudioTargetLike = {
@@ -37,6 +45,9 @@ function makeTarget(opts: {
     closest: (selector) => {
       if (selector.includes('data-no-ui-sound')) {
         return opts.insideOptOut ? el : null;
+      }
+      if (selector.includes('data-tv-focusable')) {
+        return opts.insideTvFocusable ? el : null;
       }
       if (selector.includes('article') || selector.includes('game-card')) {
         return opts.insideCard ? el : null;
@@ -433,4 +444,118 @@ test('playAppleUiSound defers scheduling until async AudioContext.resume() resol
   pendingResumes[0]();
   await Promise.resolve();
   assert.equal(startedCount, 1);
+});
+
+test('classifyInteractiveAudioTarget handles role="radio" without re-firing on already selected options', () => {
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', role: 'radio', ariaChecked: 'false' })
+    ),
+    'select'
+  );
+  assert.equal(
+    classifyInteractiveAudioTarget(
+      makeTarget({ tagName: 'BUTTON', role: 'radio', ariaChecked: 'true' })
+    ),
+    null
+  );
+});
+
+test('classifyKeyboardAudioEvent supports expanded combobox navigation while keeping typing silent', () => {
+  const openCombobox = makeTarget({
+    tagName: 'INPUT',
+    role: 'combobox',
+    ariaExpanded: 'true',
+    ariaActiveDescendant: 'replay-unified-search-opt-title-1',
+  });
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'ArrowDown', target: openCombobox }),
+    'select'
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'ArrowUp', target: openCombobox }),
+    'select'
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'Home', target: openCombobox }),
+    'select'
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'End', target: openCombobox }),
+    'select'
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'Enter', target: openCombobox }),
+    'confirm'
+  );
+  // Typing letters or Space in a combobox input must stay strictly silent
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: ' ', target: openCombobox }),
+    null
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'a', target: openCombobox }),
+    null
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'ArrowDown', repeat: true, target: openCombobox }),
+    null
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'Enter', metaKey: true, target: openCombobox }),
+    null
+  );
+
+  // Closed combobox stays silent
+  const closedCombobox = makeTarget({
+    tagName: 'INPUT',
+    role: 'combobox',
+    ariaExpanded: 'false',
+  });
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'ArrowDown', target: closedCombobox }),
+    null
+  );
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'Enter', target: closedCombobox }),
+    null
+  );
+
+  // TV D-pad focusable cards still trigger select on Arrow keys
+  const tvCard = makeTarget({ tagName: 'BUTTON', insideTvFocusable: true });
+  assert.equal(
+    classifyKeyboardAudioEvent({ key: 'ArrowRight', target: tvCard }),
+    'select'
+  );
+});
+
+test('isTouchTapWithinSlop distinguishes genuine taps from touch scroll gestures', () => {
+  assert.equal(isTouchTapWithinSlop(100, 200, 104, 203), true);
+  assert.equal(isTouchTapWithinSlop(100, 200, 100, 212), false);
+  assert.equal(isTouchTapWithinSlop(100, 200, 118, 200), false);
+});
+
+test('suspendSharedUiAudioContext suspends only running contexts and ignores suspended/closed ones', () => {
+  let suspendCalls = 0;
+  const fake = createFakeAudioContext();
+  fake.ctx.suspend = () => {
+    suspendCalls += 1;
+    fake.ctx.state = 'suspended';
+    return Promise.resolve();
+  };
+
+  // Already suspended -> no-op
+  assert.equal(suspendSharedUiAudioContext(fake.ctx), false);
+  assert.equal(suspendCalls, 0);
+
+  // Running -> suspends cleanly
+  fake.ctx.state = 'running';
+  assert.equal(suspendSharedUiAudioContext(fake.ctx), true);
+  assert.equal(suspendCalls, 1);
+  assert.equal(fake.ctx.state, 'suspended');
+
+  // Closed -> no-op
+  fake.ctx.state = 'closed';
+  assert.equal(suspendSharedUiAudioContext(fake.ctx), false);
+  assert.equal(suspendCalls, 1);
 });

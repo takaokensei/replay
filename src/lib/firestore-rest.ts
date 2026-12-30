@@ -263,6 +263,140 @@ export async function writeFirestoreDocument(
   }
 }
 
+export interface FirestoreWhereClause {
+  field: string;
+  op: 'EQUAL' | 'GREATER_THAN' | 'LESS_THAN' | 'IN';
+  value: unknown;
+}
+
+export interface FirestoreQueryDocument {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+/**
+ * Executes a bounded structured Firestore REST query (`:runQuery`) with explicit
+ * equality filters and a strict document limit so client reads stay predictable.
+ */
+export async function runFirestoreQuery(
+  collectionId: string,
+  options: {
+    where?: FirestoreWhereClause[];
+    orderBy?: { field: string; direction?: 'ASCENDING' | 'DESCENDING' };
+    limit?: number;
+    idToken?: string | null;
+  }
+): Promise<FirestoreQueryDocument[]> {
+  const safeLimit = Math.max(1, Math.min(100, Math.round(options.limit ?? 30)));
+  const structuredQuery: Record<string, unknown> = {
+    from: [{ collectionId }],
+    limit: safeLimit,
+  };
+
+  if (options.where && options.where.length > 0) {
+    const filters = options.where.map((clause) => ({
+      fieldFilter: {
+        field: { fieldPath: clause.field },
+        op: clause.op,
+        value: encodeFirestoreValue(clause.value),
+      },
+    }));
+    structuredQuery.where =
+      filters.length === 1
+        ? filters[0]
+        : { compositeFilter: { op: 'AND', filters } };
+  }
+
+  if (options.orderBy) {
+    structuredQuery.orderBy = [
+      {
+        field: { fieldPath: options.orderBy.field },
+        direction: options.orderBy.direction ?? 'DESCENDING',
+      },
+    ];
+  }
+
+  const url = `${getFirestoreBaseUrl()}/documents:runQuery`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (options.idToken) {
+    headers.Authorization = `Bearer ${options.idToken}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ structuredQuery }),
+    });
+  } catch (error) {
+    throw new FirestoreRestError(
+      error instanceof Error
+        ? `Network error: ${error.message}`
+        : 'Could not reach Cloud Firestore backend: network error',
+      'unavailable',
+      0
+    );
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  const rows = (await response.json()) as Array<{
+    document?: {
+      name?: string;
+      fields?: Record<string, FirestoreValue>;
+    };
+  }>;
+
+  const docs: FirestoreQueryDocument[] = [];
+  for (const row of rows) {
+    if (!row?.document?.name) continue;
+    const parts = row.document.name.split('/');
+    const id = parts[parts.length - 1] ?? '';
+    if (!id) continue;
+    docs.push({
+      id,
+      data: decodeFirestoreFields(row.document.fields),
+    });
+  }
+  return docs;
+}
+
+export async function deleteFirestoreDocument(
+  segments: string[],
+  idToken: string
+): Promise<void> {
+  const url = `https://firestore.googleapis.com/v1/${getDocumentResourceName(segments)}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'DELETE',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+  } catch (error) {
+    throw new FirestoreRestError(
+      error instanceof Error
+        ? `Network error: ${error.message}`
+        : 'Could not reach Cloud Firestore backend: network error',
+      'unavailable',
+      0
+    );
+  }
+
+  if (response.status === 404) return;
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+}
+
 export async function probeFirestoreConnection(): Promise<void> {
   try {
     await getFirestoreDocument(['test', 'connection']);

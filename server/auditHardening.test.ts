@@ -2,11 +2,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyApiRateLimitTier } from './rateLimiter.ts';
 import {
+  asPlainObject,
+  readResponseTextWithLimit,
+  redactSensitiveLogText,
+} from './apiSecurity.ts';
+import {
   MAX_PATCH_FIELD_LENGTHS,
   sanitizeIncomingGamePatch,
 } from './libraryRoutes.ts';
 import {
+  MAX_CONCURRENT_PROBES,
   buildDriveSubtitleFfmpegArgs,
+  canAdmitDriveProbe,
   isValidDriveAccessToken,
   isValidDriveTicketFormat,
 } from './driveStreamRoutes.ts';
@@ -110,6 +117,47 @@ describe('Audit hardening — PATCH /api/games/:id validation', () => {
       releaseYear: 2099,
     });
     assert.ok(badYear.error);
+  });
+
+  it('rejects non-string operator objects, invalid types, and empty/unknown-only patches', () => {
+    const objTitle = sanitizeIncomingGamePatch({
+      title: { $gt: '' },
+    });
+    assert.ok(objTitle.error);
+    assert.equal(objTitle.patch, undefined);
+
+    const arrNotes = sanitizeIncomingGamePatch({
+      notes: ['a', 'b'],
+    });
+    assert.ok(arrNotes.error);
+
+    const strBoolFav = sanitizeIncomingGamePatch({
+      isFavorite: 'true',
+    });
+    assert.ok(strBoolFav.error);
+
+    const badMedia = sanitizeIncomingGamePatch({
+      mediaType: 'movie',
+    });
+    assert.ok(badMedia.error);
+
+    const emptyPatch = sanitizeIncomingGamePatch({});
+    assert.ok(emptyPatch.error);
+    assert.equal(emptyPatch.patch, undefined);
+
+    const unknownOnly = sanitizeIncomingGamePatch({
+      unexpectedField: 'ignored',
+    });
+    assert.ok(unknownOnly.error);
+    assert.equal(unknownOnly.patch, undefined);
+
+    const validToggle = sanitizeIncomingGamePatch({
+      isFavorite: true,
+      mediaType: 'anime',
+    });
+    assert.equal(validToggle.error, undefined);
+    assert.equal(validToggle.patch?.isFavorite, true);
+    assert.equal(validToggle.patch?.mediaType, 'anime');
   });
 });
 
@@ -394,5 +442,68 @@ describe('Audit hardening — Curator client key isolation & tasteProfile input 
     assert.equal(fallback.enduringDna.topFavorites.length, 0);
   });
 });
+
+describe('Audit hardening — Plain-object body guard & bounded upstream HTML reader', () => {
+  it('accepts only non-null plain JSON objects and rejects arrays/primitives', () => {
+    assert.deepEqual(asPlainObject({ fileId: 'abc' }), { fileId: 'abc' });
+    assert.equal(asPlainObject(null), null);
+    assert.equal(asPlainObject(undefined), null);
+    assert.equal(asPlainObject(['a', 'b']), null);
+    assert.equal(asPlainObject('text'), null);
+    assert.equal(asPlainObject(42), null);
+  });
+
+  it('reads UTF-8 responses within the byte ceiling and aborts oversized streams', async () => {
+    const okRes = new Response('<html>Olá REPLAY</html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+    assert.equal(await readResponseTextWithLimit(okRes, 4096), '<html>Olá REPLAY</html>');
+
+    const headerOversized = new Response('short', {
+      status: 200,
+      headers: { 'content-length': '99999999' },
+    });
+    assert.equal(await readResponseTextWithLimit(headerOversized, 2048), null);
+
+    let chunksEmitted = 0;
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksEmitted += 1;
+        controller.enqueue(new Uint8Array(1024).fill(65));
+        if (chunksEmitted >= 20) controller.close();
+      },
+    });
+    const streamRes = new Response(oversizedStream, { status: 200 });
+    assert.equal(await readResponseTextWithLimit(streamRes, 2048), null);
+    assert.ok(chunksEmitted <= 4, `expected early stream abort, got ${chunksEmitted} chunks`);
+  });
+});
+
+describe('Audit hardening — Streaming log redaction & shared probe admission control', () => {
+  it('redacts OAuth Bearer tokens and signed query parameters from FFmpeg/fetch diagnostic logs', () => {
+    const raw =
+      'HTTP error 403 for https://drive.usercontent.google.com/download?id=abc&access_token=ya29.SECRET_123&signature=sig_999 (Authorization: Bearer ya29.SUPER_SECRET_TOKEN_XYZ) codec=h264';
+    const scrubbed = redactSensitiveLogText(raw);
+    assert.equal(scrubbed.includes('ya29.SECRET_123'), false);
+    assert.equal(scrubbed.includes('sig_999'), false);
+    assert.equal(scrubbed.includes('ya29.SUPER_SECRET_TOKEN_XYZ'), false);
+    assert.ok(scrubbed.includes('Authorization: Bearer [REDACTED]'));
+    assert.ok(scrubbed.includes('access_token=[REDACTED]'));
+    assert.ok(scrubbed.includes('signature=[REDACTED]'));
+    assert.ok(scrubbed.includes('codec=h264'));
+  });
+
+  it('enforces MAX_CONCURRENT_PROBES for uncached files while still permitting cached/in-flight reuse', () => {
+    assert.equal(canAdmitDriveProbe(false, 0), true);
+    assert.equal(canAdmitDriveProbe(false, MAX_CONCURRENT_PROBES - 1), true);
+    assert.equal(canAdmitDriveProbe(false, MAX_CONCURRENT_PROBES), false);
+    assert.equal(canAdmitDriveProbe(false, MAX_CONCURRENT_PROBES + 3), false);
+    // Cached or coalesced in-flight probes never spawn a new ffprobe worker
+    assert.equal(canAdmitDriveProbe(true, MAX_CONCURRENT_PROBES), true);
+    assert.equal(canAdmitDriveProbe(true, MAX_CONCURRENT_PROBES + 5), true);
+  });
+});
+
 
 

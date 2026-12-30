@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clampMediaSessionPosition,
+  createPlaybackSnapshot,
   createWakeLockController,
   decideOnlineRecoveryAction,
+  shouldCommitPlaybackTimeUpdate,
+  shouldCommitScrubHoverUpdate,
+  shouldFlushEpisodeResume,
+  shouldSyncMediaSessionPosition,
+  shouldTriggerNextEpisodePrefetch,
   type WakeLockNavigatorLike,
   type WakeLockSentinelLike,
 } from './stream-resilience';
@@ -201,3 +208,233 @@ test('decideOnlineRecoveryAction picks hls-reload, stream-reload, or noop accura
     'noop'
   );
 });
+
+test('shouldTriggerNextEpisodePrefetch stays false below 80% or invalid durations and stays stably true across timeupdate ticks once reached', () => {
+  const base = {
+    open: true,
+    hasAccessToken: true,
+    nextEpisodeSource: 'drive' as const,
+    nextEpisodeDriveFileId: 'drv-file-02',
+    duration: 1440,
+  };
+
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, currentTime: 0 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, currentTime: 1151.9 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, currentTime: 1152 }), true);
+  // Subsequent timeupdate ticks keep the exact same boolean value (true) without re-triggering cleanup
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, currentTime: 1152.25 }), true);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, currentTime: 1400 }), true);
+
+  // Rejects short clips, NaN, closed player, missing token, or local episodes
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, duration: 60, currentTime: 55 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, duration: Number.NaN, currentTime: 1200 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, open: false, currentTime: 1200 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, hasAccessToken: false, currentTime: 1200 }), false);
+  assert.equal(shouldTriggerNextEpisodePrefetch({ ...base, nextEpisodeSource: 'local', currentTime: 1200 }), false);
+});
+
+test('clampMediaSessionPosition bounds invalid, negative, and overflowing positions safely', () => {
+  assert.equal(clampMediaSessionPosition(-5, 1440), 0);
+  assert.equal(clampMediaSessionPosition(1500, 1440), 1440);
+  assert.equal(clampMediaSessionPosition(120.5, 1440), 120.5);
+  assert.equal(clampMediaSessionPosition(Number.NaN, 1440), 0);
+  assert.equal(clampMediaSessionPosition(120, 0), 0);
+});
+
+test('shouldSyncMediaSessionPosition suppresses steady timeupdate churn and syncs on state/rate/seek changes', () => {
+  const t0 = {
+    isPlaying: true,
+    duration: 1440,
+    playbackRate: 1,
+    position: 100,
+    syncedAtMs: 10_000,
+  };
+
+  // First valid sync always fires
+  assert.equal(shouldSyncMediaSessionPosition(null, t0), true);
+  // Invalid duration/rate never syncs
+  assert.equal(
+    shouldSyncMediaSessionPosition(null, { ...t0, duration: 0 }),
+    false
+  );
+  assert.equal(
+    shouldSyncMediaSessionPosition(null, { ...t0, playbackRate: 0 }),
+    false
+  );
+
+  // Smooth steady playback ticks (250ms and 3s later) do not churn setPositionState
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      position: 100.25,
+      syncedAtMs: 10_250,
+    }),
+    false
+  );
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      position: 103.1,
+      syncedAtMs: 13_000,
+    }),
+    false
+  );
+
+  // Play/pause toggle, speed change, duration change, or seek jump sync immediately
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      isPlaying: false,
+      position: 100.5,
+      syncedAtMs: 10_500,
+    }),
+    true
+  );
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      playbackRate: 1.5,
+      position: 100.5,
+      syncedAtMs: 10_500,
+    }),
+    true
+  );
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      duration: 1460,
+      position: 100.5,
+      syncedAtMs: 10_500,
+    }),
+    true
+  );
+  assert.equal(
+    shouldSyncMediaSessionPosition(t0, {
+      ...t0,
+      position: 190,
+      syncedAtMs: 10_500,
+    }),
+    true
+  );
+});
+
+test('shouldCommitPlaybackTimeUpdate throttles hidden-OSD timeupdate ticks to 1Hz while keeping visible OSD smooth', () => {
+  // Hidden OSD: suppresses sub-second 4Hz chatter within the same integer second
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: false,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.05,
+      nextSeconds: 120.3,
+    }),
+    false
+  );
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: false,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.05,
+      nextSeconds: 120.85,
+    }),
+    false
+  );
+  // Hidden OSD: commits cleanly on integer-second rollovers and seeks
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: false,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.85,
+      nextSeconds: 121.05,
+    }),
+    true
+  );
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: false,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.5,
+      nextSeconds: 118.2,
+    }),
+    true
+  );
+
+  // Visible OSD: commits smooth ~4-5Hz updates (>= 0.2s)
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: true,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.05,
+      nextSeconds: 120.12,
+    }),
+    false
+  );
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: true,
+      isScrubbing: false,
+      prevCommittedSeconds: 120.05,
+      nextSeconds: 120.3,
+    }),
+    true
+  );
+
+  // Rejects NaN safely
+  assert.equal(
+    shouldCommitPlaybackTimeUpdate({
+      osdVisible: true,
+      isScrubbing: false,
+      prevCommittedSeconds: 120,
+      nextSeconds: Number.NaN,
+    }),
+    false
+  );
+});
+
+test('shouldCommitScrubHoverUpdate skips sub-pixel hover jitter while staying instant when scrubbing or hitting track edges', () => {
+  assert.equal(shouldCommitScrubHoverUpdate(null, 25.0, false), true);
+  assert.equal(shouldCommitScrubHoverUpdate(25.0, 25.03, false), false);
+  assert.equal(shouldCommitScrubHoverUpdate(25.0, 25.1, false), true);
+  // Scrubbing always commits even for fine deltas
+  assert.equal(shouldCommitScrubHoverUpdate(25.0, 25.01, true), true);
+  // Track edges commit once when reached, then deduplicate
+  assert.equal(shouldCommitScrubHoverUpdate(0.03, 0, false), true);
+  assert.equal(shouldCommitScrubHoverUpdate(0, 0, false), false);
+  assert.equal(shouldCommitScrubHoverUpdate(99.96, 100, false), true);
+  assert.equal(shouldCommitScrubHoverUpdate(100, 100, false), false);
+});
+
+test('createPlaybackSnapshot and shouldFlushEpisodeResume keep seek/restart timestamps accurate on immediate close', () => {
+  const initial = {
+    episodeKey: 'drive:ep-03',
+    currentTime: 840,
+    duration: 1440,
+    ended: true,
+  };
+
+  // Ended episodes should not overwrite cleared resume storage
+  assert.equal(shouldFlushEpisodeResume(initial), false);
+
+  // Seeking backward from an ended episode updates currentTime and clears ended
+  const afterSeek = createPlaybackSnapshot(initial, { currentTime: 615.5 });
+  assert.deepEqual(afterSeek, {
+    episodeKey: 'drive:ep-03',
+    currentTime: 615.5,
+    duration: 1440,
+    ended: false,
+  });
+  assert.equal(shouldFlushEpisodeResume(afterSeek), true);
+
+  // Restarting an episode sets currentTime to 0 so closing immediately never resurrects 615.5s
+  const afterRestart = createPlaybackSnapshot(afterSeek, { currentTime: 0, ended: false });
+  assert.equal(afterRestart.currentTime, 0);
+  assert.equal(shouldFlushEpisodeResume(afterRestart), false);
+
+  // Overflowing or NaN timestamps clamp safely
+  const clamped = createPlaybackSnapshot(afterSeek, { currentTime: 9999, duration: 1440 });
+  assert.equal(clamped.currentTime, 1440);
+  const invalid = createPlaybackSnapshot(afterSeek, { currentTime: Number.NaN });
+  assert.equal(invalid.currentTime, 0);
+});
+
+
+

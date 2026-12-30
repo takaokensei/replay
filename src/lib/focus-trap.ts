@@ -98,3 +98,91 @@ export function trapFocusKeydown(
   focusables[targetIndex]?.focus({ preventScroll: true });
   return true;
 }
+
+export interface FocusableTargetLike {
+  isConnected?: boolean;
+  tagName?: string;
+  tabIndex?: number;
+  hasAttribute?: (name: string) => boolean;
+  getAttribute?: (name: string) => string | null;
+  closest?: (selector: string) => unknown;
+  getBoundingClientRect?: () => { width: number; height: number };
+  focus: (options?: { preventScroll?: boolean }) => void;
+}
+
+function isUsableRestoreTarget(
+  el: FocusableTargetLike | null | undefined
+): el is FocusableTargetLike {
+  if (!el) return false;
+  if (el.isConnected === false) return false;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'BODY' || tag === 'HTML') return false;
+  if (el.hasAttribute?.('disabled') || el.getAttribute?.('aria-disabled') === 'true') {
+    return false;
+  }
+  const role = el.getAttribute?.('role');
+  if (
+    role === 'menuitem' ||
+    role === 'menuitemcheckbox' ||
+    role === 'menuitemradio' ||
+    role === 'option'
+  ) {
+    return false;
+  }
+  if (
+    el.closest?.(
+      '[aria-hidden="true"], [inert], [role="menu"], [data-radix-popper-content-wrapper]'
+    )
+  ) {
+    return false;
+  }
+  if (typeof el.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Picks the safest element to restore focus to when a modal closes.
+ * If the originally focused element was a transient Radix DropdownMenuItem
+ * that already unmounted (isConnected === false) or was document.body,
+ * cleanly falls back to a durable trigger such as the toolbar menu button.
+ */
+export function resolveRestoreFocusTarget<T extends FocusableTargetLike>(
+  previous: T | null | undefined,
+  fallback: T | null | undefined
+): T | null {
+  if (isUsableRestoreTarget(previous)) {
+    return previous;
+  }
+  if (isUsableRestoreTarget(fallback)) {
+    return fallback;
+  }
+  return null;
+}
+
+/**
+ * Queries all elements matching `selector` and returns the first one that is
+ * actually visible in layout (skipping hidden responsive duplicates such as
+ * mobile `lg:hidden` buttons so `.focus()` never silently no-ops).
+ */
+export function findVisibleElementBySelector(selector: string): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>(selector));
+  for (const el of candidates) {
+    if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') {
+      continue;
+    }
+    if (el.closest('[aria-hidden="true"], [inert]')) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return el;
+    }
+  }
+  return null;
+}
+
+

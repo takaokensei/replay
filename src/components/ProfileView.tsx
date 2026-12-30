@@ -19,7 +19,7 @@ import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
 import { GenreHoursChart } from '@/src/components/GenreHoursChart';
 import { MilestoneMedallion } from '@/src/components/MilestoneMedallion';
-import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import { ProfileAvatarBadge } from '@/src/components/ProfileAvatarBadge';
 import { fetchAnimeCharacterDetailsCached } from '@/src/lib/anime-details-cache';
 import {
   computeProfileStats,

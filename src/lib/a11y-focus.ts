@@ -75,3 +75,58 @@ export function getLocalizedDialogCloseLabel(lang?: string | null): string {
   if (normalized.startsWith('ja')) return '閉じる';
   return 'Close dialog';
 }
+
+export const FOCUSABLE_CONTROL_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Resolves the next element to focus when Tab or Shift+Tab is pressed inside a modal dialog.
+ * Returns null if normal browser Tab order should proceed without wrapping.
+ */
+export function resolveFocusTrapNavigation<T>(
+  focusable: readonly T[],
+  activeElement: T | null,
+  shiftKey: boolean
+): T | null {
+  if (focusable.length === 0) return null;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const currentIndex = activeElement ? focusable.indexOf(activeElement) : -1;
+
+  if (currentIndex === -1) {
+    return shiftKey ? last : first;
+  }
+  if (shiftKey && currentIndex === 0) {
+    return last;
+  }
+  if (!shiftKey && currentIndex === focusable.length - 1) {
+    return first;
+  }
+  return null;
+}
+
+/**
+ * WAI-ARIA Tabs Pattern keyboard index resolver (ArrowLeft/ArrowRight/Home/End).
+ * Returns null when the key is not a tablist navigation key.
+ */
+export function resolveRovingTabIndex(
+  currentIndex: number,
+  total: number,
+  key: string
+): number | null {
+  if (total <= 0) return null;
+  const safeCurrent = ((currentIndex % total) + total) % total;
+  switch (key) {
+    case 'ArrowRight':
+      return (safeCurrent + 1) % total;
+    case 'ArrowLeft':
+      return (safeCurrent - 1 + total) % total;
+    case 'Home':
+      return 0;
+    case 'End':
+      return total - 1;
+    default:
+      return null;
+  }
+}
+

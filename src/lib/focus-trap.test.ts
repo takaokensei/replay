@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeNextTrapFocusIndex } from './focus-trap';
+import {
+  computeNextTrapFocusIndex,
+  resolveRestoreFocusTarget,
+  type FocusableTargetLike,
+} from './focus-trap';
 
 test('computeNextTrapFocusIndex wraps cleanly on first/last elements and pulls stray focus in', () => {
   // Empty container -> no-op
@@ -25,3 +29,56 @@ test('computeNextTrapFocusIndex wraps cleanly on first/last elements and pulls s
   assert.equal(computeNextTrapFocusIndex(5, 2, true), null);
   assert.equal(computeNextTrapFocusIndex(5, 4, true), null);
 });
+
+test('resolveRestoreFocusTarget restores connected opener and falls back when transient menuitem unmounts', () => {
+  const makeEl = (tagName: string, isConnected = true): FocusableTargetLike => ({
+    tagName,
+    isConnected,
+    focus: () => {},
+  });
+
+  const trigger = makeEl('BUTTON', true);
+  const detachedMenuItem = makeEl('DIV', false);
+  const bodyEl = makeEl('BODY', true);
+  const fallbackTrigger = makeEl('BUTTON', true);
+
+  assert.equal(resolveRestoreFocusTarget(trigger, fallbackTrigger), trigger);
+  assert.equal(
+    resolveRestoreFocusTarget(detachedMenuItem, fallbackTrigger),
+    fallbackTrigger
+  );
+  assert.equal(resolveRestoreFocusTarget(bodyEl, fallbackTrigger), fallbackTrigger);
+  assert.equal(resolveRestoreFocusTarget(detachedMenuItem, makeEl('BUTTON', false)), null);
+  assert.equal(resolveRestoreFocusTarget(null, null), null);
+
+  // Hidden (0x0 responsive duplicate), disabled, or inert targets must skip to fallback
+  const hiddenResponsiveBtn: FocusableTargetLike = {
+    tagName: 'BUTTON',
+    isConnected: true,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    focus: () => {},
+  };
+  const disabledBtn: FocusableTargetLike = {
+    tagName: 'BUTTON',
+    isConnected: true,
+    hasAttribute: (name) => name === 'disabled',
+    focus: () => {},
+  };
+  const inertBtn: FocusableTargetLike = {
+    tagName: 'BUTTON',
+    isConnected: true,
+    closest: (selector) => (selector.includes('[inert]') ? {} : null),
+    focus: () => {},
+  };
+  const radixMenuItem: FocusableTargetLike = {
+    tagName: 'DIV',
+    isConnected: true,
+    getAttribute: (name) => (name === 'role' ? 'menuitem' : null),
+    focus: () => {},
+  };
+  assert.equal(resolveRestoreFocusTarget(hiddenResponsiveBtn, fallbackTrigger), fallbackTrigger);
+  assert.equal(resolveRestoreFocusTarget(disabledBtn, fallbackTrigger), fallbackTrigger);
+  assert.equal(resolveRestoreFocusTarget(inertBtn, fallbackTrigger), fallbackTrigger);
+  assert.equal(resolveRestoreFocusTarget(radixMenuItem, fallbackTrigger), fallbackTrigger);
+});
+

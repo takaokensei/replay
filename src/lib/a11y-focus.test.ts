@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   getLocalizedDialogCloseLabel,
   isRestorableFocusTarget,
+  resolveFocusTrapNavigation,
+  resolveRovingTabIndex,
   restoreFocusTargetSafely,
   shouldRestoreFocusOnDialogUnmount,
   type FocusTargetLike,
@@ -97,3 +99,25 @@ test('getLocalizedDialogCloseLabel resolves Portuguese, Japanese, and English fa
   assert.equal(getLocalizedDialogCloseLabel('en-US'), 'Close dialog');
   assert.equal(getLocalizedDialogCloseLabel(undefined), 'Close dialog');
 });
+
+test('resolveFocusTrapNavigation wraps Tab at ends, recovers outside focus, and allows normal middle stepping', () => {
+  const items = ['close', 'box', 'cta'] as const;
+  assert.equal(resolveFocusTrapNavigation(items, 'cta', false), 'close');
+  assert.equal(resolveFocusTrapNavigation(items, 'close', true), 'cta');
+  assert.equal(resolveFocusTrapNavigation(items, 'box', false), null);
+  assert.equal(resolveFocusTrapNavigation(items, 'box', true), null);
+  assert.equal(resolveFocusTrapNavigation(items, null, false), 'close');
+  assert.equal(resolveFocusTrapNavigation(items, null, true), 'cta');
+  assert.equal(resolveFocusTrapNavigation([], null, false), null);
+});
+
+test('resolveRovingTabIndex handles ArrowRight, ArrowLeft, Home, End, and ignores unrelated keys', () => {
+  assert.equal(resolveRovingTabIndex(0, 3, 'ArrowRight'), 1);
+  assert.equal(resolveRovingTabIndex(2, 3, 'ArrowRight'), 0);
+  assert.equal(resolveRovingTabIndex(0, 3, 'ArrowLeft'), 2);
+  assert.equal(resolveRovingTabIndex(1, 3, 'Home'), 0);
+  assert.equal(resolveRovingTabIndex(0, 3, 'End'), 2);
+  assert.equal(resolveRovingTabIndex(1, 3, 'Enter'), null);
+  assert.equal(resolveRovingTabIndex(0, 0, 'ArrowRight'), null);
+});
+

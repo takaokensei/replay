@@ -21,6 +21,7 @@ import {
   Settings,
   Trash2,
   Tv,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -91,6 +92,10 @@ interface SidebarProps {
   ) => void;
   onOpenAiCurator?: () => void;
   curatorLabel?: string;
+  communityEnabled?: boolean;
+  communityOpen?: boolean;
+  pendingGiftsCount?: number;
+  onOpenCommunity?: () => void;
   onOpenKeyboardShortcuts?: () => void;
   onOpenSettings?: () => void;
 }
@@ -149,6 +154,10 @@ export const Sidebar = memo(function Sidebar({
   onDropOnCustomCollection,
   onOpenAiCurator,
   curatorLabel,
+  communityEnabled = false,
+  communityOpen = false,
+  pendingGiftsCount = 0,
+  onOpenCommunity,
   onOpenKeyboardShortcuts,
   onOpenSettings,
 }: SidebarProps) {
@@ -209,6 +218,7 @@ export const Sidebar = memo(function Sidebar({
     const Icon = item.icon;
     const label = collectionLabels[item.id];
     const isActive =
+      !communityOpen &&
       !activeCustomCollectionId &&
       !activeSmartListId &&
       activeCollection === item.id;
@@ -496,6 +506,50 @@ export const Sidebar = memo(function Sidebar({
                   </button>
                 </li>
               )}
+              {communityEnabled && onOpenCommunity && (
+                <li>
+                  <button
+                    type="button"
+                    data-testid="sidebar-open-community"
+                    onClick={onOpenCommunity}
+                    tabIndex={collapsed ? -1 : 0}
+                    aria-current={communityOpen ? 'page' : undefined}
+                    className={cn(
+                      'group relative flex h-[32px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-[13px] leading-none transition-[background-color,box-shadow,color,transform] duration-120 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset',
+                      communityOpen
+                        ? 'bg-[var(--sidebar-item-active)] shadow-[inset_0_1px_0_var(--sidebar-item-active-specular)] text-[var(--text-primary)] font-medium'
+                        : 'text-[var(--text-primary)]/88 hover:bg-[var(--sidebar-item-hover)] hover:text-[var(--text-primary)] font-normal'
+                    )}
+                  >
+                    <span className="relative z-10 flex min-w-0 items-center gap-2.5">
+                      <Users
+                        className={cn(
+                          'h-[15.5px] w-[15.5px] shrink-0 transition-colors duration-120',
+                          communityOpen
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]'
+                        )}
+                        strokeWidth={communityOpen ? 2.05 : 1.75}
+                      />
+                      <span className="truncate">
+                        {locale === 'en'
+                          ? 'Community'
+                          : locale === 'ja'
+                            ? 'コミュニティ'
+                            : 'Comunidade'}
+                      </span>
+                    </span>
+                    {pendingGiftsCount > 0 && (
+                      <span
+                        data-testid="sidebar-community-gifts-count"
+                        className="relative z-10 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--accent-solid)] px-1.5 text-[10.5px] font-semibold text-white tabular-nums"
+                      >
+                        {pendingGiftsCount}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
 
@@ -602,7 +656,7 @@ export const Sidebar = memo(function Sidebar({
                   >
                     {smartLists.map((list) => {
                       const SmartIcon = getSmartListIconComponent(list.icon);
-                      const isActive = activeSmartListId === list.id;
+                      const isActive = !communityOpen && activeSmartListId === list.id;
                       const matchCount = smartListCounts[list.id] ?? 0;
 
                       const rowButton = (
@@ -809,7 +863,9 @@ export const Sidebar = memo(function Sidebar({
                       <ul className="space-y-[2px]">
                         {mediaCustomCollections.map((col) => {
                           const isActive =
-                            !activeSmartListId && activeCustomCollectionId === col.id;
+                            !communityOpen &&
+                            !activeSmartListId &&
+                            activeCustomCollectionId === col.id;
                           const isRenaming = renamingListId === col.id;
                           const dropKey = `list:${col.id}`;
                           const isDragOver = dragOverKey === dropKey;

@@ -1,3 +1,4 @@
+import { memo, useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AudioWaveform,
@@ -45,6 +46,7 @@ import {
   type SubtitleVisualStyle,
 } from '@/src/lib/player-prefs';
 import { PLAYBACK_SPEEDS, type PlaybackSpeed } from '@/src/lib/player-utils';
+import { getVisibleFocusableElements } from '@/src/lib/focus-trap';
 import { cn } from '@/src/lib/utils';
 
 export type SettingsMenuView = 'root' | 'audio' | 'subtitles' | 'speed' | 'seek';
@@ -105,6 +107,9 @@ interface CinemaSettingsMenuProps {
   liveTranslateError?: string | null;
   onToggleLiveTranslate?: () => void;
   onRetryLiveTranslate?: () => void;
+  audioAssistedTranslation?: boolean;
+  canUseAudioAssistedTranslation?: boolean;
+  onToggleAudioAssistedTranslation?: () => void;
   onApplyCaptionPreset?: (preset: AppleCaptionPreset) => void;
   autoSyncBusy?: boolean;
   autoSyncStatus?: { tone: 'success' | 'warning' | 'error'; text: string } | null;
@@ -113,7 +118,114 @@ interface CinemaSettingsMenuProps {
   onSnapSyncNow?: () => void;
 }
 
-export function CinemaSettingsMenu({
+interface SettingsNavRowProps {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  valueHighlight?: boolean;
+  valueTabular?: boolean;
+  showChevron?: boolean;
+  testId: string;
+  onClick: () => void;
+}
+
+function SettingsNavRow({
+  icon,
+  label,
+  value,
+  valueHighlight = false,
+  valueTabular = false,
+  showChevron = true,
+  testId,
+  onClick,
+}: SettingsNavRowProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid={testId}
+      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
+    >
+      <span className="flex shrink-0 items-center gap-2.5">
+        {icon}
+        <span className="font-medium">{label}</span>
+      </span>
+      <span
+        className={cn(
+          'flex min-w-0 items-center gap-1 text-[12px] text-white/68',
+          valueTabular && 'tabular-nums'
+        )}
+      >
+        <span
+          className={cn(
+            'truncate max-w-[134px]',
+            valueHighlight && 'text-white font-medium'
+          )}
+        >
+          {value}
+        </span>
+        {showChevron && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-75" />}
+      </span>
+    </button>
+  );
+}
+
+interface SettingsSelectOptionProps {
+  selected: boolean;
+  label: string;
+  tabular?: boolean;
+  testId: string;
+  onClick: () => void;
+}
+
+function SettingsSelectOption({
+  selected,
+  label,
+  tabular = false,
+  testId,
+  onClick,
+}: SettingsSelectOptionProps) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      data-testid={testId}
+      className={cn(
+        'flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
+        selected
+          ? 'bg-[#0070E0] font-semibold text-white'
+          : 'text-white/85 hover:bg-white/10'
+      )}
+    >
+      <span className={cn('truncate', tabular && 'tabular-nums')}>{label}</span>
+      {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
+    </button>
+  );
+}
+
+function getSettingsSubviewTitle(
+  view: Exclude<SettingsMenuView, 'root'>,
+  labels: {
+    audioTrack: string;
+    subtitles: string;
+    playbackSpeed: string;
+    seekInterval: string;
+  }
+): string {
+  switch (view) {
+    case 'audio':
+      return labels.audioTrack;
+    case 'subtitles':
+      return labels.subtitles;
+    case 'speed':
+      return labels.playbackSpeed;
+    case 'seek':
+      return labels.seekInterval;
+  }
+}
+
+export const CinemaSettingsMenu = memo(function CinemaSettingsMenu({
   open,
   view,
   onViewChange,
@@ -159,6 +271,9 @@ export function CinemaSettingsMenu({
   liveTranslateError = null,
   onToggleLiveTranslate,
   onRetryLiveTranslate,
+  audioAssistedTranslation = false,
+  canUseAudioAssistedTranslation = false,
+  onToggleAudioAssistedTranslation,
   onApplyCaptionPreset,
   autoSyncBusy = false,
   autoSyncStatus = null,
@@ -167,6 +282,19 @@ export function CinemaSettingsMenu({
   onSnapSyncNow,
 }: CinemaSettingsMenuProps) {
   const { locale, t } = useI18n();
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep keyboard focus inside the popover whenever it opens or switches subviews
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      const container = popoverRef.current;
+      if (!container) return;
+      const focusables = getVisibleFocusableElements(container);
+      focusables[0]?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, view]);
 
   const activeAudioLabel = (() => {
     if (audioTracks.length === 0) return t.cinemaPlayer.audioDefault;
@@ -241,7 +369,8 @@ export function CinemaSettingsMenu({
     <AnimatePresence>
       {open && (
         <motion.div
-          role="menu"
+          ref={popoverRef}
+          role="dialog"
           aria-label={t.cinemaPlayer.settingsTitle}
           data-cinema-control="true"
           data-testid="cinema-settings-popover"
@@ -306,112 +435,64 @@ export function CinemaSettingsMenu({
               </button>
 
               {/* Audio Track */}
-              <button
-                type="button"
-                role="menuitem"
+              <SettingsNavRow
+                icon={<Volume2 className="h-4 w-4 text-white/65" strokeWidth={1.9} />}
+                label={t.cinemaPlayer.audioTrack}
+                value={activeAudioLabel}
+                testId="cinema-settings-audio-row"
                 onClick={() => onViewChange('audio')}
-                data-testid="cinema-settings-audio-row"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
-              >
-                <span className="flex shrink-0 items-center gap-2.5">
-                  <Volume2 className="h-4 w-4 text-white/65" strokeWidth={1.9} />
-                  <span className="font-medium">{t.cinemaPlayer.audioTrack}</span>
-                </span>
-                <span className="flex min-w-0 items-center gap-1 text-[12px] text-white/60">
-                  <span className="truncate max-w-[134px]">{activeAudioLabel}</span>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                </span>
-              </button>
+              />
 
               {/* Subtitles / CC */}
-              <button
-                type="button"
-                role="menuitem"
+              <SettingsNavRow
+                icon={<Subtitles className="h-4 w-4 text-white/65" strokeWidth={1.9} />}
+                label={t.cinemaPlayer.subtitles}
+                value={activeSubtitleLabel}
+                valueHighlight={Boolean(activeSubtitleId)}
+                testId="cinema-settings-subtitles-row"
                 onClick={() => onViewChange('subtitles')}
-                data-testid="cinema-settings-subtitles-row"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
-              >
-                <span className="flex shrink-0 items-center gap-2.5">
-                  <Subtitles className="h-4 w-4 text-white/65" strokeWidth={1.9} />
-                  <span className="font-medium">{t.cinemaPlayer.subtitles}</span>
-                </span>
-                <span className="flex min-w-0 items-center gap-1 text-[12px] text-white/60">
-                  <span
-                    className={cn(
-                      'truncate max-w-[134px]',
-                      activeSubtitleId && 'text-white font-medium'
-                    )}
-                  >
-                    {activeSubtitleLabel}
-                  </span>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                </span>
-              </button>
+              />
 
               {/* Playback Speed */}
-              <button
-                type="button"
-                role="menuitem"
+              <SettingsNavRow
+                icon={<Gauge className="h-4 w-4 text-white/65" strokeWidth={1.9} />}
+                label={t.cinemaPlayer.playbackSpeed}
+                value={speedLabel}
+                valueTabular
+                testId="cinema-settings-speed-row"
                 onClick={() => onViewChange('speed')}
-                data-testid="cinema-settings-speed-row"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
-              >
-                <span className="flex shrink-0 items-center gap-2.5">
-                  <Gauge className="h-4 w-4 text-white/65" strokeWidth={1.9} />
-                  <span className="font-medium">{t.cinemaPlayer.playbackSpeed}</span>
-                </span>
-                <span className="flex items-center gap-1 text-[12px] text-white/60 tabular-nums">
-                  <span>{speedLabel}</span>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                </span>
-              </button>
+              />
 
               {/* Seek Interval */}
-              <button
-                type="button"
-                role="menuitem"
+              <SettingsNavRow
+                icon={<RotateCw className="h-4 w-4 text-white/65" strokeWidth={1.9} />}
+                label={t.cinemaPlayer.seekInterval}
+                value={`±${seekIntervalSeconds}s`}
+                valueTabular
+                testId="cinema-settings-seek-row"
                 onClick={() => onViewChange('seek')}
-                data-testid="cinema-settings-seek-row"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
-              >
-                <span className="flex shrink-0 items-center gap-2.5">
-                  <RotateCw className="h-4 w-4 text-white/65" strokeWidth={1.9} />
-                  <span className="font-medium">{t.cinemaPlayer.seekInterval}</span>
-                </span>
-                <span className="flex items-center gap-1 text-[12px] text-white/60 tabular-nums">
-                  <span>±{seekIntervalSeconds}s</span>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                </span>
-              </button>
+              />
 
               <div className="my-1 border-t border-white/10" />
 
               {/* Stream Mode Switcher (Drive episodes) */}
               {canSwitchStreamMode && (
-                <button
-                  type="button"
-                  role="menuitem"
+                <SettingsNavRow
+                  icon={<Cloud className="h-4 w-4 text-white/65" strokeWidth={1.9} />}
+                  label={t.cinemaPlayer.streamMode}
+                  value={streamModeLabel}
+                  showChevron={false}
+                  testId="cinema-settings-stream-mode-row"
                   onClick={() => {
                     onToggleStreamMode();
                     onClose();
                   }}
-                  data-testid="cinema-settings-stream-mode-row"
-                  className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/92 transition-colors hover:bg-white/10 sm:min-h-[38px] cursor-pointer"
-                >
-                  <span className="flex shrink-0 items-center gap-2.5">
-                    <Cloud className="h-4 w-4 text-white/65" strokeWidth={1.9} />
-                    <span className="font-medium">{t.cinemaPlayer.streamMode}</span>
-                  </span>
-                  <span className="truncate max-w-[130px] text-[12px] text-white/60">
-                    {streamModeLabel}
-                  </span>
-                </button>
+                />
               )}
 
               {/* Keyboard Shortcuts Sheet trigger */}
               <button
                 type="button"
-                role="menuitem"
                 onClick={() => {
                   onClose();
                   onOpenShortcuts();
@@ -438,15 +519,7 @@ export function CinemaSettingsMenu({
                 className="flex min-h-[40px] w-full items-center gap-1.5 rounded-xl border-b border-white/10 px-2 py-1.5 text-left text-[12.5px] font-semibold text-white/90 hover:bg-white/10 sm:min-h-[34px] cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4 text-white/70" />
-                <span>
-                  {view === 'audio'
-                    ? t.cinemaPlayer.audioTrack
-                    : view === 'subtitles'
-                      ? t.cinemaPlayer.subtitles
-                      : view === 'speed'
-                        ? t.cinemaPlayer.playbackSpeed
-                        : t.cinemaPlayer.seekInterval}
-                </span>
+                <span>{getSettingsSubviewTitle(view, t.cinemaPlayer)}</span>
               </button>
 
               {/* Audio Submenu */}
@@ -467,26 +540,16 @@ export function CinemaSettingsMenu({
                           ? idx === 0
                           : selectedAudioStream === track.streamIndex;
                       return (
-                        <button
+                        <SettingsSelectOption
                           key={track.streamIndex}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected}
+                          selected={isSelected}
+                          label={label}
+                          testId={`cinema-audio-option-${track.streamIndex}`}
                           onClick={() => {
                             onSelectAudioStream(track.streamIndex, label);
                             onClose();
                           }}
-                          data-testid={`cinema-audio-option-${track.streamIndex}`}
-                          className={cn(
-                            'flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
-                            isSelected
-                              ? 'bg-[#0A84FF] font-semibold text-white'
-                              : 'text-white/85 hover:bg-white/10'
-                          )}
-                        >
-                          <span className="truncate">{label}</span>
-                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
-                        </button>
+                        />
                       );
                     })
                   )}
@@ -497,53 +560,26 @@ export function CinemaSettingsMenu({
               {view === 'subtitles' && (
                 <div className="space-y-1.5 pt-0.5">
                   <div className="space-y-0.5">
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={activeSubtitleId === null}
+                    <SettingsSelectOption
+                      selected={activeSubtitleId === null}
+                      label={t.cinemaPlayer.subtitlesOff}
+                      testId="cinema-subtitle-option-off"
                       onClick={() => {
                         onSelectSubtitle(null, t.cinemaPlayer.subtitlesOff);
                       }}
-                      data-testid="cinema-subtitle-option-off"
-                      className={cn(
-                        'flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
-                        activeSubtitleId === null
-                          ? 'bg-[#0A84FF] font-semibold text-white'
-                          : 'text-white/85 hover:bg-white/10'
-                      )}
-                    >
-                      <span>{t.cinemaPlayer.subtitlesOff}</span>
-                      {activeSubtitleId === null && (
-                        <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
-                      )}
-                    </button>
+                    />
 
-                    {subtitleOptions.map((option) => {
-                      const isSelected = activeSubtitleId === option.id;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected}
-                          onClick={() => {
-                            onSelectSubtitle(option.id, option.label);
-                          }}
-                          data-testid={`cinema-subtitle-option-${option.id}`}
-                          className={cn(
-                            'flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
-                            isSelected
-                              ? 'bg-[#0A84FF] font-semibold text-white'
-                              : 'text-white/85 hover:bg-white/10'
-                          )}
-                        >
-                          <span className="truncate">{option.label}</span>
-                          {isSelected && (
-                            <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
-                          )}
-                        </button>
-                      );
-                    })}
+                    {subtitleOptions.map((option) => (
+                      <SettingsSelectOption
+                        key={option.id}
+                        selected={activeSubtitleId === option.id}
+                        label={option.label}
+                        testId={`cinema-subtitle-option-${option.id}`}
+                        onClick={() => {
+                          onSelectSubtitle(option.id, option.label);
+                        }}
+                      />
+                    ))}
 
                     {loadingSubtitles && activeSubtitleId && (
                       <p
@@ -641,6 +677,64 @@ export function CinemaSettingsMenu({
                           />
                         </span>
                       </button>
+                      {liveTranslateActive && onToggleAudioAssistedTranslation && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={audioAssistedTranslation}
+                          onClick={onToggleAudioAssistedTranslation}
+                          data-testid="cinema-subtitle-audio-assist-toggle"
+                          className="mt-1 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-white/90 hover:bg-white/10 active:scale-[0.985] transition-[background-color,transform] duration-150 sm:min-h-[38px] cursor-pointer"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <AudioWaveform
+                              className={cn(
+                                'h-4 w-4 shrink-0 transition-colors duration-150',
+                                audioAssistedTranslation ? 'text-[#409CFF]' : 'text-white/60'
+                              )}
+                              strokeWidth={1.9}
+                            />
+                            <span className="min-w-0">
+                              <span className="block truncate text-[12.5px] font-medium">
+                                {locale === 'en'
+                                  ? 'Listen to audio (AI + Gender)'
+                                  : locale === 'ja'
+                                    ? '音声を参照 (AI・性別補正)'
+                                    : 'Ouvir áudio original (IA + Gênero)'}
+                              </span>
+                              <span className="block truncate text-[10.5px] text-white/55">
+                                {canUseAudioAssistedTranslation
+                                  ? locale === 'en'
+                                    ? 'Uses Japanese voice & cast for gender'
+                                    : locale === 'ja'
+                                      ? '日本語音声とキャスト情報で口調を補正'
+                                      : 'Usa voz japonesa + elenco para gênero'
+                                  : locale === 'en'
+                                    ? 'Applies automatically on Drive streams'
+                                    : locale === 'ja'
+                                      ? 'Drive ストリーム再生時に自動適用'
+                                      : 'Ativa automaticamente em streams Drive'}
+                              </span>
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-150',
+                              audioAssistedTranslation ? 'bg-[#0A84FF]' : 'bg-white/22'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                                audioAssistedTranslation
+                                  ? 'translate-x-[18px]'
+                                  : 'translate-x-[2px]'
+                              )}
+                            />
+                          </span>
+                        </button>
+                      )}
                       {liveTranslateError && (
                         <div className="mt-1.5 flex items-start justify-between gap-2 px-2.5">
                           <p className="text-[11px] leading-snug text-[#FF6961]">
@@ -755,7 +849,7 @@ export function CinemaSettingsMenu({
                                 className={cn(
                                   'flex items-center justify-between gap-1.5 rounded-[9px] px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors cursor-pointer last:odd:col-span-2',
                                   active
-                                    ? 'bg-[#0A84FF] text-white font-semibold'
+                                    ? 'bg-[#0070E0] text-white font-semibold'
                                     : 'bg-white/[0.08] text-white/80 hover:bg-white/14 hover:text-white'
                                 )}
                               >
@@ -960,8 +1054,8 @@ export function CinemaSettingsMenu({
                               className={cn(
                                 'inline-flex h-8.5 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[11.5px] font-semibold transition-[background-color,opacity,transform] duration-150 active:scale-[0.97]',
                                 canRunAutoSync && !autoSyncBusy
-                                  ? 'bg-[#0A84FF] text-white hover:bg-[#0A84FF]/90 cursor-pointer shadow-[0_1px_4px_rgba(10,132,255,0.35)]'
-                                  : 'bg-white/[0.08] text-white/45 cursor-not-allowed'
+                                  ? 'bg-[#0070E0] text-white hover:bg-[#005EC4] cursor-pointer shadow-[0_1px_4px_rgba(0,112,224,0.38)]'
+                                  : 'bg-white/[0.08] text-white/55 cursor-not-allowed'
                               )}
                             >
                               {autoSyncBusy ? (
@@ -1068,66 +1162,42 @@ export function CinemaSettingsMenu({
               {/* Playback Speed Submenu */}
               {view === 'speed' && (
                 <div className="space-y-0.5 pt-0.5">
-                  {PLAYBACK_SPEEDS.map((speed) => {
-                    const selected = playbackRate === speed;
-                    return (
-                      <button
-                        key={speed}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        onClick={() => {
-                          onSelectPlaybackRate(speed);
-                          onClose();
-                        }}
-                        data-testid={`cinema-speed-option-${speed}`}
-                        className={cn(
-                          'flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
-                          selected
-                            ? 'bg-[#0A84FF] font-semibold text-white'
-                            : 'text-white/85 hover:bg-white/10'
-                        )}
-                      >
-                        <span className="tabular-nums">
-                          {speed === 1
-                            ? `${speed}× (${t.cinemaPlayer.speedOptionNormal})`
-                            : `${speed}×`}
-                        </span>
-                        {selected && <Check className="h-3.5 w-3.5" strokeWidth={2.5} />}
-                      </button>
-                    );
-                  })}
+                  {PLAYBACK_SPEEDS.map((speed) => (
+                    <SettingsSelectOption
+                      key={speed}
+                      selected={playbackRate === speed}
+                      label={
+                        speed === 1
+                          ? `${speed}× (${t.cinemaPlayer.speedOptionNormal})`
+                          : `${speed}×`
+                      }
+                      tabular
+                      testId={`cinema-speed-option-${speed}`}
+                      onClick={() => {
+                        onSelectPlaybackRate(speed);
+                        onClose();
+                      }}
+                    />
+                  ))}
                 </div>
               )}
 
               {/* Seek Interval Submenu */}
               {view === 'seek' && (
                 <div className="space-y-0.5 pt-0.5">
-                  {SEEK_INTERVAL_OPTIONS.map((seconds) => {
-                    const selected = seekIntervalSeconds === seconds;
-                    return (
-                      <button
-                        key={seconds}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        onClick={() => {
-                          onSelectSeekInterval(seconds);
-                          onClose();
-                        }}
-                        data-testid={`cinema-seek-option-${seconds}`}
-                        className={cn(
-                          'flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] transition-colors sm:min-h-[36px] cursor-pointer',
-                          selected
-                            ? 'bg-[#0A84FF] font-semibold text-white'
-                            : 'text-white/85 hover:bg-white/10'
-                        )}
-                      >
-                        <span className="tabular-nums">±{seconds}s</span>
-                        {selected && <Check className="h-3.5 w-3.5" strokeWidth={2.5} />}
-                      </button>
-                    );
-                  })}
+                  {SEEK_INTERVAL_OPTIONS.map((seconds) => (
+                    <SettingsSelectOption
+                      key={seconds}
+                      selected={seekIntervalSeconds === seconds}
+                      label={`±${seconds}s`}
+                      tabular
+                      testId={`cinema-seek-option-${seconds}`}
+                      onClick={() => {
+                        onSelectSeekInterval(seconds);
+                        onClose();
+                      }}
+                    />
+                  ))}
                 </div>
               )}
             </div>
@@ -1136,4 +1206,4 @@ export function CinemaSettingsMenu({
       )}
     </AnimatePresence>
   );
-}
+});

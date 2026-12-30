@@ -4,13 +4,28 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { sanitizeSeekStartSeconds } from '../src/lib/player-utils.ts';
+import { redactSensitiveLogText } from './apiSecurity.ts';
+import { getMediaBinaries } from './mediaBinaries.ts';
 
 export const HLS_SEGMENT_DURATION_SECONDS = 3;
 export const HLS_MAX_CONCURRENT_WORKERS = 3;
-export const HLS_WORKER_LOOKAHEAD_RESTART_SEGMENTS = 3;
-export const HLS_WORKER_MAX_LEAD_SEGMENTS = 24;
+/**
+ * 4 segments (= 12s) keeps a running FFmpeg worker alive during standard +10s
+ * skips and hls.js parallel prefetch bursts instead of thrashing processes.
+ */
+export const HLS_WORKER_LOOKAHEAD_RESTART_SEGMENTS = 4;
+export const HLS_WORKER_MAX_LEAD_SEGMENTS = 28;
+/**
+ * When reading from the local NVMe/tmpfs episode cache (zero Drive API bandwidth),
+ * pre-transcode up to 6 minutes ahead (120 x 3s) and retain up to 30 minutes (600 x 3s)
+ * on disk so timeline jumps across the episode resolve as <2ms cache hits.
+ */
+export const HLS_WORKER_LOCAL_MAX_LEAD_SEGMENTS = 120;
 export const HLS_WORKER_IDLE_TTL_MS = 90_000;
-export const HLS_MAX_CACHED_SEGMENTS_PER_SESSION = 140;
+export const HLS_SESSION_CACHE_TTL_MS = 12 * 60_000;
+export const HLS_MAX_SESSIONS = 6;
+export const HLS_MAX_CACHED_SEGMENTS_PER_SESSION = 600;
+export const HLS_COLD_SEEK_PRIORITY_SEGMENTS = 2;
 
 export interface HlsPlaylistOptions {
   durationSeconds: number;
@@ -27,12 +42,50 @@ export interface HlsWorkerStateSnapshot {
 export interface DriveHlsFfmpegArgsOptions {
   driveUrl: string;
   accessToken: string;
+  /** Optional local NVMe/tmpfs cached episode path bypassing Google Drive HTTPS completely */
+  localInputPath?: string | null;
   startSegment: number;
   segmentDuration?: number;
   audioStreamIndex: number | null;
   compatMode: boolean;
+  /**
+   * When true (source audio is already browser-compatible stereo AAC and not in compatMode),
+   * copies audio packets directly (`-c:a copy`) for faster seeks and zero generation loss.
+   */
+  canCopyAudio?: boolean;
+  /**
+   * When true (explicitly verified regular-GOP 8-bit H.264 stream), remuxes video via
+   * `-c:v copy -bsf:v h264_mp4toannexb` instead of re-encoding on CPU.
+   */
+  canCopyVideo?: boolean;
   segmentFilePattern: string;
   playlistFilePath: string;
+}
+
+export type HlsSegmentEnsureResult =
+  | { status: 'ready'; filePath: string; fromCache: boolean }
+  | { status: 'superseded' }
+  | { status: 'aborted' }
+  | { status: 'timeout' }
+  | { status: 'failed' };
+
+/**
+ * Determines whether a probed audio track can be safely stream-copied (`-c:a copy`)
+ * into HLS MPEG-TS without re-encoding (stereo/mono AAC only; multi-channel or non-AAC
+ * tracks are transcoded to stereo AAC for universal browser MSE compatibility).
+ */
+export function canCopyHlsAudioTrack(
+  codec: string | null | undefined,
+  channels: number | null | undefined,
+  compatMode: boolean
+): boolean {
+  if (compatMode) return false;
+  const cleanCodec = (codec ?? '').trim().toLowerCase();
+  if (cleanCodec !== 'aac') return false;
+  if (typeof channels === 'number' && Number.isFinite(channels) && channels > 2) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -99,9 +152,9 @@ export function buildHlsVodPlaylist({
 
 /**
  * Decides whether a rolling FFmpeg HLS worker must be restarted for `requestedSegment`.
- * - Keeps the active worker running if `requestedSegment` is within a small lookahead
+ * - Keeps the active worker running if `requestedSegment` is within a lookahead
  *   window ahead of the current production frontier (avoids redundant restarts during
- *   sequential playback or short +10s skips).
+ *   sequential playback, parallel prefetching, or short +10s skips).
  * - Restarts immediately on cold backward or far-forward jumps when the segment is not cached.
  */
 export function shouldRestartHlsWorker(
@@ -114,6 +167,22 @@ export function shouldRestartHlsWorker(
   const frontier = Math.max(worker.startSegment, worker.highestProducedSegment);
   if (requestedSegment > frontier + maxLookaheadSegments) return true;
   return false;
+}
+
+/**
+ * Decides whether an in-flight segment waiter should seamlessly re-attach to a newly
+ * spawned worker instead of failing as superseded (fixes parallel prefetch races where
+ * `seg_N+1` arrives right as `seg_N` spawns a worker at `N`).
+ */
+export function canWaiterReattachToWorker(
+  worker: HlsWorkerStateSnapshot | null,
+  requestedSegment: number,
+  maxLookaheadSegments: number = HLS_WORKER_LOOKAHEAD_RESTART_SEGMENTS
+): boolean {
+  if (!worker || !worker.alive) return false;
+  if (requestedSegment < worker.startSegment) return false;
+  const frontier = Math.max(worker.startSegment, worker.highestProducedSegment);
+  return requestedSegment <= frontier + maxLookaheadSegments;
 }
 
 /**
@@ -148,19 +217,25 @@ export function selectHlsSegmentsToPrune(
 }
 
 /**
- * Builds deterministic FFmpeg arguments for on-demand keyframe-aligned MPEG-TS HLS transcoding.
- * - Uses `-muxdelay 0 -muxpreload 0 -output_ts_offset <startSec>` so every segment carries
- *   sample-accurate episode timestamps regardless of random seek position.
- * - Forces IDR keyframes at exact `segmentDuration` boundaries (`-force_key_frames` + `-sc_threshold 0`)
- *   with `-hls_flags temp_file+independent_segments` for atomic writes and zero open-GOP stutter.
+ * Builds deterministic FFmpeg arguments for on-demand keyframe-aligned MPEG-TS HLS streaming
+ * following Jellyfin DynamicHlsController + VOD QoE best practices:
+ * - Compact probe budget (`1500k` / `1.0s`) since `ffprobe` already inspected the stream.
+ * - Drops `-tune zerolatency` so x264 uses multi-core frame threading (~20% faster and smaller `.ts`).
+ * - Applies VBV rate caps (`-maxrate` / `-bufsize`) to prevent bitrate spikes stalling MSE playback.
+ * - Supports lossless `-c:a copy` when audio is already stereo AAC, and `-c:v copy` remux when verified.
+ * - Uses `-muxdelay 0 -muxpreload 0 -output_ts_offset <startSec>` with exact IDR boundaries
+ *   (`-force_key_frames` + `-sc_threshold 0`) and `temp_file+independent_segments` atomic writes.
  */
 export function buildDriveHlsFfmpegArgs({
   driveUrl,
   accessToken,
+  localInputPath = null,
   startSegment,
   segmentDuration = HLS_SEGMENT_DURATION_SECONDS,
   audioStreamIndex,
   compatMode,
+  canCopyAudio = false,
+  canCopyVideo = false,
   segmentFilePattern,
   playlistFilePath,
 }: DriveHlsFfmpegArgsOptions): string[] {
@@ -170,82 +245,136 @@ export function buildDriveHlsFfmpegArgs({
       : HLS_SEGMENT_DURATION_SECONDS;
   const safeStartSeg = Math.max(0, Math.floor(startSegment));
   const startSeconds = sanitizeSeekStartSeconds(safeStartSeg * safeSeg);
+  const useLocalInput = Boolean(localInputPath && localInputPath.trim());
+  const useVideoCopy = Boolean(canCopyVideo && !compatMode && startSeconds === 0);
+  // Only stream-copy stereo AAC from segment 0: on mid-file `-ss` seeks, FFmpeg cannot
+  // sample-trim copied AAC frames back to the preceding video keyframe, which leaks
+  // earlier audio timestamps into the segment and breaks hls.js PTS alignment.
+  const useAudioCopy = Boolean(canCopyAudio && !compatMode && startSeconds === 0);
 
   const args: string[] = [
     '-hide_banner',
     '-loglevel',
     'error',
+    // Avoid `+genpts` on Matroska MKV inputs: MKV stores PTS without DTS, and synthesizing
+    // PTS over B-frame pyramids shifts video by +1 frame (+42ms) relative to audio.
     '-fflags',
-    '+genpts+discardcorrupt',
+    '+discardcorrupt',
     '-probesize',
-    '4M',
+    useLocalInput ? '512k' : '1500k',
     '-analyzeduration',
-    '2500000',
+    useLocalInput ? '500000' : '1000000',
     '-threads',
     '0',
-    '-reconnect',
-    '1',
-    '-reconnect_streamed',
-    '1',
-    '-reconnect_delay_max',
-    '4',
-    '-headers',
-    `Authorization: Bearer ${accessToken}\r\n`,
   ];
+
+  if (!useLocalInput) {
+    args.push(
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '4',
+      '-headers',
+      `Authorization: Bearer ${accessToken}\r\n`
+    );
+  }
 
   if (startSeconds > 0) {
     args.push('-ss', String(startSeconds));
   }
 
-  const videoFilter = compatMode
-    ? "scale='min(1280,trunc(iw/2)*2)':-2:flags=fast_bilinear,format=yuv420p"
-    : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
-
   args.push(
     '-i',
-    driveUrl,
+    useLocalInput ? String(localInputPath).trim() : driveUrl,
     '-map',
     '0:v:0?',
     '-map',
     audioStreamIndex !== null ? `0:${audioStreamIndex}` : '0:a:0?',
     '-sn',
-    '-dn',
-    '-vf',
-    videoFilter,
-    '-c:v',
-    'libx264',
-    '-profile:v',
-    compatMode ? 'main' : 'high',
-    '-level:v',
-    compatMode ? '3.1' : '4.1',
-    '-preset',
-    'ultrafast',
-    '-tune',
-    'zerolatency',
-    '-crf',
-    compatMode ? '24' : '22',
-    '-force_key_frames',
-    `expr:gte(t,n_forced*${safeSeg})`,
-    '-sc_threshold',
-    '0',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-    '-b:a',
-    compatMode ? '128k' : '160k',
+    '-dn'
+  );
+
+  if (useVideoCopy) {
+    args.push(
+      '-copyts',
+      '-avoid_negative_ts',
+      'disabled',
+      '-c:v',
+      'copy',
+      '-bsf:v',
+      'h264_mp4toannexb'
+    );
+  } else {
+    const videoFilter = compatMode
+      ? "scale='min(1280,trunc(iw/2)*2)':-2:flags=fast_bilinear,format=yuv420p"
+      : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
+
+    args.push(
+      // Preserve exact source presentation timestamps across VFR anime cuts (23.976/29.97fps)
+      // instead of FFmpeg's default CFR resampling, which causes ~100ms A/V lip-sync drift.
+      '-vsync',
+      'passthrough',
+      '-vf',
+      videoFilter,
+      '-c:v',
+      'libx264',
+      '-profile:v',
+      compatMode ? 'main' : 'high',
+      '-level:v',
+      compatMode ? '3.1' : '4.1',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      compatMode ? '25' : '23',
+      '-maxrate',
+      compatMode ? '3200k' : '6500k',
+      '-bufsize',
+      compatMode ? '6400k' : '13000k',
+      '-flags',
+      '+cgop',
+      '-force_key_frames',
+      `expr:gte(t,n_forced*${safeSeg})`,
+      '-sc_threshold',
+      '0',
+      '-pix_fmt',
+      'yuv420p'
+    );
+  }
+
+  if (useAudioCopy) {
+    args.push('-c:a', 'copy');
+  } else {
+    args.push(
+      // Gently heal audio timestamp discontinuities without forcing `first_pts=0` drift
+      '-af',
+      'aresample=async=1000',
+      '-c:a',
+      'aac',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-b:a',
+      compatMode ? '128k' : '160k'
+    );
+  }
+
+  args.push(
     '-max_muxing_queue_size',
-    '1024',
+    '2048',
     '-muxdelay',
     '0',
     '-muxpreload',
-    '0',
-    '-output_ts_offset',
-    String(startSeconds),
+    '0'
+  );
+
+  if (!useVideoCopy) {
+    args.push('-output_ts_offset', String(startSeconds));
+  }
+
+  args.push(
     '-f',
     'hls',
     '-hls_time',
@@ -267,9 +396,11 @@ export function buildDriveHlsFfmpegArgs({
 }
 
 interface HlsWorkerRuntime {
-  proc: ChildProcess;
+  proc: ChildProcess | null;
   startSegment: number;
   highestProducedSegment: number;
+  spawnedAt: number;
+  isLocalBacked: boolean;
   alive: boolean;
   exitedCode: number | null;
   stderrTail: string;
@@ -277,21 +408,27 @@ interface HlsWorkerRuntime {
 
 interface HlsSessionState {
   key: string;
-  ticket: string;
+  cacheScope: string;
+  tickets: Set<string>;
   dir: string;
   totalSegments: number;
   audioStreamIndex: number | null;
   compatMode: boolean;
+  canCopyAudio: boolean;
   worker: HlsWorkerRuntime | null;
   lastActivityAt: number;
   activeRequestedSegment: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  cacheExpireTimer: ReturnType<typeof setTimeout> | null;
   leadMonitorTimer: ReturnType<typeof setInterval> | null;
+  waiterNotifiers: Set<() => void>;
+  dirWatcher: fs.FSWatcher | null;
 }
 
 /**
- * Manages per-ticket on-demand rolling FFmpeg HLS transcode sessions with
- * atomic `.ts` segment caching, idle/lead throttling, and deterministic cleanup.
+ * Manages persistent fileId-scoped on-demand rolling FFmpeg HLS sessions with
+ * atomic `.ts` segment caching, event-driven segment wakeups, waiter re-attachment
+ * across parallel prefetches, cold-seek priority signaling, and deterministic cleanup.
  */
 export class DriveHlsSessionManager {
   private readonly sessions = new Map<string, HlsSessionState>();
@@ -311,16 +448,26 @@ export class DriveHlsSessionManager {
   }
 
   private buildSessionKey(
-    ticket: string,
+    cacheScope: string,
     audioStreamIndex: number | null,
     compatMode: boolean
   ): string {
     const audioTag = audioStreamIndex !== null ? String(audioStreamIndex) : 'def';
-    return `${ticket}:a${audioTag}:c${compatMode ? 1 : 0}`;
+    return `${cacheScope}:a${audioTag}:c${compatMode ? 1 : 0}`;
   }
 
   private segmentPath(dir: string, segIndex: number): string {
     return path.join(dir, `seg_${segIndex}.ts`);
+  }
+
+  private notifyWaiters(session: HlsSessionState): void {
+    for (const notify of Array.from(session.waiterNotifiers)) {
+      try {
+        notify();
+      } catch {
+        // Ignore individual waiter callback errors
+      }
+    }
   }
 
   private scanHighestProducedFrom(session: HlsSessionState, startSeg: number): number {
@@ -337,16 +484,20 @@ export class DriveHlsSessionManager {
 
   private pruneDistantSegments(session: HlsSessionState, anchorSegment: number): void {
     try {
+      const maxSegments =
+        os.totalmem() < 2 * 1024 * 1024 * 1024
+          ? 40
+          : HLS_MAX_CACHED_SEGMENTS_PER_SESSION;
       const files = fs
         .readdirSync(session.dir)
         .filter((f) => /^seg_\d+\.ts$/.test(f));
-      if (files.length <= HLS_MAX_CACHED_SEGMENTS_PER_SESSION) return;
+      if (files.length <= maxSegments) return;
 
       const indices = files.map((name) => Number.parseInt(name.slice(4, -3), 10));
       const indicesToRemove = selectHlsSegmentsToPrune(
         indices,
         anchorSegment,
-        HLS_MAX_CACHED_SEGMENTS_PER_SESSION
+        maxSegments
       );
       for (const idx of indicesToRemove) {
         try {
@@ -368,7 +519,7 @@ export class DriveHlsSessionManager {
     if (session.worker) {
       const w = session.worker;
       w.alive = false;
-      if (!w.proc.killed) {
+      if (w.proc && !w.proc.killed) {
         try {
           w.proc.kill('SIGKILL');
         } catch {
@@ -376,6 +527,7 @@ export class DriveHlsSessionManager {
         }
       }
       session.worker = null;
+      this.notifyWaiters(session);
     }
   }
 
@@ -391,7 +543,20 @@ export class DriveHlsSessionManager {
     }
   }
 
-  private resetIdleTimer(session: HlsSessionState): void {
+  private enforceSessionCap(excludeKey: string): void {
+    if (this.sessions.size < HLS_MAX_SESSIONS) return;
+    const candidates = Array.from(this.sessions.values())
+      .filter((s) => s.key !== excludeKey && !s.worker?.alive)
+      .sort((a, b) => a.lastActivityAt - b.lastActivityAt);
+
+    while (this.sessions.size >= HLS_MAX_SESSIONS && candidates.length > 0) {
+      const oldest = candidates.shift();
+      if (!oldest) break;
+      this.destroySession(oldest.key, oldest);
+    }
+  }
+
+  private resetIdleTimers(session: HlsSessionState): void {
     session.lastActivityAt = Date.now();
     if (session.idleTimer) {
       clearTimeout(session.idleTimer);
@@ -400,54 +565,93 @@ export class DriveHlsSessionManager {
       session.idleTimer = null;
       this.stopWorker(session);
     }, HLS_WORKER_IDLE_TTL_MS);
+
+    if (session.cacheExpireTimer) {
+      clearTimeout(session.cacheExpireTimer);
+    }
+    session.cacheExpireTimer = setTimeout(() => {
+      session.cacheExpireTimer = null;
+      if (!session.worker?.alive && session.waiterNotifiers.size === 0) {
+        this.destroySession(session.key, session);
+      }
+    }, HLS_SESSION_CACHE_TTL_MS);
   }
 
   private getOrCreateSession(options: {
     ticket: string;
+    fileId?: string;
     audioStreamIndex: number | null;
     compatMode: boolean;
+    canCopyAudio?: boolean;
     totalSegments: number;
   }): HlsSessionState {
+    const cacheScope = (options.fileId && options.fileId.trim()) || options.ticket;
     const key = this.buildSessionKey(
-      options.ticket,
+      cacheScope,
       options.audioStreamIndex,
       options.compatMode
     );
     const existing = this.sessions.get(key);
     if (existing) {
+      existing.tickets.add(options.ticket);
       existing.totalSegments = Math.max(existing.totalSegments, options.totalSegments);
-      this.resetIdleTimer(existing);
+      if (typeof options.canCopyAudio === 'boolean') {
+        existing.canCopyAudio = options.canCopyAudio;
+      }
+      this.resetIdleTimers(existing);
       return existing;
     }
 
-    // Stop any worker running for another variant of the same ticket (e.g. audio switch)
+    // Stop any worker running for another variant of the same file/ticket (e.g. audio or compat switch)
     for (const s of this.sessions.values()) {
-      if (s.ticket === options.ticket && s.key !== key) {
+      if ((s.cacheScope === cacheScope || s.tickets.has(options.ticket)) && s.key !== key) {
         this.stopWorker(s);
       }
     }
 
+    this.enforceSessionCap(key);
+
+    const safeTag = cacheScope.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'hls';
     const dir = path.join(
       os.tmpdir(),
-      `replay-hls-${options.ticket.slice(0, 10)}-${randomBytes(4).toString('hex')}`
+      `replay-hls-${safeTag}-${randomBytes(4).toString('hex')}`
     );
     fs.mkdirSync(dir, { recursive: true });
 
     const created: HlsSessionState = {
       key,
-      ticket: options.ticket,
+      cacheScope,
+      tickets: new Set([options.ticket]),
       dir,
       totalSegments: options.totalSegments,
       audioStreamIndex: options.audioStreamIndex,
       compatMode: options.compatMode,
+      canCopyAudio: Boolean(options.canCopyAudio),
       worker: null,
       lastActivityAt: Date.now(),
       activeRequestedSegment: 0,
       idleTimer: null,
+      cacheExpireTimer: null,
       leadMonitorTimer: null,
+      waiterNotifiers: new Set(),
+      dirWatcher: null,
     };
+
+    try {
+      created.dirWatcher = fs.watch(dir, (_eventType, filename) => {
+        if (typeof filename === 'string' && /^seg_\d+\.ts$/.test(filename)) {
+          this.notifyWaiters(created);
+        }
+      });
+      created.dirWatcher.on('error', () => {
+        // Fallback polling continues safely if fs.watch encounters OS limits
+      });
+    } catch {
+      created.dirWatcher = null;
+    }
+
     this.sessions.set(key, created);
-    this.resetIdleTimer(created);
+    this.resetIdleTimers(created);
     return created;
   }
 
@@ -455,36 +659,60 @@ export class DriveHlsSessionManager {
     session: HlsSessionState;
     driveUrl: string;
     accessToken: string;
+    localInputPath?: string | null;
     startSegment: number;
   }): HlsWorkerRuntime {
-    const { session, driveUrl, accessToken, startSegment } = options;
+    const { session, driveUrl, accessToken, localInputPath = null, startSegment } = options;
     this.stopWorker(session);
     this.enforceWorkerLimit(session.key);
 
     const segmentFilePattern = path.join(session.dir, 'seg_%d.ts');
     const playlistFilePath = path.join(session.dir, 'worker.m3u8');
+    const isLocalBacked = Boolean(localInputPath && localInputPath.trim());
 
     const args = buildDriveHlsFfmpegArgs({
       driveUrl,
       accessToken,
+      localInputPath,
       startSegment,
       segmentDuration: HLS_SEGMENT_DURATION_SECONDS,
       audioStreamIndex: session.audioStreamIndex,
       compatMode: session.compatMode,
+      canCopyAudio: session.canCopyAudio,
       segmentFilePattern,
       playlistFilePath,
     });
 
-    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const ffmpegBin = getMediaBinaries().ffmpegPath;
+    if (!ffmpegBin) {
+      const deadWorker: HlsWorkerRuntime = {
+        proc: null,
+        startSegment,
+        highestProducedSegment: startSegment - 1,
+        spawnedAt: Date.now(),
+        isLocalBacked,
+        alive: false,
+        exitedCode: 127,
+        stderrTail: 'FFmpeg binary unavailable on host',
+      };
+      session.worker = deadWorker;
+      this.notifyWaiters(session);
+      return deadWorker;
+    }
+
+    const proc = spawn(ffmpegBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     const worker: HlsWorkerRuntime = {
       proc,
       startSegment,
       highestProducedSegment: startSegment - 1,
+      spawnedAt: Date.now(),
+      isLocalBacked,
       alive: true,
       exitedCode: null,
       stderrTail: '',
     };
     session.worker = worker;
+    this.notifyWaiters(session);
 
     proc.stderr?.on('data', (chunk: Buffer) => {
       worker.stderrTail = (worker.stderrTail + chunk.toString('utf8')).slice(-1536);
@@ -498,6 +726,7 @@ export class DriveHlsSessionManager {
           session.leadMonitorTimer = null;
         }
       }
+      this.notifyWaiters(session);
     });
 
     proc.on('close', (code) => {
@@ -511,9 +740,14 @@ export class DriveHlsSessionManager {
         clearInterval(session.leadMonitorTimer);
         session.leadMonitorTimer = null;
       }
+      this.notifyWaiters(session);
     });
 
-    // Throttle runaway background transcoding when user pauses or watches slowly
+    // Throttle runaway background transcoding relative to active playback cursor;
+    // when backed by local disk cache, pre-transcode up to 6 minutes ahead for instant jumps.
+    const maxLeadSegments = isLocalBacked
+      ? HLS_WORKER_LOCAL_MAX_LEAD_SEGMENTS
+      : HLS_WORKER_MAX_LEAD_SEGMENTS;
     session.leadMonitorTimer = setInterval(() => {
       if (!worker.alive || session.worker !== worker) return;
       const latest = this.scanHighestProducedFrom(session, worker.startSegment);
@@ -523,7 +757,7 @@ export class DriveHlsSessionManager {
         shouldThrottleHlsWorkerLead(
           worker.highestProducedSegment,
           session.activeRequestedSegment,
-          HLS_WORKER_MAX_LEAD_SEGMENTS
+          maxLeadSegments
         )
       ) {
         this.stopWorker(session);
@@ -534,47 +768,80 @@ export class DriveHlsSessionManager {
   }
 
   /**
-   * Ensures `segIndex` is produced and returns its local file path (or null on abort/failure).
+   * Returns true while an active HLS worker for this file/ticket is in its critical
+   * cold-seek/startup window (producing the first 2 segments) so background tasks like
+   * remote Drive thumbnail extraction can yield CPU and bandwidth to video playback.
    */
-  async ensureSegmentReady(options: {
+  isColdSeekInProgress(ticketOrFileId: string): boolean {
+    const now = Date.now();
+    for (const session of this.sessions.values()) {
+      if (
+        session.cacheScope !== ticketOrFileId &&
+        !session.tickets.has(ticketOrFileId)
+      ) {
+        continue;
+      }
+      const w = session.worker;
+      if (!w || !w.alive) continue;
+      const produced = Math.max(0, w.highestProducedSegment - w.startSegment + 1);
+      if (produced < HLS_COLD_SEEK_PRIORITY_SEGMENTS && now - w.spawnedAt < 18_000) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Ensures `segIndex` is produced and returns a structured result distinguishing
+   * cache/ready hits from superseded seeks, client aborts, timeouts, and FFmpeg failures.
+   */
+  async ensureSegmentReadyDetailed(options: {
     ticket: string;
+    fileId?: string;
     driveUrl: string;
     accessToken: string;
+    localInputPath?: string | null;
     audioStreamIndex: number | null;
     compatMode: boolean;
+    canCopyAudio?: boolean;
     totalSegments: number;
     segIndex: number;
     signal?: AbortSignal;
     timeoutMs?: number;
-  }): Promise<{ filePath: string; fromCache: boolean } | null> {
+  }): Promise<HlsSegmentEnsureResult> {
     const {
       ticket,
+      fileId,
       driveUrl,
       accessToken,
+      localInputPath = null,
       audioStreamIndex,
       compatMode,
+      canCopyAudio,
       totalSegments,
       segIndex,
       signal,
-      timeoutMs = 22_000,
+      timeoutMs = 26_000,
     } = options;
 
-    if (segIndex < 0 || segIndex >= totalSegments) return null;
+    if (segIndex < 0 || segIndex >= totalSegments) {
+      return { status: 'failed' };
+    }
 
     const session = this.getOrCreateSession({
       ticket,
+      fileId,
       audioStreamIndex,
       compatMode,
+      canCopyAudio,
       totalSegments,
     });
-    // Always track the user's current playback cursor (not monotonic max) so backward seeks
-    // still anchor segment pruning and lead throttling around the active position.
     session.activeRequestedSegment = segIndex;
 
     const targetPath = this.segmentPath(session.dir, segIndex);
     try {
       if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 0) {
-        return { filePath: targetPath, fromCache: true };
+        return { status: 'ready', filePath: targetPath, fromCache: true };
       }
     } catch {
       // File may have been pruned concurrently; fall through to worker check
@@ -603,35 +870,38 @@ export class DriveHlsSessionManager {
         session,
         driveUrl,
         accessToken,
+        localInputPath,
         startSegment: segIndex,
       });
     }
 
-    const activeWorker = session.worker;
+    let watchedWorker = session.worker;
     const deadline = Date.now() + timeoutMs;
 
     return new Promise((resolve) => {
       let settled = false;
-      const finish = (result: { filePath: string; fromCache: boolean } | null) => {
+      const finish = (result: HlsSegmentEnsureResult) => {
         if (settled) return;
         settled = true;
         clearInterval(poll);
+        session.waiterNotifiers.delete(checkReady);
         if (signal) {
           signal.removeEventListener('abort', onAbort);
         }
         resolve(result);
       };
 
-      const onAbort = () => finish(null);
+      const onAbort = () => finish({ status: 'aborted' });
       if (signal) {
         if (signal.aborted) {
-          finish(null);
+          finish({ status: 'aborted' });
           return;
         }
         signal.addEventListener('abort', onAbort, { once: true });
       }
 
       const checkReady = () => {
+        if (settled) return;
         if (fs.existsSync(targetPath)) {
           try {
             const stat = fs.statSync(targetPath);
@@ -642,7 +912,7 @@ export class DriveHlsSessionManager {
                   segIndex
                 );
               }
-              finish({ filePath: targetPath, fromCache: false });
+              finish({ status: 'ready', filePath: targetPath, fromCache: false });
               return;
             }
           } catch {
@@ -650,36 +920,94 @@ export class DriveHlsSessionManager {
           }
         }
 
-        // If another seek replaced our worker while we were waiting, abort cleanly
-        if (session.worker && session.worker !== activeWorker) {
-          finish(null);
-          return;
-        }
-
-        if (activeWorker && !activeWorker.alive) {
-          // One final check in case FFmpeg renamed the last segment right before exit
-          if (fs.existsSync(targetPath)) {
-            finish({ filePath: targetPath, fromCache: false });
+        // If another request spawned a newer worker, seamlessly re-attach if the new worker
+        // will still produce `segIndex` (fixes parallel prefetch races); otherwise report superseded.
+        if (session.worker && session.worker !== watchedWorker) {
+          const canReattach = canWaiterReattachToWorker(
+            {
+              startSegment: session.worker.startSegment,
+              highestProducedSegment: session.worker.highestProducedSegment,
+              alive: session.worker.alive,
+            },
+            segIndex
+          );
+          if (canReattach) {
+            watchedWorker = session.worker;
+          } else {
+            finish({ status: 'superseded' });
             return;
           }
-          if (activeWorker.stderrTail.trim()) {
+        }
+
+        if (!watchedWorker || !watchedWorker.alive) {
+          // One final check in case FFmpeg renamed the last segment right before exit
+          try {
+            if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 0) {
+              finish({ status: 'ready', filePath: targetPath, fromCache: false });
+              return;
+            }
+          } catch {
+            // Ignore race
+          }
+          // If a new covering worker appeared between ticks, attach to it instead of failing
+          if (
+            session.worker &&
+            session.worker.alive &&
+            canWaiterReattachToWorker(
+              {
+                startSegment: session.worker.startSegment,
+                highestProducedSegment: session.worker.highestProducedSegment,
+                alive: session.worker.alive,
+              },
+              segIndex
+            )
+          ) {
+            watchedWorker = session.worker;
+            return;
+          }
+          if (watchedWorker?.stderrTail.trim()) {
             console.warn(
-              `[Drive HLS] FFmpeg exited ${activeWorker.exitedCode ?? 'null'} before seg_${segIndex}.ts:`,
-              activeWorker.stderrTail.trim()
+              `[Drive HLS] FFmpeg exited ${watchedWorker.exitedCode ?? 'null'} before seg_${segIndex}.ts:`,
+              redactSensitiveLogText(watchedWorker.stderrTail.trim())
             );
           }
-          finish(null);
+          finish({ status: 'failed' });
           return;
         }
 
         if (Date.now() >= deadline) {
-          finish(null);
+          finish({ status: 'timeout' });
         }
       };
 
-      const poll = setInterval(checkReady, 85);
+      session.waiterNotifiers.add(checkReady);
+      const poll = setInterval(checkReady, 45);
       checkReady();
     });
+  }
+
+  /**
+   * Backward-compatible wrapper around `ensureSegmentReadyDetailed`.
+   */
+  async ensureSegmentReady(options: {
+    ticket: string;
+    fileId?: string;
+    driveUrl: string;
+    accessToken: string;
+    localInputPath?: string | null;
+    audioStreamIndex: number | null;
+    compatMode: boolean;
+    canCopyAudio?: boolean;
+    totalSegments: number;
+    segIndex: number;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }): Promise<{ filePath: string; fromCache: boolean } | null> {
+    const res = await this.ensureSegmentReadyDetailed(options);
+    if (res.status === 'ready') {
+      return { filePath: res.filePath, fromCache: res.fromCache };
+    }
+    return null;
   }
 
   /**
@@ -687,7 +1015,7 @@ export class DriveHlsSessionManager {
    * (~15ms) local scrub thumbnail extraction without hitting Google Drive HTTP.
    */
   getCachedSegmentForTime(
-    ticket: string,
+    ticketOrFileId: string,
     seconds: number
   ): { filePath: string; offsetSeconds: number } | null {
     const safeSec = sanitizeSeekStartSeconds(seconds);
@@ -701,7 +1029,12 @@ export class DriveHlsSessionManager {
     );
 
     for (const session of this.sessions.values()) {
-      if (session.ticket !== ticket) continue;
+      if (
+        session.cacheScope !== ticketOrFileId &&
+        !session.tickets.has(ticketOrFileId)
+      ) {
+        continue;
+      }
       const candidate = this.segmentPath(session.dir, segIdx);
       if (fs.existsSync(candidate)) {
         return { filePath: candidate, offsetSeconds };
@@ -712,8 +1045,16 @@ export class DriveHlsSessionManager {
 
   destroyTicket(ticket: string): void {
     for (const [key, session] of Array.from(this.sessions.entries())) {
-      if (session.ticket !== ticket) continue;
-      this.destroySession(key, session);
+      if (!session.tickets.has(ticket)) continue;
+      session.tickets.delete(ticket);
+      // Only stop the active worker when a ticket expires/closes; keep fileId-scoped disk
+      // cache warm until HLS_SESSION_CACHE_TTL_MS so reopening/retrying hits cache in <2ms.
+      if (session.tickets.size === 0) {
+        this.stopWorker(session);
+        if (session.cacheScope === ticket) {
+          this.destroySession(key, session);
+        }
+      }
     }
   }
 
@@ -723,6 +1064,19 @@ export class DriveHlsSessionManager {
       clearTimeout(session.idleTimer);
       session.idleTimer = null;
     }
+    if (session.cacheExpireTimer) {
+      clearTimeout(session.cacheExpireTimer);
+      session.cacheExpireTimer = null;
+    }
+    if (session.dirWatcher) {
+      try {
+        session.dirWatcher.close();
+      } catch {
+        // Ignore close error
+      }
+      session.dirWatcher = null;
+    }
+    session.waiterNotifiers.clear();
     this.sessions.delete(key);
     try {
       fs.rmSync(session.dir, { recursive: true, force: true });
