@@ -9,7 +9,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Dialog,
   DialogContent,
@@ -107,6 +107,10 @@ export function GameFormDialog({
   onSubmit,
 }: GameFormDialogProps) {
   const { t, locale } = useI18n();
+  const reduceMotion = useReducedMotion();
+  const tabId = React.useId();
+  const searchTab = useRef<HTMLButtonElement>(null);
+  const detailsTab = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<SheetMode>('search');
   const [form, setForm] = useState<GameFormInput>(DEFAULT_FORM);
   const [errors, setErrors] = useState<GameValidationErrors>({});
@@ -393,7 +397,20 @@ export function GameFormDialog({
                   key={tab.id}
                   type="button"
                   role="tab"
+                  ref={tab.id === 'search' ? searchTab : detailsTab}
+                  id={`${tabId}-${tab.id}`}
+                  aria-controls={`${tabId}-panel`}
                   aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  onKeyDown={(event) => {
+                    const { key } = event;
+                    if (event.altKey || event.ctrlKey || event.metaKey) return;
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+                    event.preventDefault();
+                    const toSearch = key === 'Home' || (key !== 'End' && tab.id === 'details');
+                    setMode(toSearch ? 'search' : 'details');
+                    (toSearch ? searchTab : detailsTab).current?.focus();
+                  }}
                   onClick={() => setMode(tab.id)}
                   className={cn(
                     'relative z-10 h-8 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer',
@@ -410,12 +427,17 @@ export function GameFormDialog({
         </div>
 
         {/* Scrollable Sheet Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+        <div
+          id={`${tabId}-panel`}
+          role="tabpanel"
+          aria-labelledby={`${tabId}-${mode}`}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6"
+        >
           {mode === 'search' ? (
             <motion.div
               key="sheet-mode-search"
-              initial={{ opacity: 0.35, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={reduceMotion ? false : { opacity: 0.8 }}
+              animate={{ opacity: 1 }}
               transition={{ duration: 0.14, ease: APPLE_EASE }}
               className="space-y-4"
             >
@@ -594,8 +616,8 @@ export function GameFormDialog({
             <motion.form
               id="replay-game-form"
               key="sheet-mode-details"
-              initial={{ opacity: 0.35, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={reduceMotion ? false : { opacity: 0.8 }}
+              animate={{ opacity: 1 }}
               transition={{ duration: 0.14, ease: APPLE_EASE }}
               onSubmit={handleSubmit}
               noValidate
