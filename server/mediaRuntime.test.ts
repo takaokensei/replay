@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resetMediaBinariesCacheForTest } from './mediaBinaries.ts';
+import { resetMediaBinariesCacheForTest, resolveMediaBinaries } from './mediaBinaries.ts';
 import { inspectMediaRuntime } from './mediaRuntime.ts';
 
 test('missing media binaries preserve the direct streaming capability', () => {
@@ -11,7 +11,8 @@ test('missing media binaries preserve the direct streaming capability', () => {
   try {
     process.env = { ...env, PATH: '/nonexistent', FFMPEG_PATH: '', FFPROBE_PATH: '' };
     resetMediaBinariesCacheForTest();
-    const media = inspectMediaRuntime();
+    // Simulate a deployment with neither system nor bundled executables.
+    const media = inspectMediaRuntime(resolveMediaBinaries({ skipBundled: true }));
     assert.equal(media.direct, true);
     assert.equal(media.ready, false);
     assert.equal(media.probe, false);
