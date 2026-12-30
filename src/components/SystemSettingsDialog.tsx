@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { resolveRovingTabIndex } from '@/src/lib/a11y-focus';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowLeftRight,
@@ -631,6 +632,24 @@ export function SystemSettingsDialog({
     { id: 'shortcuts', label: copy.tabs.shortcuts, icon: Keyboard },
   ];
 
+  const panelId = useId();
+  const handleCategoryKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const vertical = event.currentTarget.getAttribute('aria-orientation') === 'vertical';
+    let key = event.key;
+    if (vertical) {
+      if (key === 'ArrowLeft' || key === 'ArrowRight') return;
+      if (key === 'ArrowDown') key = 'ArrowRight';
+      if (key === 'ArrowUp') key = 'ArrowLeft';
+    }
+    const current = tabItems.findIndex((item) => item.id === activeTab);
+    const next = resolveRovingTabIndex(current, tabItems.length, key);
+    if (next === null) return;
+    event.preventDefault();
+    setActiveTab(tabItems[next].id);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next].focus();
+  };
+
   const captionSizeClass: Record<SubtitleFontSize, string> = {
     small: 'text-[13px]',
     medium: 'text-[15.5px]',
@@ -682,6 +701,7 @@ export function SystemSettingsDialog({
         {/* Mobile Category Strip (< md) */}
         <div
           role="tablist"
+          onKeyDown={handleCategoryKey}
           aria-label={copy.title}
           className="flex md:hidden items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-4 py-2.5 shrink-0"
         >
@@ -694,12 +714,14 @@ export function SystemSettingsDialog({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={panelId}
+                tabIndex={active ? 0 : -1}
                 data-testid={`settings-mobile-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors whitespace-nowrap cursor-pointer',
+                  'inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2',
                   active
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent-solid)] text-[var(--accent-foreground)]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 )}
               >
@@ -713,7 +735,10 @@ export function SystemSettingsDialog({
         {/* 2-Column macOS System Settings Split View */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Desktop Left Settings Source List */}
-          <aside
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            onKeyDown={handleCategoryKey}
             aria-label={copy.title}
             className="hidden md:flex w-[220px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/85 p-2.5 gap-0.5 overflow-y-auto"
           >
@@ -725,12 +750,15 @@ export function SystemSettingsDialog({
                   key={tab.id}
                   type="button"
                   data-testid={`settings-tab-${tab.id}`}
-                  aria-current={active ? 'page' : undefined}
+                  role="tab"
+                  aria-controls={panelId}
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    'flex h-[36px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                    'flex h-[36px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2',
                     active
-                      ? 'bg-[var(--accent)] text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
+                      ? 'bg-[var(--accent-solid)] text-[var(--accent-foreground)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
                       : 'text-[var(--text-primary)]/90 hover:bg-[var(--bg-hover)] font-normal'
                   )}
                 >
@@ -748,14 +776,18 @@ export function SystemSettingsDialog({
                 </button>
               );
             })}
-          </aside>
+          </div>
 
           {/* Right Settings Detail Canvas */}
           <div
             ref={canvasRef}
+            id={panelId}
+            role="tabpanel"
+            aria-label={copy.tabs[activeTab]}
+            tabIndex={0}
             onScroll={handleCanvasScroll}
             data-testid="settings-detail-canvas"
-            className="replay-settings-canvas min-w-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"
+            className="replay-settings-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] min-w-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"
           >
             {activeTab === 'general' && (
               <>
