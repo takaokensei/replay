@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { findVisibleElementBySelector, resolveRestoreFocusTarget, trapFocusKeydown } from '@/src/lib/focus-trap';
+import { shouldRestoreFocusOnDialogUnmount } from '@/src/lib/a11y-focus';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
@@ -700,11 +702,44 @@ export function OnboardingWizard({
     });
   }, []);
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const previous = document.activeElement;
+    // Native modal isolation also blocks programmatic focus behind the wizard.
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      const restoreFocus = () => {
+        if (!shouldRestoreFocusOnDialogUnmount(document.activeElement, dialog, document.body)) return;
+        const fallback = findVisibleElementBySelector('[data-testid="account-menu-trigger"]');
+        resolveRestoreFocusTarget(previous instanceof HTMLElement ? previous : null, fallback)
+          ?.focus({ preventScroll: true });
+      };
+      // Radix hides the trigger until its closing menu finishes animating.
+      const trigger = document.querySelector('[data-testid="account-menu-trigger"][aria-hidden="true"]');
+      if (trigger && document.querySelector('[role="menu"][data-state="closed"]')) {
+        const observer = new MutationObserver(() => {
+          if (trigger.getAttribute('aria-hidden') === 'true') return;
+          observer.disconnect();
+          restoreFocus();
+        });
+        observer.observe(trigger, { attributes: true, attributeFilter: ['aria-hidden'] });
+        window.setTimeout(() => observer.disconnect(), 1000);
+      } else {
+        restoreFocus();
+      }
+    };
+  }, [open]);
+
   // Keyboard navigation
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Tab') {
+        trapFocusKeydown(dialogRef.current, event);
+      } else if (event.key === 'Escape') {
         event.preventDefault();
         onSkip();
       } else if (event.key === 'ArrowRight' && event.metaKey) {
@@ -811,8 +846,12 @@ export function OnboardingWizard({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
-          role="dialog"
+        <motion.dialog
+          ref={dialogRef}
+          onCancel={(event) => {
+            event.preventDefault();
+            onSkip();
+          }}
           aria-modal="true"
           aria-label={copy.welcomeTitle}
           data-testid="onboarding-wizard-dialog"
@@ -820,7 +859,7 @@ export function OnboardingWizard({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0.01 : 0.22, ease: APPLE_EASE }}
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/48 dark:bg-black/68 backdrop-blur-md p-3 sm:p-6"
+          className="fixed inset-0 z-[70] m-0 h-full w-full max-h-none max-w-none border-0 text-inherit backdrop:bg-transparent open:flex items-center justify-center bg-black/48 dark:bg-black/68 backdrop-blur-md p-3 sm:p-6"
         >
           <motion.div
             initial={
@@ -2353,7 +2392,7 @@ export function OnboardingWizard({
               </div>
             </div>
           </motion.div>
-        </motion.div>
+        </motion.dialog>
       )}
     </AnimatePresence>
   );
