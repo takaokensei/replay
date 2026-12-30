@@ -45,7 +45,7 @@ start() {
   pids+=("$!")
 }
 ready() {
-  check startup curl -fsS --retry 20 --retry-delay 1 --retry-connrefused --max-time 8 "$1/api/media/ready"
+  check startup curl -fsS --retry 20 --retry-delay 1 --retry-all-errors --retry-max-time 60 --max-time 8 "$1/api/media/ready"
 }
 start 3100 node_modules/.bin/tsx server.ts
 start 3101 env NODE_ENV=production node server.ts
