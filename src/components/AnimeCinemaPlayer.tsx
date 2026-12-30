@@ -281,6 +281,8 @@ export function AnimeCinemaPlayer({
   const focusInsideControlsRef = useRef(false);
 
   // Resume & subtitle tracking refs
+  // A seek intent is not evidence that a replacement file can be decoded.
+  const localFrameReadyRef = useRef(false);
   const pendingResumeRef = useRef<number | null>(null);
   const lastSavedResumePosRef = useRef<number>(0);
   const lastSavedResumeAtRef = useRef<number>(0);
@@ -1054,6 +1056,7 @@ export function AnimeCinemaPlayer({
   const flushCurrentResume = useCallback(() => {
     const snap = latestPlaybackRef.current;
     if (!shouldFlushEpisodeResume(snap)) return;
+    if (snap.episodeKey.startsWith('local:') && !localFrameReadyRef.current) return;
     saveEpisodeResume(snap.episodeKey, snap.currentTime, snap.duration);
   }, []);
 
@@ -1419,6 +1422,7 @@ export function AnimeCinemaPlayer({
       autoRetryCountRef.current = 0;
       trace.current = { id: crypto.randomUUID?.() ?? String(performance.now()), started: performance.now() };
     }
+    localFrameReadyRef.current = false;
     markPlayback('request');
     const resumePosition = loadEpisodeResume(episodeResumeKey);
     pendingResumeRef.current = resumePosition > 0 ? resumePosition : null;
@@ -2478,6 +2482,7 @@ export function AnimeCinemaPlayer({
     (deltaSeconds: number, label?: string, burstSide?: 'left' | 'right') => {
       const video = videoRef.current;
       if (!isNativeOsdMode) return;
+      if (video && activeEpisode?.source === 'local' && !localFrameReadyRef.current) return;
       if (!video) {
         if (!activeEpisode?.previewDurationSeconds || duration <= 0) return;
         setCurrentTime((prev) => {
@@ -2582,6 +2587,7 @@ export function AnimeCinemaPlayer({
     },
     [
       activeEpisode?.previewDurationSeconds,
+      activeEpisode?.source,
       clearBufferingIndicator,
       clearSeekFreezeFrame,
       commitColdTranscodeSeek,
@@ -4024,7 +4030,7 @@ export function AnimeCinemaPlayer({
         accept=".vtt,.srt,.ass,.ssa,text/vtt"
         onChange={(e) => void handleSubtitleFileSelected(e)}
         data-testid="cinema-subtitle-file-input"
-        className="sr-only"
+        hidden
       />
 
       {/* Main Video / Cloud Embed Viewport */}
@@ -4126,6 +4132,7 @@ export function AnimeCinemaPlayer({
               }
             }}
             onLoadedData={(e) => {
+              localFrameReadyRef.current = activeEpisode.source === 'local';
               markPlayback('first-frame');
               const v = e.currentTarget;
               clearSeekFreezeFrame();
@@ -4194,6 +4201,7 @@ export function AnimeCinemaPlayer({
               }
             }}
             onTimeUpdate={(e) => {
+              if (activeEpisode.source === 'local' && !localFrameReadyRef.current) return;
               const v = e.currentTarget;
               if (v.currentTime > 0.05 && seekFreezeFrame) {
                 clearSeekFreezeFrame();
@@ -4254,6 +4262,7 @@ export function AnimeCinemaPlayer({
               }
             }}
             onEnded={() => {
+              if (activeEpisode.source === 'local' && !localFrameReadyRef.current) return;
               setIsPlaying(false);
               cancelHoldSpeed();
               setOsdVisible(true);
@@ -4270,6 +4279,7 @@ export function AnimeCinemaPlayer({
               }
             }}
             onError={(event) => {
+              localFrameReadyRef.current = false;
               const network = event.currentTarget.error?.code === 2;
               setFailure(activeEpisode.source === 'local' ? 'local' : network ? 'network' : 'media');
               markPlayback('media-error');
@@ -4732,6 +4742,7 @@ export function AnimeCinemaPlayer({
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
+                    autoFocus={failure === 'local'}
                     onClick={() => {
                       if (failure === 'local') {
                         if (onChooseLocal) onChooseLocal();
