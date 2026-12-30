@@ -17,6 +17,7 @@ import {
 } from '@/src/lib/cinema-pro';
 import {
   SKIP_INTRO_SECONDS,
+  shouldShowSkipIntro,
   formatVideoTime,
 } from '@/src/lib/player-utils';
 import type { AppLocale } from '@/src/lib/i18n';
@@ -105,7 +106,7 @@ export function useCinemaChapters({
         customMarks: customChapterMarks,
         rawChapters: probedChapters,
         skipSegments: aniSkipSegments,
-      }),
+      }).filter((chapter) => chapter.source !== 'estimated'),
     [duration, locale, customChapterMarks, probedChapters, aniSkipSegments]
   );
 
@@ -269,9 +270,12 @@ export function useCinemaChapters({
       revealOsd();
       return;
     }
+    // The keyboard shortcut must respect the same window as the estimated skip button.
+    if (chapters.length > 0 || !shouldShowSkipIntro(currentTime, duration)) return;
     onDismissFallbackIntro();
-    if (duration >= 300 && currentTime < SKIP_INTRO_SECONDS) seekToTime(SKIP_INTRO_SECONDS);
+    seekToTime(SKIP_INTRO_SECONDS);
   }, [
+    chapters.length,
     duration,
     hasNextEpisode,
     locale,
