@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isSafeCoverUrl,
   migrateLegacyGameCovers,
+  normalizeText,
   type GameFormInput,
   type GameItem,
 } from '@/src/lib/games-logic';
@@ -68,6 +69,26 @@ function triggerFileDownload(blob: Blob, filename: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Match partitionImportCandidates by media and title. Keep the first row's
+// metadata, but don't let its older progress hide later rows in the same batch.
+function collectImportProgress(candidates: GameFormInput[]): GameFormInput[] {
+  const byTitle = new Map<string, GameFormInput>();
+  for (const candidate of candidates) {
+    const key = `${candidate.mediaType ?? 'game'}:${normalizeText(candidate.title)}`;
+    const first = byTitle.get(key);
+    if (!first) {
+      byTitle.set(key, { ...candidate });
+      continue;
+    }
+    first.hoursPlayed = Math.max(first.hoursPlayed, candidate.hoursPlayed);
+    if (first.mediaType === 'anime') {
+      first.episodesWatched = Math.max(first.episodesWatched ?? 0, candidate.episodesWatched ?? 0);
+      first.totalEpisodes ??= candidate.totalEpisodes;
+    }
+  }
+  return Array.from(byTitle.values());
 }
 
 function buildOptimisticGameItem(
@@ -1141,7 +1162,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       setError(null);
       const { partitionImportCandidates } = await import('@/src/lib/import-export');
       const { fresh, duplicates } = partitionImportCandidates(
-        candidates,
+        duplicateStrategy === 'update-hours' ? collectImportProgress(candidates) : candidates,
         gamesRef.current
       );
 
@@ -1234,68 +1255,68 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
 
       // Local mode (scoped per active profile)
       const now = new Date().toISOString();
+      const updatedPatches = new Map<
+        number,
+        {
+          hoursPlayed?: number;
+          episodesWatched?: number;
+          totalEpisodes?: number | null;
+          coverUrl?: string | null;
+          achievements?: GameItem['achievements'];
+        }
+      >();
+      if (duplicateStrategy === 'update-hours') {
+        for (const pair of duplicates) {
+          const hasMoreHours =
+            pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
+          const hasMoreEpisodes =
+            pair.incoming.mediaType === 'anime' &&
+            (pair.incoming.episodesWatched ?? 0) >
+              (pair.existing.episodesWatched ?? 0);
+          const hasMissingTotalEp =
+            pair.incoming.mediaType === 'anime' &&
+            !pair.existing.totalEpisodes &&
+            typeof pair.incoming.totalEpisodes === 'number' &&
+            pair.incoming.totalEpisodes > 0;
+          const hasMissingCover =
+            !pair.existing.coverUrl && Boolean(pair.incoming.coverUrl);
+          const hasImportedAchievements =
+            (pair.incoming.achievements?.length ?? 0) > 0 &&
+            pair.existing.achievements.length === 0;
+          if (
+            hasMoreHours ||
+            hasMoreEpisodes ||
+            hasMissingTotalEp ||
+            hasMissingCover ||
+            hasImportedAchievements
+          ) {
+            updatedPatches.set(pair.existing.id, {
+              ...(hasMoreHours
+                ? { hoursPlayed: pair.incoming.hoursPlayed }
+                : {}),
+              ...(hasMoreEpisodes
+                ? { episodesWatched: pair.incoming.episodesWatched }
+                : {}),
+              ...(hasMissingTotalEp
+                ? { totalEpisodes: pair.incoming.totalEpisodes }
+                : {}),
+              ...(hasMissingCover
+                ? { coverUrl: pair.incoming.coverUrl }
+                : {}),
+              ...(hasImportedAchievements
+                ? { achievements: pair.incoming.achievements }
+                : {}),
+            });
+          }
+        }
+      }
+
       setGames((prev) => {
         let maxId = prev.reduce((m, item) => Math.max(m, item.id), 0);
         const created: GameItem[] = fresh.map((input) => {
           maxId += 1;
           return buildOptimisticGameItem(maxId, input, now);
         });
-
-        const updatedPatches = new Map<
-          number,
-          {
-            hoursPlayed?: number;
-            episodesWatched?: number;
-            totalEpisodes?: number | null;
-            coverUrl?: string | null;
-            achievements?: GameItem['achievements'];
-          }
-        >();
-        if (duplicateStrategy === 'update-hours') {
-          for (const pair of duplicates) {
-            const hasMoreHours =
-              pair.incoming.hoursPlayed > pair.existing.hoursPlayed;
-            const hasMoreEpisodes =
-              pair.incoming.mediaType === 'anime' &&
-              (pair.incoming.episodesWatched ?? 0) >
-                (pair.existing.episodesWatched ?? 0);
-            const hasMissingTotalEp =
-              pair.incoming.mediaType === 'anime' &&
-              !pair.existing.totalEpisodes &&
-              typeof pair.incoming.totalEpisodes === 'number' &&
-              pair.incoming.totalEpisodes > 0;
-            const hasMissingCover =
-              !pair.existing.coverUrl && Boolean(pair.incoming.coverUrl);
-            const hasImportedAchievements =
-              (pair.incoming.achievements?.length ?? 0) > 0 &&
-              pair.existing.achievements.length === 0;
-            if (
-              hasMoreHours ||
-              hasMoreEpisodes ||
-              hasMissingTotalEp ||
-              hasMissingCover ||
-              hasImportedAchievements
-            ) {
-              updatedPatches.set(pair.existing.id, {
-                ...(hasMoreHours
-                  ? { hoursPlayed: pair.incoming.hoursPlayed }
-                  : {}),
-                ...(hasMoreEpisodes
-                  ? { episodesWatched: pair.incoming.episodesWatched }
-                  : {}),
-                ...(hasMissingTotalEp
-                  ? { totalEpisodes: pair.incoming.totalEpisodes }
-                  : {}),
-                ...(hasMissingCover
-                  ? { coverUrl: pair.incoming.coverUrl }
-                  : {}),
-                ...(hasImportedAchievements
-                  ? { achievements: pair.incoming.achievements }
-                  : {}),
-              });
-            }
-          }
-        }
 
         const mergedExisting = prev.map((item) => {
           const patch = updatedPatches.get(item.id);
@@ -1305,15 +1326,12 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           return item;
         });
 
-        addedCount = created.length;
-        updatedCount = updatedPatches.size;
-
         const next = [...created, ...mergedExisting];
         saveLocalLibraryForProfile(next, safeProfileId);
         return next;
       });
 
-      return { added: fresh.length, updated: updatedCount };
+      return { added: fresh.length, updated: updatedPatches.size };
     },
     [
       user,
