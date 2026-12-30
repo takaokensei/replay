@@ -1,3 +1,4 @@
+import { handleMediaTabKeyDown } from '@/src/lib/media-tab-navigation';
 import { memo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -416,6 +417,7 @@ export const Sidebar = memo(function Sidebar({
           <div className="px-2.5 pb-2.5 shrink-0">
             <div
               role="tablist"
+              onKeyDown={handleMediaTabKeyDown}
               aria-label={t.media.switcherAria}
               className="relative grid grid-cols-2 rounded-[11px] bg-black/[0.052] dark:bg-white/[0.062] p-[3px] shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0.5px_1px_rgba(0,0,0,0.28)]"
             >
@@ -446,7 +448,7 @@ export const Sidebar = memo(function Sidebar({
                     role="tab"
                     data-testid={`media-tab-${tab.id}`}
                     aria-selected={active}
-                    tabIndex={collapsed ? -1 : 0}
+                    tabIndex={active && !collapsed ? 0 : -1}
                     onClick={() => onSelectMediaType(tab.id)}
                     className={cn(
                       'relative z-10 inline-flex h-[28px] items-center justify-center gap-1.5 rounded-[8px] text-[12px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
