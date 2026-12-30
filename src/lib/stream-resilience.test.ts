@@ -438,3 +438,17 @@ test('createPlaybackSnapshot and shouldFlushEpisodeResume keep seek/restart time
 
 
 
+
+test('a delayed release event from the previous tab lock cannot orphan its replacement', async () => {
+  const { nav, stats } = createFakeWakeLockNav();
+  const ctrl = createWakeLockController(nav);
+  await ctrl.acquire();
+  const previous = stats().sentinels[0];
+  previous.released = true;
+  assert.equal(await ctrl.handleVisibilityChange('visible'), true);
+  previous.triggerExternalRelease();
+  assert.equal(ctrl.isActive(), true);
+  await ctrl.release();
+  assert.equal(stats().sentinels[1].released, true);
+  assert.equal(stats().releases, 1);
+});
