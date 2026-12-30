@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
+  type PointerEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -153,7 +155,7 @@ export function SpotlightPalette({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const pointerMovedRef = useRef(false);
+  const pointerSelectionRef = useRef(false);
 
   const closePalette = useCallback(() => {
     onOpenChange(false);
@@ -169,7 +171,7 @@ export function SpotlightPalette({
       setOnlineGameResults([]);
       setOnlineLoading(false);
       setActiveIndex(0);
-      pointerMovedRef.current = false;
+      pointerSelectionRef.current = false;
       return;
     }
     const previouslyFocused =
@@ -178,7 +180,7 @@ export function SpotlightPalette({
         : null;
 
     setActiveIndex(0);
-    pointerMovedRef.current = false;
+    pointerSelectionRef.current = false;
     const rafId = window.requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true });
     });
@@ -665,14 +667,8 @@ export function SpotlightPalette({
 
   useEffect(() => {
     setActiveIndex(0);
-    pointerMovedRef.current = false;
+    pointerSelectionRef.current = false;
   }, [query, flatEntries.length]);
-
-  const handleHoverIndex = useCallback((idx: number) => {
-    if (pointerMovedRef.current) {
-      setActiveIndex(idx);
-    }
-  }, []);
 
   const executeEntry = useCallback(
     async (entry: FlatSpotlightEntry) => {
@@ -737,9 +733,9 @@ export function SpotlightPalette({
     ]
   );
 
-  // Scroll active keyboard option into view smoothly
+  // Keep keyboard navigation visible without moving a hovered row under the pointer.
   useEffect(() => {
-    if (!open || !listRef.current) return;
+    if (!open || !listRef.current || pointerSelectionRef.current) return;
     const activeEl = listRef.current.querySelector<HTMLElement>(
       `[data-spotlight-index="${activeIndex}"]`
     );
@@ -755,6 +751,30 @@ export function SpotlightPalette({
 
   const findFlatIndex = (id: string) =>
     flatEntries.findIndex((entry) => entry.id === id);
+
+  const optionProps = (index: number) => ({
+    id: `spotlight-opt-${index}`,
+    type: 'button' as const,
+    role: 'option',
+    tabIndex: -1,
+    'aria-selected': index === activeIndex,
+    'data-spotlight-index': index,
+    // Keep focus in the combobox. Scrolling beneath a stationary cursor can
+    // fire mouseenter, so only actual pointer movement takes over from keys.
+    onMouseDown: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault(),
+    onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch' || index === activeIndex) return;
+      pointerSelectionRef.current = true;
+      setActiveIndex(index);
+    },
+    className: cn(
+      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
+      'motion-safe:transition-[filter] duration-100 active:duration-0 active:brightness-90',
+      index === activeIndex
+        ? 'bg-[var(--accent-solid)] text-white'
+        : 'text-[var(--text-primary)]'
+    ),
+  });
 
   const activeDescendantId =
     flatEntries.length > 0 && activeIndex >= 0 && activeIndex < flatEntries.length
@@ -810,6 +830,7 @@ export function SpotlightPalette({
               }
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
+                pointerSelectionRef.current = false;
                 if (flatEntries.length > 0) {
                   setActiveIndex((prev) => (prev + 1) % flatEntries.length);
                 }
@@ -817,6 +838,7 @@ export function SpotlightPalette({
               }
               if (e.key === 'ArrowUp') {
                 e.preventDefault();
+                pointerSelectionRef.current = false;
                 if (flatEntries.length > 0) {
                   setActiveIndex(
                     (prev) =>
@@ -858,7 +880,7 @@ export function SpotlightPalette({
           <button
             type="button"
             onClick={closePalette}
-            aria-label={isPt ? 'Fechar Spotlight' : 'Close Spotlight'}
+            aria-label={isPt ? 'Esc — Fechar Spotlight' : 'Esc — Close Spotlight'}
             className="hidden sm:inline-flex h-6 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 text-[11px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             Esc
@@ -880,9 +902,6 @@ export function SpotlightPalette({
           id="replay-spotlight-listbox"
           role="listbox"
           aria-label={isPt ? 'Resultados da busca rápida' : 'Quick search results'}
-          onPointerMove={() => {
-            pointerMovedRef.current = true;
-          }}
           className="replay-popover-scroll max-h-[min(62vh,470px)] overflow-y-auto overscroll-contain p-2 space-y-2"
         >
           {/* 1. Library Titles */}
@@ -904,22 +923,11 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
-                    id={`spotlight-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-spotlight-index={idx}
+                    {...optionProps(idx)}
                     data-testid={`spotlight-hit-${hit.id}`}
-                    onMouseEnter={() => handleHoverIndex(idx)}
                     onClick={() =>
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                      active
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                    )}
                   >
                     {hit.item.coverUrl ? (
                       <img
@@ -951,7 +959,7 @@ export function SpotlightPalette({
                       <span
                         className={cn(
                           'block truncate text-[12px]',
-                          active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                          active ? 'text-white' : 'text-[var(--text-secondary)]'
                         )}
                       >
                         {hit.mediaType === 'anime' ? t.media.anime : t.media.games}
@@ -966,7 +974,7 @@ export function SpotlightPalette({
                         className={cn(
                           'inline-flex items-center gap-1 pr-0.5 text-[11.5px] font-medium shrink-0',
                           active
-                            ? 'text-white/90'
+                            ? 'text-white'
                             : 'text-[var(--text-secondary)]'
                         )}
                       >
@@ -1002,13 +1010,8 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={action.id}
-                    id={`spotlight-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-spotlight-index={idx}
+                    {...optionProps(idx)}
                     data-testid={`spotlight-${action.id}`}
-                    onMouseEnter={() => handleHoverIndex(idx)}
                     onClick={() =>
                       void executeEntry({
                         kind: 'command',
@@ -1016,12 +1019,6 @@ export function SpotlightPalette({
                         action,
                       })
                     }
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                      active
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                    )}
                   >
                     <span
                       className={cn(
@@ -1041,7 +1038,7 @@ export function SpotlightPalette({
                         <span
                           className={cn(
                             'block truncate text-[11.5px]',
-                            active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                            active ? 'text-white' : 'text-[var(--text-secondary)]'
                           )}
                         >
                           {action.subtitle}
@@ -1053,7 +1050,7 @@ export function SpotlightPalette({
                         className={cn(
                           'rounded-[6px] border px-1.5 py-0.5 text-[11px] font-medium tabular-nums shrink-0',
                           active
-                            ? 'border-white/25 bg-white/15 text-white'
+                            ? 'border-white/25 bg-black/10 text-white'
                             : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-tertiary)]'
                         )}
                       >
@@ -1078,21 +1075,10 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
-                    id={`spotlight-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-spotlight-index={idx}
-                    onMouseEnter={() => handleHoverIndex(idx)}
+                    {...optionProps(idx)}
                     onClick={() =>
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                      active
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                    )}
                   >
                     <span className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-subtle)] text-[var(--text-tertiary)] ring-1 ring-inset ring-[var(--cover-ring)]">
                       <UserIcon className="h-3.5 w-3.5" />
@@ -1116,7 +1102,7 @@ export function SpotlightPalette({
                         <span
                           className={cn(
                             'block truncate text-[11.5px]',
-                            active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                            active ? 'text-white' : 'text-[var(--text-secondary)]'
                           )}
                         >
                           {hit.character.animeTitle}
@@ -1141,21 +1127,10 @@ export function SpotlightPalette({
                 return (
                   <button
                     key={hit.id}
-                    id={`spotlight-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-spotlight-index={idx}
-                    onMouseEnter={() => handleHoverIndex(idx)}
+                    {...optionProps(idx)}
                     onClick={() =>
                       void executeEntry({ kind: 'hit', id: hit.id, hit })
                     }
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                      active
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                    )}
                   >
                     <span
                       className={cn(
@@ -1174,7 +1149,7 @@ export function SpotlightPalette({
                       <span
                         className={cn(
                           'block truncate text-[11.5px]',
-                          active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                          active ? 'text-white' : 'text-[var(--text-secondary)]'
                         )}
                       >
                         {hit.matchedAnime
@@ -1243,13 +1218,8 @@ export function SpotlightPalette({
                   return (
                     <button
                       key={id}
-                      id={`spotlight-opt-${idx}`}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      data-spotlight-index={idx}
+                      {...optionProps(idx)}
                       data-testid={`spotlight-online-game-${result.appId}`}
-                      onMouseEnter={() => handleHoverIndex(idx)}
                       onClick={() =>
                         void executeEntry({
                           kind: 'online_game',
@@ -1258,12 +1228,6 @@ export function SpotlightPalette({
                           existingItem,
                         })
                       }
-                      className={cn(
-                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                        active
-                          ? 'bg-[var(--accent)] text-white'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                      )}
                     >
                       <span
                         className={cn(
@@ -1294,7 +1258,7 @@ export function SpotlightPalette({
                           className={cn(
                             'block truncate text-[12px] tabular-nums',
                             active
-                              ? 'text-white/80'
+                              ? 'text-white'
                               : 'text-[var(--text-secondary)]'
                           )}
                         >
@@ -1306,7 +1270,7 @@ export function SpotlightPalette({
                           className={cn(
                             'inline-flex items-center gap-1 pr-0.5 text-[11.5px] font-medium shrink-0',
                             active
-                              ? 'text-white/90'
+                              ? 'text-white'
                               : 'text-[var(--text-secondary)]'
                           )}
                         >
@@ -1323,7 +1287,7 @@ export function SpotlightPalette({
                           className={cn(
                             'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold shrink-0',
                             active
-                              ? 'bg-white/22 text-white'
+                              ? 'bg-black/10 text-white'
                               : 'bg-[var(--accent)]/12 text-[var(--accent)]'
                           )}
                         >
@@ -1349,13 +1313,8 @@ export function SpotlightPalette({
                   return (
                     <button
                       key={id}
-                      id={`spotlight-opt-${idx}`}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      data-spotlight-index={idx}
+                      {...optionProps(idx)}
                       data-testid={`spotlight-online-${result.malId}`}
-                      onMouseEnter={() => handleHoverIndex(idx)}
                       onClick={() =>
                         void executeEntry({
                           kind: 'online_anime',
@@ -1364,12 +1323,6 @@ export function SpotlightPalette({
                           existingItem,
                         })
                       }
-                      className={cn(
-                        'flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left cursor-pointer',
-                        active
-                          ? 'bg-[var(--accent)] text-white'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                      )}
                     >
                       <span
                         className={cn(
@@ -1399,7 +1352,7 @@ export function SpotlightPalette({
                         <span
                           className={cn(
                             'block truncate text-[12px] tabular-nums',
-                            active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                            active ? 'text-white' : 'text-[var(--text-secondary)]'
                           )}
                         >
                           {[
@@ -1418,7 +1371,7 @@ export function SpotlightPalette({
                           className={cn(
                             'inline-flex items-center gap-1 pr-0.5 text-[11.5px] font-medium shrink-0',
                             active
-                              ? 'text-white/90'
+                              ? 'text-white'
                               : 'text-[var(--text-secondary)]'
                           )}
                         >
@@ -1435,7 +1388,7 @@ export function SpotlightPalette({
                           className={cn(
                             'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold shrink-0',
                             active
-                              ? 'bg-white/22 text-white'
+                              ? 'bg-black/10 text-white'
                               : 'bg-[var(--accent)]/12 text-[var(--accent)]'
                           )}
                         >
