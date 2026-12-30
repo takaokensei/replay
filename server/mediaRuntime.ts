@@ -2,14 +2,19 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getMediaBinaries } from './mediaBinaries.ts';
 import type { RequestHandler } from 'express';
 
 export function inspectMediaRuntime() {
-  const options = { encoding: 'utf8', timeout: 4000 } as const;
-  const probe = spawnSync('ffprobe', ['-version'], options).status === 0;
-  const encoders = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], options);
-  const encode = encoders.status === 0 && /\blibx264\b/.test(encoders.stdout)
-    && /\baac\b/.test(encoders.stdout);
+  const { ffprobeAvailable: probe, ffmpegPath } = getMediaBinaries();
+  const encoders = ffmpegPath && spawnSync(ffmpegPath, ['-hide_banner', '-encoders'], {
+    encoding: 'utf8', timeout: 4000,
+  });
+  // Match the encoder column only. Alternative implementations also mention
+  // the codec in their descriptions but cannot be invoked by the same name.
+  const encode = !!encoders && encoders.status === 0
+    && /^\s*V\S+\s+libx264\s/m.test(encoders.stdout)
+    && /^\s*A\S+\s+aac\s/m.test(encoders.stdout);
   let scratch = false;
   try {
     rmdirSync(mkdtempSync(join(tmpdir(), 'replay-check-')));
