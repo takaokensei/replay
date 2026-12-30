@@ -121,6 +121,7 @@ export function GameCover({
             />
           )}
           <img
+            key={activeSrc}
             ref={imgRef}
             src={activeSrc}
             alt={officialCoverAlt}
@@ -136,7 +137,7 @@ export function GameCover({
             }}
             onError={handleImageError}
             className={cn(
-              'replay-cover-img-zoom h-full w-full object-cover transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]',
+              'replay-cover-img-zoom h-full w-full object-cover motion-safe:transition-[opacity,transform] motion-safe:duration-[140ms,220ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
               imageLoaded ? 'opacity-100' : 'opacity-0'
             )}
           />
