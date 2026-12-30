@@ -4,6 +4,7 @@ import { Readable } from 'stream';
 import type express from 'express';
 import fs from 'fs';
 import {
+  planPlayback,
   resolvePlayableVideoMimeType,
   sanitizeSeekStartSeconds,
   shouldPreferLiveTranscode,
@@ -21,13 +22,8 @@ import {
   HLS_SEGMENT_DURATION_SECONDS,
 } from './hlsSessionManager.ts';
 
-interface DriveStreamTicket {
-  fileId: string;
-  accessToken: string;
-  fileName: string;
-  mimeType: string;
-  expiresAt: number;
-}
+import { type DriveStreamTicket, saveTicket, revokeTicket, sharedTickets } from './mediaTickets.ts';
+import { AdmissionQueue } from './admission.ts';
 
 const DRIVE_STREAM_TICKET_TTL_MS = 20 * 60 * 1000;
 const DRIVE_FILE_ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -221,6 +217,7 @@ export interface DriveTranscodeArgsOptions {
   audioStreamIndex: number | null;
   compatMode: boolean;
   canCopyVideo: boolean;
+  canCopyAudio?: boolean;
   /** Optional extra pipe FD (e.g. 3) to emit 1-frame `framecrc` keyframe PTS telemetry with zero extra seeks */
   reportInitialPtsFd?: number;
 }
@@ -239,6 +236,7 @@ export function buildDriveTranscodeFfmpegArgs({
   audioStreamIndex,
   compatMode,
   canCopyVideo,
+  canCopyAudio = false,
   reportInitialPtsFd,
 }: DriveTranscodeArgsOptions): string[] {
   const args: string[] = [
@@ -312,15 +310,9 @@ export function buildDriveTranscodeFfmpegArgs({
     );
   }
 
+  if (canCopyAudio) args.push('-c:a', 'copy');
+  else args.push('-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', compatMode ? '128k' : '160k');
   args.push(
-    '-c:a',
-    'aac',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-    '-b:a',
-    compatMode ? '128k' : '160k',
     '-max_muxing_queue_size',
     '1024',
     '-start_at_zero',
@@ -400,6 +392,7 @@ function buildDriveMediaDownloadUrl(fileId: string): string {
 export function registerDriveStreamRoutes(app: express.Express): void {
   const driveStreamTickets = new Map<string, DriveStreamTicket>();
   const hlsManager = new DriveHlsSessionManager();
+  const transcodeQueue = new AdmissionQueue(MAX_CONCURRENT_TRANSCODES);
   const activeTranscodeProcs = new Map<string, ChildProcess>();
   const activeProbeProcs = new Set<ChildProcess>();
   const inFlightProbes = new Map<
@@ -433,6 +426,12 @@ export function registerDriveStreamRoutes(app: express.Express): void {
   const activeSubtitleProcs = new Set<ChildProcess>();
   const activeThumbProcs = new Set<ChildProcess>();
   const activeAutoSyncProcs = new Set<ChildProcess>();
+  process.once('exit', () => {
+    for (const group of [activeTranscodeProcs, activeProbeProcs, activeSubtitleProcs,
+      activeThumbProcs, activeAutoSyncProcs]) {
+      for (const proc of group.values()) if (!proc.killed) proc.kill('SIGKILL');
+    }
+  });
   const driveSubtitleCache = new Map<
     string,
     { text: string; format: 'ass' | 'webvtt'; expiresAt: number }
@@ -540,10 +539,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
   }
 
-  function getValidDriveTicket(ticket: string): DriveStreamTicket | null {
+  function getValidDriveTicket(ticket: string, res: express.Response): DriveStreamTicket | null {
     if (!isValidDriveTicketFormat(ticket)) {
       return null;
     }
+    if (sharedTickets) return res.locals.mediaTicket ?? null;
     const entry = driveStreamTickets.get(ticket);
     if (!entry || entry.expiresAt <= Date.now()) {
       cleanupDriveTicket(ticket);
@@ -554,7 +554,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     return entry;
   }
 
-  app.post('/api/drive/stream-ticket', (req, res) => {
+  app.post('/api/drive/stream-ticket', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       res.status(401).json({ error: 'Missing Google Drive authorization token.' });
@@ -582,19 +582,25 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
     pruneExpiredDriveTickets();
     const ticket = randomBytes(24).toString('hex');
-    driveStreamTickets.set(ticket, {
+    const record = {
       fileId,
       accessToken,
       fileName,
       mimeType,
       expiresAt: Date.now() + DRIVE_STREAM_TICKET_TTL_MS,
-    });
-
-    res.json({
+    };
+    try {
+      await saveTicket(ticket, record);
+    } catch {
+      res.status(503).set('Retry-After', '2').json({ code: 'SESSION_STORE_UNAVAILABLE' });
+      return;
+    }
+    if (!sharedTickets) driveStreamTickets.set(ticket, record);
+    res.set('Cache-Control', 'no-store').json({
       ticket,
       streamUrl: `/api/drive/stream/${ticket}`,
       transcodeUrl: `/api/drive/transcode/${ticket}`,
-      hlsPlaylistUrl: `/api/drive/hls/${ticket}/playlist.m3u8`,
+      hlsPlaylistUrl: `/api/drive/hls/${ticket}/master.m3u8`,
       transcodeTimingUrl: `/api/drive/transcode-timing/${ticket}`,
       probeUrl: `/api/drive/probe/${ticket}`,
       subtitleBaseUrl: `/api/drive/subtitle/${ticket}`,
@@ -608,7 +614,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     res: express.Response
   ) {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
 
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
@@ -640,6 +646,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       }
 
       const upstream = await fetch(buildDriveMediaDownloadUrl(entry.fileId), {
+        method: req.method,
         headers: upstreamHeaders,
         signal: controller.signal,
       });
@@ -647,8 +654,12 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       if (!upstream.ok && upstream.status !== 206) {
         if (upstream.status === 401 || upstream.status === 403) {
           cleanupDriveTicket(ticket);
+          await revokeTicket(ticket);
         }
-        res.status(upstream.status).end();
+        const range = upstream.headers.get('content-range');
+        if (upstream.status === 416 && range) res.set('Content-Range', range);
+        await upstream.body?.cancel();
+        res.set('Cache-Control', 'private, no-store').status(upstream.status).end();
         return;
       }
 
@@ -691,7 +702,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       nodeStream.pipe(res);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        console.error('GET /api/drive/stream/:ticket error:', err);
+        console.error('GET /api/drive/stream/:ticket error:');
         if (!res.headersSent) {
           res.status(502).json({ error: 'Unable to stream Google Drive media.' });
         }
@@ -806,7 +817,8 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         done(fallbackPayload());
       });
 
-      probe.on('close', () => {
+      probe.on('close', (code) => {
+        if (code !== 0) return done(fallbackPayload());
         if (settled) return;
         try {
           const parsed = JSON.parse(stdout) as {
@@ -828,6 +840,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
           const sec = Number(parsed?.format?.duration);
           const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
           const primaryVideo = streams.find((s) => s.codec_type === 'video');
+          if (!primaryVideo?.codec_name) return done(fallbackPayload());
           const videoCodec =
             typeof primaryVideo?.codec_name === 'string'
               ? primaryVideo.codec_name.toLowerCase()
@@ -934,7 +947,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
   app.get('/api/drive/probe/:ticket', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
 
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
@@ -959,15 +972,35 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
     void probeDriveEntry(entry).then((payload) => {
       if (res.writableEnded || res.headersSent) return;
+      if (!payload.videoCodec) {
+        res.set('Cache-Control', 'no-store').status(503).json({ code: 'PROBE_FAILED' });
+        return;
+      }
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.json(payload);
     });
   });
 
+  app.get('/api/drive/hls/:ticket/master.m3u8', (req, res) => {
+    if (!getValidDriveTicket(String(req.params.ticket), res)) {
+      res.status(401).end();
+      return;
+    }
+    const audio = typeof req.query.audio === 'string' && /^\d{1,2}$/.test(req.query.audio)
+      ? '&audio=' + req.query.audio : '';
+    const variants = ['#EXTM3U', '#EXT-X-INDEPENDENT-SEGMENTS',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1600000', 'playlist.m3u8?compat=1' + audio];
+    if (req.query.compat !== '1') {
+      variants.push('#EXT-X-STREAM-INF:BANDWIDTH=6200000', 'playlist.m3u8?compat=0' + audio);
+    }
+    res.set('Cache-Control', 'private, no-store').type('application/vnd.apple.mpegurl')
+      .send(variants.join('\n') + '\n');
+  });
+
   // On-demand VOD HLS Manifest (instant native MSE seeking, back-buffer, and random timeline jumps)
   app.get('/api/drive/hls/:ticket/playlist.m3u8', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
       return;
@@ -1011,7 +1044,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
   // On-demand HLS MPEG-TS Segment Server (cache hit <2ms, rolling worker wait, or fast cold seek)
   app.get('/api/drive/hls/:ticket/seg_:index.ts', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).end();
       return;
@@ -1067,9 +1100,13 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         totalSegments,
         segIndex,
         signal: abortController.signal,
-      });
+      }).catch(() => null);
 
       if (abortController.signal.aborted || res.headersSent) return;
+      if (ready === 'busy') {
+        res.status(503).set('Retry-After', '2').end();
+        return;
+      }
       if (!ready) {
         res.status(502).end();
         return;
@@ -1098,7 +1135,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
   app.get('/api/drive/subtitle/:ticket/:streamIndex', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
 
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
@@ -1150,13 +1187,9 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
 
     // Evict the oldest in-flight subtitle worker when at capacity instead of failing with 503
-    while (activeSubtitleProcs.size >= MAX_CONCURRENT_SUBTITLES) {
-      const oldest = activeSubtitleProcs.values().next().value as ChildProcess | undefined;
-      if (!oldest) break;
-      activeSubtitleProcs.delete(oldest);
-      if (!oldest.killed) {
-        oldest.kill('SIGKILL');
-      }
+    if (activeSubtitleProcs.size >= MAX_CONCURRENT_SUBTITLES) {
+      res.status(503).set('Retry-After', '2').end();
+      return;
     }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
@@ -1222,7 +1255,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       ff.on('error', (err) => {
         clearTimeout(timeout);
         releaseSubtitle();
-        console.warn('[Drive Subtitle] FFmpeg spawn error:', err.message);
+        console.warn('[Drive Subtitle] FFmpeg spawn error:');
         if (!res.headersSent) {
           res.status(502).end();
         } else if (!res.writableEnded) {
@@ -1257,9 +1290,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         if (!sentFirstByte && !res.headersSent) {
           if (stderrTail.trim()) {
             console.warn(
-              `[Drive Subtitle] FFmpeg exited ${code ?? 'null'} (stream=${streamIndex}, start=${startSeconds}s):`,
-              stderrTail.trim()
-            );
+              `[Drive Subtitle] FFmpeg exited ${code ?? 'null'} (stream=${streamIndex}, start=${startSeconds}s):`);
           }
           res.status(422).end();
           return;
@@ -1286,7 +1317,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
   app.get('/api/drive/thumb/:ticket', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
 
     if (!entry) {
       res.status(401).end();
@@ -1308,11 +1339,9 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     const localSegment = hlsManager.getCachedSegmentForTime(ticket, seekSeconds);
 
     // Bound scrubbing thumbnail workers by evicting the oldest in-flight capture
-    while (activeThumbProcs.size >= MAX_CONCURRENT_THUMBS) {
-      const oldestProc = activeThumbProcs.values().next().value;
-      if (!oldestProc) break;
-      activeThumbProcs.delete(oldestProc);
-      if (!oldestProc.killed) oldestProc.kill('SIGKILL');
+    if (activeThumbProcs.size >= MAX_CONCURRENT_THUMBS) {
+      res.status(503).set('Retry-After', '2').end();
+      return;
     }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
@@ -1420,9 +1449,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       if (chunks.length === 0) {
         if (stderrTail.trim()) {
           console.warn(
-            `[Drive Thumb] Empty output for t=${seekSeconds}s:`,
-            stderrTail.trim()
-          );
+            `[Drive Thumb] Empty output for t=${seekSeconds}s:`);
         }
         res.status(404).end();
         return;
@@ -1451,9 +1478,9 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     });
   });
 
-  app.get('/api/drive/transcode/:ticket', (req, res) => {
+  app.get('/api/drive/transcode/:ticket', async (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
 
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
@@ -1478,27 +1505,23 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       existing.kill('SIGKILL');
       activeTranscodeProcs.delete(ticket);
     }
-    // Enforce global concurrency cap so runaway transcodes cannot exhaust server resources
-    while (activeTranscodeProcs.size >= MAX_CONCURRENT_TRANSCODES) {
-      const oldestTicket = activeTranscodeProcs.keys().next().value;
-      if (!oldestTicket) break;
-      const oldestProc = activeTranscodeProcs.get(oldestTicket);
-      if (oldestProc && !oldestProc.killed) {
-        oldestProc.kill('SIGKILL');
-      }
-      activeTranscodeProcs.delete(oldestTicket);
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    const release = await transcodeQueue.acquire(controller.signal);
+    if (!release) {
+      if (!res.destroyed) res.status(503).set('Retry-After', '2').end();
+      return;
     }
+    if (res.destroyed) { release(); return; }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
-    const cachedProbe = driveProbeCache.get(entry.fileId);
-    const canCopyVideo = Boolean(
-      !compatMode &&
-        cachedProbe &&
-        cachedProbe.expiresAt > Date.now() &&
-        cachedProbe.payload.videoCodec === 'h264' &&
-        (cachedProbe.payload.videoPixFmt === 'yuv420p' ||
-          cachedProbe.payload.videoPixFmt === 'yuvj420p')
-    );
+    const probe = compatMode ? null : await probeDriveEntry(entry);
+    if (res.destroyed) { release(); return; }
+    const canCopyVideo = planPlayback(probe, entry.fileName, entry.mimeType, true) === 'remux';
+    const audio = audioStreamIndex === null ? probe?.audioTracks[0]
+      : probe?.audioTracks.find(track => track.streamIndex === audioStreamIndex);
+    const canCopyAudio = canCopyVideo && audio?.codec === 'aac';
+    res.set('X-Replay-Playback', canCopyVideo ? (canCopyAudio ? 'remux' : 'audio-encode') : 'encode');
 
     const timingKey = `${ticket}:${startSeconds}:${seekNonce}`;
     const shouldProbeInitialPts = canCopyVideo && startSeconds > 0;
@@ -1509,6 +1532,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       audioStreamIndex,
       compatMode,
       canCopyVideo,
+      canCopyAudio,
       reportInitialPtsFd: shouldProbeInitialPts ? 3 : undefined,
     });
 
@@ -1517,6 +1541,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         ? ['ignore', 'pipe', 'pipe', 'pipe']
         : ['ignore', 'pipe', 'pipe'],
     });
+    ff.once('close', release);
     activeTranscodeProcs.set(ticket, ff);
 
     let timingRecorded = false;
@@ -1594,7 +1619,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
           exact: false,
         });
       }
-      console.error('GET /api/drive/transcode/:ticket spawn error:', err);
+      console.error('GET /api/drive/transcode/:ticket spawn error:');
       if (!res.headersSent) {
         res.status(502).json({ error: 'Live transcoding is unavailable.' });
       } else if (!res.writableEnded) {
@@ -1619,9 +1644,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         if (stderrTail.trim()) {
           console.error(
             'FFmpeg transcode exited before output:',
-            code,
-            stderrTail.trim()
-          );
+            code);
         }
         res.status(502).json({ error: 'Unable to transcode video stream.' });
         return;
@@ -1645,7 +1668,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
   app.get('/api/drive/transcode-timing/:ticket', (req, res) => {
     const ticket = String(req.params.ticket ?? '').trim();
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
       return;
@@ -1723,7 +1746,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
   app.post('/api/drive/subtitle-autosync', (req, res) => {
     const ticket =
       typeof req.body?.ticket === 'string' ? req.body.ticket.trim() : '';
-    const entry = getValidDriveTicket(ticket);
+    const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
       return;
@@ -1774,13 +1797,9 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       return;
     }
 
-    while (activeAutoSyncProcs.size >= MAX_CONCURRENT_AUTOSYNC) {
-      const oldest = activeAutoSyncProcs.values().next().value as
-        | ChildProcess
-        | undefined;
-      if (!oldest) break;
-      activeAutoSyncProcs.delete(oldest);
-      if (!oldest.killed) oldest.kill('SIGKILL');
+    if (activeAutoSyncProcs.size >= MAX_CONCURRENT_AUTOSYNC) {
+      res.status(503).set('Retry-After', '2').end();
+      return;
     }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
@@ -1826,7 +1845,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     ff.on('error', (err) => {
       clearTimeout(timeout);
       releaseProc();
-      console.warn('[Drive AutoSync] FFmpeg spawn error:', err.message);
+      console.warn('[Drive AutoSync] FFmpeg spawn error:');
       if (!res.headersSent) {
         res.status(502).json({ error: 'Audio analysis engine unavailable.' });
       }
@@ -1839,7 +1858,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
       if (totalBytes < AUTO_SYNC_SAMPLE_RATE * 2 * 5) {
         if (stderrTail.trim()) {
-          console.warn('[Drive AutoSync] Short PCM output:', stderrTail.trim());
+          console.warn('[Drive AutoSync] Short PCM output:');
         }
         res.status(422).json({
           error: 'Unable to extract sufficient audio for auto-sync.',

@@ -2383,6 +2383,7 @@ function ReplayShell() {
 
   const hasCustomTitlebar = shouldShowCustomTrafficLights();
 
+  const returnCardId = useRef<number | null>(null);
   const activeDetailId = selectedGame?.id ?? null;
   const isShowingFullPageOverlay = Boolean(selectedGame) || profileOpen;
   const isLibraryHidden = isShowingFullPageOverlay || isDetailExiting;
@@ -2399,6 +2400,7 @@ function ReplayShell() {
     const container = hasCustomTitlebar ? scrollContainerRef.current : null;
     let rafId: number | null = null;
     if (isShowingDetail) {
+      returnCardId.current = activeDetailId;
       writeScrollOffset(container, 0);
       rafId = window.requestAnimationFrame(() => {
         writeScrollOffset(container, 0);
@@ -2409,6 +2411,10 @@ function ReplayShell() {
       writeScrollOffset(container, targetTop);
       rafId = window.requestAnimationFrame(() => {
         writeScrollOffset(container, targetTop);
+        if (returnCardId.current !== null && !document.querySelector('[role="dialog"]')) {
+          const card = document.querySelector<HTMLElement>(`[data-testid="game-card-${returnCardId.current}"]`);
+          (card ?? document.getElementById('main-content'))?.focus({ preventScroll: true });
+        }
       });
       wasShowingDetailRef.current = false;
     }
@@ -2613,16 +2619,14 @@ function ReplayShell() {
                 <div key={`detail-${selectedGame.id}`} className="w-full">
                   <Suspense
                     fallback={
-                      <div
-                        className="mx-auto max-w-[1160px] px-4 py-8 sm:px-7"
-                        aria-busy="true"
-                      >
-                        <div className="flex flex-col gap-6 md:flex-row">
-                          <div className="replay-skeleton-shimmer aspect-[3/4] w-[180px] shrink-0 rounded-2xl sm:w-[220px]" />
-                          <div className="flex-1 space-y-4 pt-2">
-                            <div className="replay-skeleton-shimmer h-8 w-2/3 rounded-lg" />
+                      <div aria-busy="true" className="replay-detail-layout">
+                        <div className="replay-detail-grid">
+                          <div className="replay-skeleton-shimmer replay-detail-poster aspect-[2/3] rounded-[18px]" />
+                          <div className="replay-detail-copy space-y-5">
                             <div className="replay-skeleton-shimmer h-4 w-1/3 rounded-md" />
-                            <div className="replay-skeleton-shimmer h-24 w-full rounded-xl" />
+                            <div className="replay-skeleton-shimmer h-10 w-2/3 rounded-lg" />
+                            <div className="replay-skeleton-shimmer h-10 w-44 rounded-full" />
+                            <div className="replay-skeleton-shimmer h-16 rounded-xl" />
                           </div>
                         </div>
                       </div>

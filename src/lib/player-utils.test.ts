@@ -340,3 +340,13 @@ test('computeTimelineSliderKeyAction maps full WAI-ARIA slider keys cleanly', ()
   assert.equal(computeTimelineSliderKeyAction('End', 0, 10), null);
   assert.equal(computeTimelineSliderKeyAction('a', 1400, 10), null);
 });
+
+test('direct play wins, compatible video is copied and Hi10P requires encoding', async () => {
+  const { planPlayback } = await import('./player-utils');
+  const avc = { videoCodec: 'h264', videoPixFmt: 'yuv420p', audioCodecs: ['aac'] };
+  assert.equal(planPlayback(avc, 'episode.mp4'), 'direct');
+  assert.equal(planPlayback(avc, 'episode.mkv', '', true), 'remux');
+  assert.equal(planPlayback({ ...avc, audioCodecs: ['dts'] }, 'episode.mkv'), 'remux');
+  assert.equal(planPlayback({ ...avc, videoPixFmt: 'yuv420p10le' }, 'episode.mkv'), 'encode');
+  assert.equal(shouldShowSkipIntro(78, 126), false);
+});

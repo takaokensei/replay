@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '@firebase/auth';
 import { AnimeCharacterModal } from '@/src/components/AnimeCharacterModal';
 import { GameCover } from '@/src/components/GameCover';
 import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';

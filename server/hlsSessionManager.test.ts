@@ -102,8 +102,8 @@ test('buildDriveHlsFfmpegArgs aligns timestamps, forces exact IDR cadence, and a
   assert.equal(args[args.indexOf('-hls_flags') + 1], 'temp_file+independent_segments');
   assert.ok(args.includes('0:2'), 'must map explicit audio stream index');
   assert.ok(
-    args.some((a) => a.includes("scale='min(1280")),
-    'compat mode must downscale to 720p max width'
+    args.some((a) => a.includes("scale='min(854")),
+    'compat mode must downscale to 854px max width'
   );
 });
 

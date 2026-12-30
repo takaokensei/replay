@@ -29,7 +29,28 @@ export type ImportSourceFormat =
 
 export type ImportMediaHint = 'auto' | 'game' | 'anime';
 
+const importMessages = {
+  size: ['The file exceeds 10 MB.', 'ファイルが 10 MB を超えています。', 'Arquivo muito grande para importação (máximo de 10 MB).'],
+  empty: ['This file is empty.', 'ファイルが空です。', 'O arquivo está vazio.'],
+  json: ['Invalid JSON. Check the file formatting.', 'JSON 形式を確認してください。', 'Arquivo JSON inválido. Verifique a formatação do arquivo.'],
+  structure: ['Choose a REPLAY, Playnite or Heroic backup, or a list of titles.', 'バックアップまたはタイトル一覧を選択してください。', 'Estrutura JSON não reconhecida. Envie um backup REPLAY, Playnite, Heroic/Epic ou lista de títulos.'],
+  titles: ['No valid titles found.', '有効なタイトルがありません。', 'Nenhum título válido encontrado.'],
+  header: ['No records found. Include a Title or Name column.', 'Title または Name 列を追加してください。', 'Nenhum registro encontrado. Inclua uma coluna Title, Name ou Nome.'],
+  paste: ['Paste JSON or CSV to continue.', 'JSON または CSV を貼り付けてください。', 'Cole ou digite conteúdo JSON ou CSV antes de importar.'],
+  spreadsheet: ['Spreadsheet / Playnite (CSV)', '表計算 / Playnite (CSV)', 'Planilha / Playnite (CSV)'],
+  anime: ['Anime spreadsheet (CSV)', 'アニメ一覧 (CSV)', 'Planilha de Animes (CSV)'],
+  backup: ['REPLAY backup (JSON)', 'REPLAY バックアップ (JSON)', 'Backup REPLAY (JSON)'],
+  list: ['Title list (JSON)', 'タイトル一覧 (JSON)', 'Lista de títulos (JSON)'],
+  animeList: ['Anime list (JSON)', 'アニメ一覧 (JSON)', 'Lista de animes (JSON)'],
+  generic: ['Generic JSON', '汎用 JSON', 'JSON Genérico'],
+};
+
+function importMessage(code: keyof typeof importMessages, options?: ParseImportOptions) {
+  return importMessages[code][options?.locale === 'en' ? 0 : options?.locale === 'ja' ? 1 : 2];
+}
+
 export interface ParseImportOptions {
+  locale?: 'en' | 'ja' | 'pt-BR';
   defaultMediaType?: ImportMediaHint;
 }
 
@@ -856,12 +877,10 @@ export function parseImportFileContent(
 ): ParsedImportResult {
   const trimmed = content.trim();
   if (content.length > MAX_IMPORT_TEXT_CHARS) {
-    throw new Error(
-      'Arquivo muito grande para importação (máximo de 10 MB).'
-    );
+    throw new Error(importMessage('size', options));
   }
   if (!trimmed) {
-    throw new Error('O arquivo está vazio.');
+    throw new Error(importMessage('empty', options));
   }
 
   const defaultMediaType: ImportMediaHint = options?.defaultMediaType ?? 'auto';
@@ -874,11 +893,11 @@ export function parseImportFileContent(
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      throw new Error('Arquivo JSON inválido. Verifique a formatação do arquivo.');
+      throw new Error(importMessage('json', options));
     }
 
     let format: ImportSourceFormat = 'generic-json';
-    let formatLabel = 'JSON Genérico';
+    let formatLabel = importMessage('generic', options);
     let rawList: unknown[] = [];
 
     if (Array.isArray(parsed)) {
@@ -898,17 +917,17 @@ export function parseImportFileContent(
       const obj = parsed as Record<string, unknown>;
       if (obj.app === 'REPLAY' && Array.isArray(obj.games)) {
         format = 'replay-json';
-        formatLabel = 'Backup REPLAY (JSON)';
+        formatLabel = importMessage('backup', options);
         rawList = obj.games;
       } else if (Array.isArray(obj.games)) {
         rawList = obj.games;
-        formatLabel = 'Lista de títulos (JSON)';
+        formatLabel = importMessage('list', options);
       } else if (Array.isArray(obj.animes)) {
         rawList = obj.animes;
-        formatLabel = 'Lista de animes (JSON)';
+        formatLabel = importMessage('animeList', options);
       } else if (Array.isArray(obj.items)) {
         rawList = obj.items;
-        formatLabel = 'Lista de títulos (JSON)';
+        formatLabel = importMessage('list', options);
       } else if (Array.isArray(obj.library)) {
         rawList = obj.library;
         format = 'epic-heroic-json';
@@ -918,9 +937,7 @@ export function parseImportFileContent(
         format = 'playnite-json';
         formatLabel = 'Playnite (JSON)';
       } else {
-        throw new Error(
-          'Estrutura JSON não reconhecida. Envie um backup REPLAY, Playnite, Heroic/Epic ou lista de títulos.'
-        );
+        throw new Error(importMessage('structure', options));
       }
     }
 
@@ -945,7 +962,7 @@ export function parseImportFileContent(
     }
 
     if (games.length === 0) {
-      throw new Error('Nenhum título válido encontrado neste arquivo JSON.');
+      throw new Error(importMessage('titles', options));
     }
 
     return { format, formatLabel, games, skippedCount };
@@ -954,9 +971,7 @@ export function parseImportFileContent(
   // CSV / TSV path (supports IMDb CSV, REPLAY CSV, Playnite CSV/TSV, or generic spreadsheet)
   const records = parseCsvText(trimmed);
   if (records.length === 0) {
-    throw new Error(
-      'Nenhum registro encontrado no arquivo. Inclua cabeçalho com colunas como Title, Name ou Nome.'
-    );
+    throw new Error(importMessage('header', options));
   }
 
   const isImdbCsv = records.slice(0, 5).some((r) => looksLikeImdbCsvRecord(r));
@@ -980,7 +995,7 @@ export function parseImportFileContent(
   }
 
   if (games.length === 0) {
-    throw new Error('Nenhum título válido encontrado nas linhas do CSV/TSV.');
+    throw new Error(importMessage('titles', options));
   }
 
   const allAnime = games.every((g) => g.mediaType === 'anime');
@@ -989,8 +1004,8 @@ export function parseImportFileContent(
     : isPlayniteCsv
       ? 'Playnite (CSV/TSV)'
       : allAnime
-        ? 'Planilha de Animes (CSV)'
-        : 'Planilha / Playnite (CSV)';
+        ? importMessage('anime', options)
+        : importMessage('spreadsheet', options);
 
   return {
     format,
@@ -1048,7 +1063,7 @@ export function parseRawImportText(
 ): ParsedImportResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    throw new Error('Cole ou digite conteúdo JSON ou CSV antes de importar.');
+    throw new Error(importMessage('paste', options));
   }
 
   const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');

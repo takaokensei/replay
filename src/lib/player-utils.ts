@@ -4,8 +4,8 @@ export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 /** Standard Japanese TV anime opening sequence duration (~85 seconds). */
 export const SKIP_INTRO_SECONDS = 85;
 
-/** Window (in seconds) from start of episode where Skip Intro stays relevant (~3 min). */
-export const SKIP_INTRO_WINDOW_END = 185;
+/** Window (in seconds) from start of episode where Skip Intro stays relevant (first 45 seconds). */
+export const SKIP_INTRO_WINDOW_END = 45;
 
 /** Remaining seconds threshold to present the Up Next episode overlay. */
 export const UP_NEXT_REMAINING_SECONDS = 90;
@@ -131,7 +131,7 @@ export function shouldShowSkipIntro(
   options?: SkipIntroVisibilityOptions
 ): boolean {
   if (options?.dismissed) return false;
-  if (!Number.isFinite(duration) || duration < SKIP_INTRO_SECONDS + 30) {
+  if (!Number.isFinite(duration) || duration < 300) {
     return false;
   }
   if (!Number.isFinite(currentTime) || currentTime < 0) {
@@ -233,6 +233,17 @@ export function shouldPreferLiveTranscode(
   }
 
   return false;
+}
+
+// Native decoding gets the first attempt. A demuxer failure alone does not
+// justify a video encode if the original H.264 bitstream is browser-safe.
+export function planPlayback(
+  probe: DriveCodecProbeInput | null, fileName = '', mimeType = '', directFailed = false
+): 'direct' | 'remux' | 'encode' {
+  if (!directFailed && !shouldPreferLiveTranscode(probe, fileName, mimeType)) return 'direct';
+  return probe?.videoCodec === 'h264' &&
+    (probe.videoPixFmt === 'yuv420p' || probe.videoPixFmt === 'yuvj420p')
+    ? 'remux' : 'encode';
 }
 
 export function shouldShowUpNext(

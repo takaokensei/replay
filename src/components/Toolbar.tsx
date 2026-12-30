@@ -290,7 +290,7 @@ export function Toolbar({
           }
           className="replay-glass-pill-interactive inline-flex h-[38px] lg:h-[36px] items-center gap-2 rounded-full pl-1.5 pr-1.5 xl:pr-3 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/75 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-canvas)]"
         >
-          <ProfileAvatarBadge profile={activeProfile} size="xs" />
+          <span aria-hidden="true"><ProfileAvatarBadge profile={activeProfile} size="xs" /></span>
           <span className="hidden xl:inline max-w-[96px] truncate text-[12.5px] font-medium text-[var(--text-primary)]">
             {activeProfile.name}
           </span>
@@ -1028,8 +1028,8 @@ export function Toolbar({
                 data-testid="toolbar-spotlight-trigger"
                 aria-label={
                   isPt
-                    ? `Abrir busca rápida Spotlight (${spotlightShortcut})`
-                    : `Open Spotlight Quick Search (${spotlightShortcut})`
+                    ? `${spotlightShortcut} · Abrir busca rápida Spotlight`
+                    : `${spotlightShortcut} · Open Spotlight Quick Search`
                 }
                 title={
                   isPt

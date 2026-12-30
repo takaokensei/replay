@@ -158,7 +158,7 @@ function ContinueWidescreenCard({
   return (
     <div
       data-testid={`continue-card-${item.id}`}
-      className="group relative flex w-[268px] sm:w-[296px] lg:w-[310px] shrink-0 snap-start flex-col gap-2"
+      className="group relative flex w-[268px] sm:w-[296px] lg:w-[calc((100%-2rem)/3)] lg:max-w-[310px] shrink-0 snap-start flex-col gap-2"
     >
       {/* Apple TV+ 16:9 Widescreen Cinema Stage (100% sharp artwork, zero box chrome) */}
       <div

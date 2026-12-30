@@ -146,6 +146,7 @@ export function SpotlightPalette({
   const [onlineGameResults, setOnlineGameResults] = useState<
     CatalogSearchResult[]
   >([]);
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [addingMalId, setAddingMalId] = useState<number | null>(null);
   const [addingSteamAppId, setAddingSteamAppId] = useState<number | null>(null);
@@ -213,6 +214,7 @@ export function SpotlightPalette({
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
+    setCatalogUnavailable(false);
     setOnlineResults([]);
     setOnlineGameResults([]);
     if (trimmed.length < 3) {
@@ -231,6 +233,7 @@ export function SpotlightPalette({
             { signal: controller.signal }
           );
           if (!res.ok) {
+            if (!controller.signal.aborted) setCatalogUnavailable(true);
             setOnlineGameResults([]);
             return;
           }
@@ -244,6 +247,7 @@ export function SpotlightPalette({
             { signal: controller.signal }
           );
           if (!res.ok) {
+            if (!controller.signal.aborted) setCatalogUnavailable(true);
             setOnlineResults([]);
             return;
           }
@@ -253,7 +257,8 @@ export function SpotlightPalette({
           setOnlineResults((data.results ?? []).slice(0, 5));
         }
       } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
+        if (!controller.signal.aborted && (err as Error).name !== 'AbortError') {
+          setCatalogUnavailable(true);
           setOnlineResults([]);
           setOnlineGameResults([]);
         }
@@ -1449,7 +1454,14 @@ export function SpotlightPalette({
             </div>
           )}
 
-          {showEmptyState && (
+          {catalogUnavailable && (
+            <p role="status" className="px-4 py-3 text-[13px] text-[var(--text-secondary)]">
+              {isPt ? 'Catálogo indisponível. Pesquisando apenas na sua biblioteca.'
+                : locale === 'ja' ? 'カタログを利用できないため、ライブラリ内のみを検索しています。'
+                : 'Catalog unavailable. Showing local results only.'}
+            </p>
+          )}
+          {showEmptyState && !catalogUnavailable && (
             <div className="px-4 py-10 text-center">
               <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
                 {isPt

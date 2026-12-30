@@ -1835,6 +1835,7 @@ export function AnimeWatchDriveModal({
       <AnimeCinemaPlayer
         open={cinemaOpen}
         onClose={() => setCinemaOpen(false)}
+        onChooseLocal={() => localFileInputRef.current?.click()}
         animeTitle={animeTitle}
         malId={resolvedMalId}
         coverUrl={coverUrl}

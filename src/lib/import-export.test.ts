@@ -377,3 +377,11 @@ test('CSV export neutralizes spreadsheet formula triggers and import parser enfo
 });
 
 
+
+test('import errors respect the active language', () => {
+  for (const [locale, match] of [['en', /Invalid JSON/], ['pt-BR', /JSON inválido/], ['ja', /形式/]] as const) {
+    assert.throws(() => parseImportFileContent('{', 'sample.json', { locale }), match);
+    assert.throws(() => parseImportFileContent('', 'empty.csv', { locale }), /empty|vazio|空/);
+    assert.equal(parseImportFileContent('Title,Platform\nTest,PC', 'test.csv', { locale }).games.length, 1);
+  }
+});

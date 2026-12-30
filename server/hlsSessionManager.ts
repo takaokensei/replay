@@ -1,3 +1,4 @@
+import { AdmissionQueue } from './admission.ts';
 import { spawn, type ChildProcess } from 'child_process';
 import { randomBytes } from 'crypto';
 import fs from 'fs';
@@ -87,7 +88,7 @@ export function buildHlsVodPlaylist({
     const remaining = durationSeconds - i * safeSeg;
     const segLen =
       i === totalSegments - 1
-        ? Math.max(0.25, Math.min(safeSeg, remaining))
+        ? Math.max(0.001, Math.min(safeSeg, remaining))
         : safeSeg;
     lines.push(`#EXTINF:${segLen.toFixed(3)},`);
     lines.push(`seg_${i}.ts${cleanQuery}`);
@@ -182,7 +183,7 @@ export function buildDriveHlsFfmpegArgs({
     '-analyzeduration',
     '2500000',
     '-threads',
-    '0',
+    '2',
     '-reconnect',
     '1',
     '-reconnect_streamed',
@@ -198,7 +199,7 @@ export function buildDriveHlsFfmpegArgs({
   }
 
   const videoFilter = compatMode
-    ? "scale='min(1280,trunc(iw/2)*2)':-2:flags=fast_bilinear,format=yuv420p"
+    ? "scale='min(854,trunc(iw/2)*2)':-2:flags=fast_bilinear,format=yuv420p"
     : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
 
   args.push(
@@ -224,6 +225,9 @@ export function buildDriveHlsFfmpegArgs({
     'zerolatency',
     '-crf',
     compatMode ? '24' : '22',
+    '-maxrate', compatMode ? '1200k' : '5200k',
+    '-bufsize', compatMode ? '2400k' : '10400k',
+    '-threads', '2',
     '-force_key_frames',
     `expr:gte(t,n_forced*${safeSeg})`,
     '-sc_threshold',
@@ -294,6 +298,8 @@ interface HlsSessionState {
  * atomic `.ts` segment caching, idle/lead throttling, and deterministic cleanup.
  */
 export class DriveHlsSessionManager {
+  private readonly queue = new AdmissionQueue(HLS_MAX_CONCURRENT_WORKERS);
+  private readonly outstanding = new Map<HlsSessionState, number>();
   private readonly sessions = new Map<string, HlsSessionState>();
   private cleanupRegistered = false;
 
@@ -385,8 +391,9 @@ export class DriveHlsSessionManager {
       .sort((a, b) => a.lastActivityAt - b.lastActivityAt);
 
     while (active.length >= HLS_MAX_CONCURRENT_WORKERS) {
-      const oldest = active.shift();
+      const oldest = active.find(s => !this.outstanding.has(s));
       if (!oldest) break;
+      active.splice(active.indexOf(oldest), 1);
       this.stopWorker(oldest);
     }
   }
@@ -398,7 +405,7 @@ export class DriveHlsSessionManager {
     }
     session.idleTimer = setTimeout(() => {
       session.idleTimer = null;
-      this.stopWorker(session);
+      this.destroySession(session.key, session);
     }, HLS_WORKER_IDLE_TTL_MS);
   }
 
@@ -546,7 +553,7 @@ export class DriveHlsSessionManager {
     segIndex: number;
     signal?: AbortSignal;
     timeoutMs?: number;
-  }): Promise<{ filePath: string; fromCache: boolean } | null> {
+  }): Promise<{ filePath: string; fromCache: boolean } | 'busy' | null> {
     const {
       ticket,
       driveUrl,
@@ -580,6 +587,27 @@ export class DriveHlsSessionManager {
       // File may have been pruned concurrently; fall through to worker check
     }
 
+    const deadline = Date.now() + timeoutMs;
+    const release = await this.queue.acquire(signal, Math.min(18000, timeoutMs));
+    if (!release) return 'busy';
+    if (signal?.aborted || this.sessions.get(session.key) !== session) {
+      release();
+      return null;
+    }
+    this.outstanding.set(session, (this.outstanding.get(session) ?? 0) + 1);
+    try {
+      return await this.produce(session, driveUrl, accessToken, segIndex, targetPath, deadline, signal);
+    } finally {
+      const remaining = (this.outstanding.get(session) ?? 1) - 1;
+      if (remaining) this.outstanding.set(session, remaining);
+      else this.outstanding.delete(session);
+      release();
+    }
+  }
+
+  private produce(session: HlsSessionState, driveUrl: string, accessToken: string,
+    segIndex: number, targetPath: string, deadline: number, signal?: AbortSignal
+  ): Promise<{ filePath: string; fromCache: boolean } | null> {
     if (session.worker) {
       session.worker.highestProducedSegment = Math.max(
         session.worker.highestProducedSegment,
@@ -608,7 +636,7 @@ export class DriveHlsSessionManager {
     }
 
     const activeWorker = session.worker;
-    const deadline = Date.now() + timeoutMs;
+
 
     return new Promise((resolve) => {
       let settled = false;
@@ -664,8 +692,7 @@ export class DriveHlsSessionManager {
           }
           if (activeWorker.stderrTail.trim()) {
             console.warn(
-              `[Drive HLS] FFmpeg exited ${activeWorker.exitedCode ?? 'null'} before seg_${segIndex}.ts:`,
-              activeWorker.stderrTail.trim()
+              `[Drive HLS] FFmpeg exited ${activeWorker.exitedCode ?? 'null'} before seg_${segIndex}.ts`
             );
           }
           finish(null);
@@ -677,7 +704,7 @@ export class DriveHlsSessionManager {
         }
       };
 
-      const poll = setInterval(checkReady, 85);
+      const poll = setInterval(checkReady, 35);
       checkReady();
     });
   }
