@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { getMediaBinaries } from './mediaBinaries.ts';
 import type { RequestHandler } from 'express';
 
-export function inspectMediaRuntime() {
-  const { ffprobeAvailable: probe, ffmpegPath } = getMediaBinaries();
+export function inspectMediaRuntime(binaries = getMediaBinaries()) {
+  const { ffprobeAvailable: probe, ffmpegPath } = binaries;
   const encoders = ffmpegPath && spawnSync(ffmpegPath, ['-hide_banner', '-encoders'], {
     encoding: 'utf8', timeout: 4000,
   });
