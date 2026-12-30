@@ -207,3 +207,35 @@ test('DriveMediaCache aborts stalled downloads cleanly, removes orphan .part fil
   }
 });
 
+
+test('a partial warm download never replaces the episode and a full retry succeeds', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-partial-'));
+  const cache = new DriveMediaCache({ baseDir: dir, maxFileBytes: 1024 });
+  const server = http.createServer((req, res) => {
+    if (req.url === '/full') return res.end('abcdefgh');
+    res.writeHead(206, { 'Content-Range': 'bytes 4-7/8' });
+    res.end('efgh');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  const fileId = 'episode01';
+  const download = async (route: string) => {
+    cache.ensureWarmDownload({
+      fileId, driveUrl: `http://127.0.0.1:${port}/${route}`, accessToken: 'synthetic',
+    });
+    const deadline = Date.now() + 3000;
+    while (cache.getStatus(fileId) === 'downloading' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  try {
+    await download('partial');
+    assert.equal(cache.getStatus(fileId), 'idle');
+    assert.deepEqual(fs.readdirSync(dir), []);
+    await download('full');
+    assert.equal(fs.readFileSync(cache.getReadyFilePath(fileId)!, 'utf8'), 'abcdefgh');
+  } finally {
+    server.close();
+    cache.destroyAll();
+  }
+});

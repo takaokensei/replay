@@ -437,7 +437,8 @@ export class DriveMediaCache {
           signal: controller.signal,
         });
 
-        if (!upstream.ok || !upstream.body) {
+        // Warming requests the entire file. A 206 body may begin at any offset.
+        if (upstream.status !== 200 || upstream.headers.has('content-range') || !upstream.body) {
           void upstream.body?.cancel().catch(() => {});
           throw new Error(`Drive cache HTTP ${upstream.status}`);
         }
