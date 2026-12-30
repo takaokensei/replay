@@ -13,30 +13,19 @@ export interface ThemeTransitionOrigin {
 const STORAGE_KEY = 'replay_theme_mode';
 const REDUCE_TRANSPARENCY_KEY = 'replay_reduce_transparency';
 
-function resolveInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'light';
+function readPreference(key: string) {
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') {
-      return saved;
-    }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light';
+    return window.localStorage.getItem(key);
   } catch {
-    return 'light';
+    return null;
   }
 }
 
-function resolveInitialReduceTransparency(): boolean {
-  if (typeof window === 'undefined') return false;
+function savePreference(key: string, value: string) {
   try {
-    const saved = window.localStorage.getItem(REDUCE_TRANSPARENCY_KEY);
-    if (saved === 'true') return true;
-    if (saved === 'false') return false;
-    return shouldDefaultReducedTransparency();
+    window.localStorage.setItem(key, value);
   } catch {
-    return false;
+    // The in-memory selection still works when storage is blocked.
   }
 }
 
@@ -54,40 +43,58 @@ function applyThemeToDom(next: ThemeMode) {
   themeColorMetas.forEach((meta) => {
     meta.content = themeColor;
   });
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next);
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-}
-
-function applyReduceTransparencyToDom(reduced: boolean) {
-  const root = document.documentElement;
-  root.dataset.reduceTransparency = reduced ? 'true' : 'false';
-  try {
-    window.localStorage.setItem(REDUCE_TRANSPARENCY_KEY, String(reduced));
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
+  root.style.backgroundColor = themeColor;
+  document.body.style.backgroundColor = themeColor;
 }
 
 export function useTheme() {
-  const [theme, setTheme] = useState<ThemeMode>(resolveInitialTheme);
-  const [reduceTransparency, setReduceTransparency] = useState<boolean>(
-    resolveInitialReduceTransparency
+  const [themeChoice, setThemeChoice] = useState<ThemeMode | null>(() => {
+    const saved = readPreference(STORAGE_KEY);
+    return saved === 'light' || saved === 'dark' ? saved : null;
+  });
+  const [transparencyChoice, setTransparencyChoice] = useState<boolean | null>(() => {
+    const saved = readPreference(REDUCE_TRANSPARENCY_KEY);
+    return saved === 'true' || saved === 'false' ? saved === 'true' : null;
+  });
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
   );
+  const [systemReduced, setSystemReduced] = useState(() => shouldDefaultReducedTransparency());
+
+  useEffect(() => {
+    const color = window.matchMedia('(prefers-color-scheme: dark)');
+    const transparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
+    const sync = () => {
+      setSystemDark(color.matches);
+      setSystemReduced(shouldDefaultReducedTransparency());
+    };
+    sync();
+    color.addEventListener('change', sync);
+    transparency.addEventListener('change', sync);
+    return () => {
+      color.removeEventListener('change', sync);
+      transparency.removeEventListener('change', sync);
+    };
+  }, []);
+
+  const theme = themeChoice ?? (systemDark ? 'dark' : 'light');
+  const reduceTransparency = transparencyChoice ?? systemReduced;
 
   useEffect(() => {
     applyThemeToDom(theme);
-  }, [theme]);
+    if (themeChoice !== null) savePreference(STORAGE_KEY, themeChoice);
+  }, [theme, themeChoice]);
 
   useEffect(() => {
-    applyReduceTransparencyToDom(reduceTransparency);
-  }, [reduceTransparency]);
+    document.documentElement.dataset.reduceTransparency = String(reduceTransparency);
+    if (transparencyChoice !== null) {
+      savePreference(REDUCE_TRANSPARENCY_KEY, String(transparencyChoice));
+    }
+  }, [reduceTransparency, transparencyChoice]);
 
   const toggleReduceTransparency = useCallback(() => {
-    setReduceTransparency((prev) => !prev);
-  }, []);
+    setTransparencyChoice((prev) => !(prev ?? systemReduced));
+  }, [systemReduced]);
 
   const toggleTheme = useCallback(
     (origin?: ThemeTransitionOrigin | Event) => {
@@ -105,7 +112,7 @@ export function useTheme() {
 
       if (!docWithTransition.startViewTransition || prefersReducedMotion) {
         applyThemeToDom(next);
-        setTheme(next);
+        setThemeChoice(next);
         return;
       }
 
@@ -139,7 +146,7 @@ export function useTheme() {
       const transition = docWithTransition.startViewTransition(() => {
         applyThemeToDom(next);
         flushSync(() => {
-          setTheme(next);
+          setThemeChoice(next);
         });
       });
 
@@ -168,10 +175,10 @@ export function useTheme() {
 
   return {
     theme,
-    setTheme,
+    setTheme: setThemeChoice,
     toggleTheme,
     reduceTransparency,
-    setReduceTransparency,
+    setReduceTransparency: setTransparencyChoice,
     toggleReduceTransparency,
   };
 }
