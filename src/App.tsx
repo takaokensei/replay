@@ -1905,6 +1905,7 @@ function ReplayShell() {
     (nextMedia: MediaType) => {
       if (
         nextMedia === activeMediaType &&
+        pendingMediaTab === null &&
         !selectedGameId &&
         !profileOpen &&
         !communityOpen
@@ -1933,7 +1934,7 @@ function ReplayShell() {
         setPendingMediaTab(null);
       });
     },
-    [activeMediaType, selectedGameId, profileOpen, communityOpen]
+    [activeMediaType, pendingMediaTab, selectedGameId, profileOpen, communityOpen]
   );
 
   const handleSelectCollection = useCallback((collection: SidebarCollection) => {

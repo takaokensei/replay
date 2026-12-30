@@ -1,3 +1,4 @@
+import { handleMediaTabKeyDown } from '@/src/lib/media-tab-navigation';
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -882,6 +883,7 @@ export const Toolbar = memo(function Toolbar({
             <ReplayLogo size={24} />
             <div
               role="tablist"
+              onKeyDown={handleMediaTabKeyDown}
               aria-label={t.media.switcherAria}
               className="replay-glass-pill relative inline-flex h-[36px] items-center rounded-full p-1 shrink-0"
             >
@@ -899,10 +901,11 @@ export const Toolbar = memo(function Toolbar({
                 type="button"
                 role="tab"
                 aria-selected={activeMediaType === 'game'}
+                tabIndex={activeMediaType === 'game' ? 0 : -1}
                 aria-label={t.media.games}
                 onClick={() => onSelectMediaType('game')}
                 className={cn(
-                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                   activeMediaType === 'game'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
@@ -914,10 +917,11 @@ export const Toolbar = memo(function Toolbar({
                 type="button"
                 role="tab"
                 aria-selected={activeMediaType === 'anime'}
+                tabIndex={activeMediaType === 'anime' ? 0 : -1}
                 aria-label={t.media.anime}
                 onClick={() => onSelectMediaType('anime')}
                 className={cn(
-                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer',
+                  'relative z-10 inline-flex h-[28px] w-[34px] items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
                   activeMediaType === 'anime'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
