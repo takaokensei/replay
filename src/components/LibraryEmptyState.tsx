@@ -65,6 +65,7 @@ export const LibraryEmptyState = memo(function LibraryEmptyState({
   onOpenNewGame,
 }: LibraryEmptyStateProps) {
   const { locale, t } = useI18n();
+  const noMatchesTitle = activeMediaType === 'anime' ? t.media.emptyAnimeTitle : t.library.emptyTitle;
   const isPt = locale === 'pt-BR';
 
   return (
@@ -119,28 +120,34 @@ export const LibraryEmptyState = memo(function LibraryEmptyState({
             <ListPlus className="h-5 w-5" strokeWidth={1.85} />
           </div>
           <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-            {t.customLists.listEmptyTitle}
+            {hasSearchOrFieldFilters ? noMatchesTitle : t.customLists.listEmptyTitle}
           </h2>
-          <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
-            {t.customLists.listEmptyDescription}
+          <p role="status" className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
+            {hasSearchOrFieldFilters
+              ? t.library.emptyFilteredDescription
+              : t.customLists.listEmptyDescription}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-            <Button
-              type="button"
-              variant="primary"
-              data-testid="custom-list-empty-pick-button"
-              onClick={() => onOpenCollectionPicker(activeCustomCollection.id)}
-            >
-              <ListPlus className="h-4 w-4" strokeWidth={2} />
-              <span>{t.customLists.addTitlesButton}</span>
-            </Button>
-            {hasSearchOrFieldFilters && (
+            {hasSearchOrFieldFilters ? (
               <Button
                 type="button"
-                variant="secondary"
-                onClick={onClearFieldFilters}
+                variant="primary"
+                onClick={(event) => {
+                  event.currentTarget.closest('main')?.focus({ preventScroll: true });
+                  onClearFieldFilters();
+                }}
               >
                 {t.library.contextClearFilters}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                data-testid="custom-list-empty-pick-button"
+                onClick={() => onOpenCollectionPicker(activeCustomCollection.id)}
+              >
+                <ListPlus className="h-4 w-4" strokeWidth={2} />
+                <span>{t.customLists.addTitlesButton}</span>
               </Button>
             )}
           </div>
@@ -148,9 +155,7 @@ export const LibraryEmptyState = memo(function LibraryEmptyState({
       ) : (
         <>
           <h2 className="apple-display text-[19px] font-semibold text-[var(--text-primary)]">
-            {activeMediaType === 'anime'
-              ? t.media.emptyAnimeTitle
-              : t.library.emptyTitle}
+            {noMatchesTitle}
           </h2>
           <p className="mt-1.5 max-w-sm text-[14px] text-[var(--text-secondary)]">
             {hasActiveFilters
