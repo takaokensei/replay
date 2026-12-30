@@ -129,7 +129,7 @@ export function ImportExportDialog({
       const parsed = parseImportFileContent(
         lastLoadedFile.text,
         lastLoadedFile.name,
-        { defaultMediaType: targetMediaHint }
+        { locale, defaultMediaType: targetMediaHint }
       );
       setCandidates(parsed.games);
       setPreviewLabel(parsed.formatLabel);
@@ -139,7 +139,7 @@ export function ImportExportDialog({
       setPreviewLabel(null);
       setError(err instanceof Error ? err.message : ie.fileReadError);
     }
-  }, [targetMediaHint, importMode, lastLoadedFile, ie.fileReadError]);
+  }, [targetMediaHint, importMode, lastLoadedFile, locale, ie.fileReadError]);
 
   const editorParseState = useMemo(() => {
     const trimmed = editorText.trim();
@@ -148,7 +148,7 @@ export function ImportExportDialog({
     }
     try {
       const parsed = parseRawImportText(trimmed, editorFormat, {
-        defaultMediaType: targetMediaHint,
+        locale, defaultMediaType: targetMediaHint,
       });
       const part = partitionImportCandidates(parsed.games, existingGames);
       return {
@@ -168,6 +168,7 @@ export function ImportExportDialog({
     editorFormat,
     targetMediaHint,
     existingGames,
+    locale,
     ie.editorInvalidFormat,
   ]);
 
@@ -274,7 +275,7 @@ export function ImportExportDialog({
     setSuccessMessage(null);
     try {
       const parsed = parseRawImportText(editorText, editorFormat, {
-        defaultMediaType: targetMediaHint,
+        locale, defaultMediaType: targetMediaHint,
       });
       setCandidates(parsed.games);
       setPreviewLabel(parsed.formatLabel);
@@ -291,7 +292,7 @@ export function ImportExportDialog({
     let parsed: ReturnType<typeof parseRawImportText>;
     try {
       parsed = parseRawImportText(editorText, editorFormat, {
-        defaultMediaType: targetMediaHint,
+        locale, defaultMediaType: targetMediaHint,
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : ie.editorParseError);
@@ -362,7 +363,7 @@ export function ImportExportDialog({
       const text = await file.text();
       setLastLoadedFile({ text, name: file.name });
       const parsed = parseImportFileContent(text, file.name, {
-        defaultMediaType: targetMediaHint,
+        locale, defaultMediaType: targetMediaHint,
       });
       setCandidates(parsed.games);
       setPreviewLabel(parsed.formatLabel);

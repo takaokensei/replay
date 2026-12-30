@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { resolveSharedTicket } from './server/mediaTickets.ts';
+import { inspectMediaRuntime, mediaMetrics } from './server/mediaRuntime.ts';
 import http from 'http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -84,6 +86,21 @@ app.get('/api/health', (_req, res) => {
 registerCatalogRoutes(app);
 registerImportRoutes(app);
 registerLibraryRoutes(app);
+const media = inspectMediaRuntime();
+app.get('/api/media/ready', (_req, res) => {
+  res.set('Cache-Control', 'no-store').status(media.ready ? 200 : 503).json(media);
+});
+app.use('/api/drive', mediaMetrics, (req, res, next) => {
+  const route = req.path.split('/')[1];
+  const requiresEncoder = ['hls', 'transcode', 'subtitle', 'thumb', 'subtitle-autosync'].includes(route);
+  if ((route === 'probe' && !media.probe) || (route === 'hls' && !media.ready) ||
+      (requiresEncoder && !media.encode)) {
+    res.set('Cache-Control', 'no-store').status(503).json({ code: 'MEDIA_UNAVAILABLE' });
+    return;
+  }
+  next();
+});
+app.use('/api/drive', resolveSharedTicket);
 registerDriveStreamRoutes(app);
 registerAnimeSkipRoutes(app);
 registerMalAuthRoutes(app, {
@@ -100,6 +117,11 @@ app.use('/api', apiErrorHandler);
 
 async function startServer() {
   const httpServer = http.createServer(app);
+  // Run synchronous media cleanup on container termination as well as normal exit.
+  process.once('SIGTERM', () => {
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
 
   // Serve GitHub Pages landing & interactive demo site locally at /docs
   const docsPath = path.resolve(__dirname, 'docs');

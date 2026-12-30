@@ -290,6 +290,13 @@ export function GameDetailView({
   const [wallpaperGalleryOpen, setWallpaperGalleryOpen] = useState(false);
   const [heroSrcIndex, setHeroSrcIndex] = useState(0);
   const [heroLoaded, setHeroLoaded] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (!document.querySelector('[role="dialog"]')) heading.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [game.id]);
   const heroImgRef = useRef<HTMLImageElement | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [watchModalOpen, setWatchModalOpen] = useState(false);
@@ -939,7 +946,7 @@ export function GameDetailView({
       className="relative w-full pb-28 lg:pb-20"
     >
       {/* Full-bleed Apple TV+ Atmospheric Hero Stage with multi-stage seamless optical dissolve */}
-      <div className="relative h-[300px] sm:h-[396px] lg:h-[430px] w-full overflow-hidden">
+      <div className="absolute inset-x-0 top-0 h-[300px] sm:h-[396px] lg:h-[430px] overflow-hidden">
         {activeHeroUrl && (
           <div
             aria-hidden="true"
@@ -1007,10 +1014,10 @@ export function GameDetailView({
       </div>
 
       {/* Main Content Container rising effortlessly out of the hero dissolve */}
-      <div className="relative z-10 mx-auto w-full max-w-[1120px] -mt-[144px] sm:-mt-[198px] lg:-mt-[218px] px-4 sm:px-8 lg:px-10 space-y-10 sm:space-y-12">
+      <div className="replay-detail-layout relative z-10 space-y-10 sm:space-y-12">
         {/* Top Hero Lockup: Crisp Unblurred Artwork + Editorial Identity + Primary CTA & Liquid Glass Cluster */}
-        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[246px_1fr] gap-6 md:gap-9 lg:gap-12 items-start">
-          <div className="mx-auto w-full max-w-[184px] sm:max-w-[220px] lg:max-w-[246px] md:mx-0">
+        <div className="replay-detail-grid">
+          <div className="replay-detail-poster">
             <ContextMenu>
               <ContextMenuTrigger asChild>
                 <div className="rounded-[18px]">
@@ -1126,7 +1133,7 @@ export function GameDetailView({
             </ContextMenu>
           </div>
 
-          <div className="min-w-0 md:pt-12 lg:pt-16 space-y-5">
+          <div className="replay-detail-copy space-y-5">
             <div className="space-y-2 text-center md:text-left">
               {kickerSegments.length > 0 && (
                 <p className="text-[13px] font-medium text-[var(--text-secondary)]">
@@ -1151,7 +1158,7 @@ export function GameDetailView({
                 </p>
               )}
 
-              <h1 className="apple-display text-[30px] sm:text-[40px] lg:text-[44px] font-bold leading-[1.07] tracking-[-0.03em] text-[var(--text-primary)]">
+              <h1 ref={heading} tabIndex={-1} className="apple-display w-fit rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] text-[30px] sm:text-[40px] lg:text-[44px] font-bold leading-[1.07] tracking-[-0.03em] text-[var(--text-primary)]">
                 {game.title}
               </h1>
 

@@ -270,7 +270,7 @@ export function useCinemaChapters({
       return;
     }
     onDismissFallbackIntro();
-    seekBy(SKIP_INTRO_SECONDS, `+${SKIP_INTRO_SECONDS}s`);
+    if (duration >= 300 && currentTime < SKIP_INTRO_SECONDS) seekToTime(SKIP_INTRO_SECONDS);
   }, [
     duration,
     hasNextEpisode,
@@ -278,7 +278,7 @@ export function useCinemaChapters({
     onDismissFallbackIntro,
     playNextEpisode,
     revealOsd,
-    seekBy,
+    currentTime,
     seekToTime,
     showTransientFeedback,
     skippableChapter,

@@ -26,6 +26,8 @@ const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const STORAGE_PREFIX = 'replay:anime-drive:';
 
+export class MediaCapacityError extends Error {}
+
 export class GoogleDriveAuthExpiredError extends Error {
   constructor() {
     super('Google Drive access token expired or unauthorized');
@@ -161,6 +163,7 @@ export async function requestDriveStreamSession(
     throw new GoogleDriveAuthExpiredError();
   }
 
+  if (response.status === 429 || response.status === 503) throw new MediaCapacityError();
   if (!response.ok) {
     throw new Error(`Unable to initialize stream (${response.status})`);
   }

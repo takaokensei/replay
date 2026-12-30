@@ -1,4 +1,3 @@
-import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
 
 dotenv.config();
@@ -21,7 +20,7 @@ if (!password) {
   throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
 }
 
-export default defineConfig({
+export default {
   schema: './src/db/schema.ts',
   out: './drizzle',
   dialect: 'postgresql',
@@ -34,4 +33,4 @@ export default defineConfig({
     ssl: false,
   },
   verbose: true,
-});
+} as const;

@@ -126,15 +126,15 @@ test('buildDriveHlsFfmpegArgs applies Jellyfin/QoE optimizations: fast probe, VB
   assert.equal(args[args.indexOf('-vsync') + 1], 'passthrough');
   assert.equal(args[args.indexOf('-af') + 1], 'aresample=async=1000');
   assert.equal(args[args.indexOf('-max_muxing_queue_size') + 1], '2048');
-  assert.equal(args[args.indexOf('-maxrate') + 1], '3200k');
+  assert.equal(args[args.indexOf('-maxrate') + 1], '1200k');
   assert.equal(args[args.indexOf('-output_ts_offset') + 1], '60');
   assert.equal(args[args.indexOf('-muxdelay') + 1], '0');
   assert.equal(args[args.indexOf('-start_number') + 1], '20');
   assert.equal(args[args.indexOf('-hls_flags') + 1], 'temp_file+independent_segments');
   assert.ok(args.includes('0:2'), 'must map explicit audio stream index');
   assert.ok(
-    args.some((a) => a.includes("scale='min(1280")),
-    'compat mode must downscale to 720p max width'
+    args.some((a) => a.includes("scale='min(854")),
+    'compat mode must downscale to 854px max width'
   );
 
   // Stereo AAC stream-copy path
@@ -150,7 +150,7 @@ test('buildDriveHlsFfmpegArgs applies Jellyfin/QoE optimizations: fast probe, VB
   });
   assert.equal(audioCopyArgs[audioCopyArgs.indexOf('-c:a') + 1], 'copy');
   assert.equal(audioCopyArgs.includes('-af'), false, 'stream-copied audio must not attach audio filter');
-  assert.equal(audioCopyArgs[audioCopyArgs.indexOf('-maxrate') + 1], '6500k');
+  assert.equal(audioCopyArgs[audioCopyArgs.indexOf('-maxrate') + 1], '5200k');
 
   // Verified video remux path at segment 0
   const videoCopyArgs = buildDriveHlsFfmpegArgs({

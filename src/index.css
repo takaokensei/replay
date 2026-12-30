@@ -1686,3 +1686,69 @@ html[data-reduce-transparency='true'] .replay-media-glass {
     animation: none !important;
   }
 }
+
+/* One geometry for Suspense and the loaded detail view. */
+.replay-detail-layout {
+  --poster-width: 184px;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: 108px 16px 0;
+}
+.replay-detail-grid { display: grid; gap: 24px; align-items: start; }
+.replay-detail-poster { width: min(100%, var(--poster-width)); margin-inline: auto; }
+.replay-detail-copy { min-width: 0; }
+@media (min-width: 768px) {
+  .replay-detail-layout { --poster-width: 196px; padding: 116px 32px 0; }
+  .replay-detail-grid { grid-template-columns: var(--poster-width) minmax(0, 1fr); gap: 32px; }
+  .replay-detail-copy { padding-top: 36px; }
+}
+@media (min-width: 1200px) {
+  .replay-detail-layout { --poster-width: 246px; padding: 156px 40px 0; }
+  .replay-detail-grid { gap: 48px; }
+  .replay-detail-copy { padding-top: 56px; }
+}
+
+/* Typographic fallback for missing cover art. */
+.replay-sleeve {
+  --sleeve-surface: #e7e7e9;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  padding: 10%;
+  background: var(--sleeve-surface);
+  color: #444448;
+  font-size: 12px;
+  font-weight: 500;
+}
+.replay-sleeve[data-tone='1'] { --sleeve-surface: #d7d7da; }
+.replay-sleeve[data-tone='2'] { --sleeve-surface: #f0f0f2; }
+.replay-sleeve[data-tone='3'] { --sleeve-surface: #c9c9cd; }
+.dark .replay-sleeve { --sleeve-surface: #303033; color: #d7d7dc; }
+.dark .replay-sleeve[data-tone='1'] { --sleeve-surface: #3c3c40; }
+.dark .replay-sleeve[data-tone='2'] { --sleeve-surface: #27272a; }
+.dark .replay-sleeve[data-tone='3'] { --sleeve-surface: #454549; }
+.replay-sleeve-mark {
+  align-self: center;
+  font-size: 36cqw;
+  font-weight: 600;
+  letter-spacing: -.065em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.replay-sleeve-wide { padding: 5%; }
+.replay-sleeve-wide .replay-sleeve-mark { font-size: 20cqw; margin-block: auto; padding-bottom: 6%; }
+
+/* Explicit and system accessibility settings also cover utility-class filters. */
+html[data-reduce-transparency='true'] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-reduce-transparency='true'] :is(.replay-tv-secondary-action,button)[class*="backdrop-blur"][class*="bg-black"] {
+  background-color: #29292c;
+}
+@media (prefers-reduced-transparency: reduce) {
+  * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  button[class*="backdrop-blur"][class*="bg-black"] { background-color: #29292c; }
+}
