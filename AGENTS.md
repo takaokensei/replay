@@ -60,3 +60,7 @@ Use macOS Tahoe, Apple Music, Finder and System Settings as design references. D
 7. Compare screenshots against approved baselines.
 8. Fix visible regressions and repeat the review.
 9. Never claim visual completion based only on source-code inspection.
+
+## Autonomous parallel agent runs
+
+For an independent, user-visible improvement in a separate PR, follow [AUTONOMOUS-AGENT-PROMPT.md](AUTONOMOUS-AGENT-PROMPT.md). Assign each concurrent run a distinct mission. Agents must inspect open PR path claims before editing and reserve narrow paths in a draft PR. Path claims reduce collisions but are not atomic, so use a coordinator for high concurrency. Repository checks and this file remain authoritative.
