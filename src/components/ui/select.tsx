@@ -5,12 +5,14 @@ import { cn } from '@/src/lib/utils';
 
 interface SelectContextValue {
   value: string;
+  disabled: boolean;
   onValueChange?: (value: string) => void;
   labels: Map<string, React.ReactNode>;
 }
 
 const SelectContext = React.createContext<SelectContextValue>({
   value: '',
+  disabled: false,
   labels: new Map(),
 });
 
@@ -44,6 +46,7 @@ export function Select({
   value: controlledValue,
   defaultValue = '',
   onValueChange,
+  disabled = false,
   children,
 }: SelectProps) {
   const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
@@ -66,7 +69,7 @@ export function Select({
 
   return (
     <SelectContext.Provider
-      value={{ value: currentValue, onValueChange: handleChange, labels }}
+      value={{ value: currentValue, onValueChange: handleChange, labels, disabled }}
     >
       <DropdownMenuPrimitive.Root modal={false}>
         {children}
@@ -86,10 +89,11 @@ export function SelectValue({ placeholder }: { placeholder?: string }) {
 export const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, disabled, ...props }, ref) => (
   <DropdownMenuPrimitive.Trigger
     ref={ref}
     role="combobox"
+    disabled={React.useContext(SelectContext).disabled || disabled}
     className={cn(
       'group inline-flex h-8 w-full items-center justify-between gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/72 px-3 text-[12.5px] font-medium text-[var(--text-primary)] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.06)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] data-[state=open]:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap cursor-pointer',
       className
@@ -117,7 +121,7 @@ export const SelectContent = React.forwardRef<
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'apple-popover replay-glass-popover z-50 min-w-[var(--radix-dropdown-menu-trigger-width)] overflow-hidden rounded-[14px] p-1 text-[var(--text-primary)]',
+          'apple-popover replay-glass-popover data-[state=closed]:animate-none! z-50 min-w-[var(--radix-dropdown-menu-trigger-width)] overflow-hidden rounded-[14px] p-1 text-[var(--text-primary)]',
           className
         )}
         {...props}
@@ -143,7 +147,7 @@ export const SelectItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem
     ref={ref}
     className={cn(
-      'relative flex w-full cursor-pointer select-none items-center rounded-[9px] py-[6px] pl-7 pr-3 text-[13px] font-normal text-[var(--text-primary)] outline-none transition-colors focus:bg-[var(--accent)] focus:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex w-full cursor-pointer select-none items-center rounded-[9px] py-[6px] pl-7 pr-3 text-[13px] font-normal text-[var(--text-primary)] outline-none transition-none data-[highlighted]:bg-[var(--accent-solid)] data-[highlighted]:text-white data-[highlighted]:active:bg-[var(--accent-solid-hover)] data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
     )}
     {...props}
