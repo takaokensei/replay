@@ -655,7 +655,7 @@ export function parseSubtitlesToCues(rawContent: string): SubtitleCue[] {
   }
 
   const vtt = convertSrtToWebVtt(trimmed);
-  const blocks = vtt.split(/\n{2,}/);
+  const blocks = vtt.replace(/\n[ \t]+(?=\n)/g, '\n').split(/\n{2,}/);
   const cues: SubtitleCue[] = [];
 
   for (let i = 0; i < blocks.length; i += 1) {
@@ -887,7 +887,7 @@ export function sliceCompleteSubtitleChunk(buffer: string): string {
     const lastNewline = buffer.lastIndexOf('\n');
     return lastNewline >= 0 ? buffer.slice(0, lastNewline + 1) : '';
   }
-  const normalized = buffer.replace(/\r\n/g, '\n');
+  const normalized = buffer.replace(/\r\n/g, '\n').replace(/\n[ \t]+(?=\n)/g, '\n');
   const lastBlockBreak = normalized.lastIndexOf('\n\n');
   return lastBlockBreak >= 0 ? normalized.slice(0, lastBlockBreak + 2) : '';
 }

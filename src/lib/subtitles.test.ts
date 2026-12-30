@@ -469,3 +469,14 @@ test('mergeSubtitleCueLists guarantees strictly unique cue IDs when distinct cue
 
 
 
+
+test('indented blank lines separate SRT and streamed WebVTT without leaking timestamps', () => {
+  const first = '1\r\n00:00:01,000 --> 00:00:03,000\r\nOlá\r\n  \t\r\n';
+  const second = '2\r\n00:00:04,000 --> 00:00:06,000\r\n日本語';
+  const srt = parseSubtitlesToCues(first + second);
+  assert.deepEqual(srt.map(cue => cue.lines), [['Olá'], ['日本語']]);
+  const vtt = 'WEBVTT\n \n' + (first + second).replaceAll(',', '.');
+  const complete = parseSubtitlesToCues(sliceCompleteSubtitleChunk(vtt));
+  assert.deepEqual(complete.map(cue => cue.lines), [['Olá']]);
+  assert.equal(parseSubtitlesToCues(vtt)[1].startSeconds, 4);
+});
