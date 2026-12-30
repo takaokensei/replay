@@ -723,7 +723,8 @@ export function AnimeWatchDriveModal({
         className="sr-only"
       />
 
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      {/* Suspend the source dialog’s focus trap while Cinema owns the keyboard. */}
+      <Dialog open={open && !cinemaOpen} onOpenChange={onOpenChange}>
         <DialogContent
           ref={dialogContentRef}
           flush

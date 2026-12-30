@@ -134,8 +134,8 @@ export function resolveCinemaShortcutAction(
     keyCode === 179;
 
   if (isPlayPauseKey) {
-    // If user focused an explicit OSD button via Tab/D-pad, let Select/DPAD_CENTER click it.
-    if (isTvSelectKey && state.isButtonTarget) {
+    // Let the focused button handle native Space and TV selection itself.
+    if ((event.key === ' ' || isTvSelectKey) && state.isButtonTarget) {
       return null;
     }
     return { type: 'togglePlay' };
