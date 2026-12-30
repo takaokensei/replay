@@ -37,9 +37,7 @@ export function createWakeLockController(
   let desiredActive = false;
   let requestGeneration = 0;
 
-  const clearSentinel = () => {
-    sentinel = null;
-  };
+  let onRelease: (() => void) | null = null;
 
   const acquire = async (): Promise<boolean> => {
     desiredActive = true;
@@ -62,8 +60,15 @@ export function createWakeLockController(
         }
         return false;
       }
+      if (sentinel && onRelease) sentinel.removeEventListener?.('release', onRelease);
       sentinel = acquired;
-      acquired.addEventListener?.('release', clearSentinel);
+      onRelease = () => {
+        // A previous lock can dispatch release after the tab becomes visible again.
+        if (sentinel !== acquired) return;
+        sentinel = null;
+        onRelease = null;
+      };
+      acquired.addEventListener?.('release', onRelease);
       return true;
     } catch {
       // Battery saver / hidden tab / unsupported policy: degrade silently
@@ -77,7 +82,8 @@ export function createWakeLockController(
     const current = sentinel;
     sentinel = null;
     if (!current) return;
-    current.removeEventListener?.('release', clearSentinel);
+    if (onRelease) current.removeEventListener?.('release', onRelease);
+    onRelease = null;
     try {
       if (!current.released) {
         await current.release();
