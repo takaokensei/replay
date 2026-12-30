@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   publish-tauri:
@@ -23,9 +24,15 @@ jobs:
             args: ''
 
     runs-on: ${{ matrix.platform }}
+    environment: desktop
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
+      - name: Require approved candidate and independent reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-guard.py desktop
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.2
