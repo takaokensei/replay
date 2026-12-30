@@ -29,7 +29,7 @@ export const CinemaVolumeCapsule = memo(function CinemaVolumeCapsule({
   sliderAriaLabel,
 }: CinemaVolumeCapsuleProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [dragPointer, setDragPointer] = useState<number | null>(null);
 
   const effectiveVolume = isMuted ? 0 : volume;
   const percent = Math.round(effectiveVolume * 100);
@@ -44,22 +44,21 @@ export const CinemaVolumeCapsule = memo(function CinemaVolumeCapsule({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary || dragPointer !== null) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDragging(true);
+    setDragPointer(e.pointerId);
     updateFromClientX(e.clientX);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (dragPointer !== e.pointerId || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     updateFromClientX(e.clientX);
   };
 
-  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    setDragging(false);
+  const finishDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // The browser releases capture on pointerup and pointercancel.
+    if (dragPointer === e.pointerId) setDragPointer(null);
   };
 
   return (
@@ -100,7 +99,9 @@ export const CinemaVolumeCapsule = memo(function CinemaVolumeCapsule({
         data-testid="cinema-volume-slider"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        onLostPointerCapture={finishDrag}
         onKeyDown={(e) => {
           const nextVol = computeVolumeSliderKeyTarget(e.key, effectiveVolume);
           if (nextVol === null) return;
@@ -108,12 +109,12 @@ export const CinemaVolumeCapsule = memo(function CinemaVolumeCapsule({
           e.stopPropagation();
           onChangeVolume(nextVol);
         }}
-        className="hidden sm:flex h-7 w-[76px] items-center cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF] focus-visible:outline-offset-2 rounded-full"
+        className="hidden sm:flex touch-none h-7 w-[76px] items-center cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-2 rounded-full"
       >
         <div
           className={cn(
             'relative w-full overflow-hidden rounded-full bg-white/24 transition-[height] duration-150',
-            dragging ? 'h-[7px]' : 'h-[5px] group-hover/vol:h-[7px]'
+            dragPointer !== null ? 'h-[7px]' : 'h-[5px] group-hover/vol:h-[7px]'
           )}
         >
           <div
