@@ -1,0 +1,76 @@
+name: REPLAY candidate
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_USER: replay
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: replay_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U replay -d replay_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Install browser and media tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 -m pip install playwright==1.62.0 pillow==13.0.0
+          python3 -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/bin"
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import os
+          with sync_playwright() as p:
+              (Path(os.environ['RUNNER_TEMP'])/'bin/chromium').symlink_to(p.chromium.executable_path)
+          PY
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund axe-core@4.11.1 web-vitals@5.1.0
+      - name: Verify exact checkout
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_USER: replay
+          SQL_PASSWORD: disposable
+          SQL_DB_NAME: replay_ci
+          TOOLS: ${{ runner.temp }}/tools/node_modules
+          EVIDENCE: ${{ runner.temp }}/candidate
+        run: bash scripts/check-candidate.sh
+      - name: Only synthetic diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/report.json
+            ${{ runner.temp }}/candidate/failure.png
+          retention-days: 5
+          if-no-files-found: ignore
