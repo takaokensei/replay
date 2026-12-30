@@ -147,7 +147,7 @@ export function ImportExportDialog({
       return { status: 'empty' as const };
     }
     try {
-      const parsed = parseRawImportText(trimmed, editorFormat, {
+      const parsed = parseRawImportText(editorText, editorFormat, {
         locale, defaultMediaType: targetMediaHint,
       });
       const part = partitionImportCandidates(parsed.games, existingGames);
@@ -970,18 +970,19 @@ export function ImportExportDialog({
                     value={editorText}
                     onChange={(e) => {
                       setEditorText(e.target.value);
-                      if (error) setError(null);
-                      if (successMessage) setSuccessMessage(null);
+                      resetPreview();
                     }}
                     spellCheck={false}
                     data-testid="import-text-editor"
                     aria-label={ie.editorTextareaAria}
+                    aria-invalid={editorParseState.status === 'invalid'}
+                    aria-describedby="import-editor-status"
                     placeholder={ie.editorPlaceholder}
                     className="h-[220px] sm:h-[250px] w-full resize-y bg-transparent p-3.5 font-mono text-[12.5px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/45"
                   />
                   {/* Live Validation Footer Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/65 px-3.5 py-2 text-[11.5px]">
-                    <div className="min-w-0 flex-1 truncate">
+                    <div id="import-editor-status" role="status" className="min-w-0 flex-1">
                       {editorParseState.status === 'empty' ? (
                         <span className="text-[var(--text-tertiary)]">
                           {ie.editorAutoReady}
