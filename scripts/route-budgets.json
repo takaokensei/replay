@@ -1,0 +1,14 @@
+{
+  "library": {
+    "cold": {"jsWire": 400000, "jsDecoded": 1353000, "jsUsed": 550000},
+    "warm": {"jsWire": 16000, "jsDecoded": 1353000, "jsUsed": 550000}
+  },
+  "profile": {
+    "cold": {"jsWire": 405000, "jsDecoded": 1383000, "jsUsed": 575000},
+    "warm": {"jsWire": 16000, "jsDecoded": 1383000, "jsUsed": 575000}
+  },
+  "cinema": {
+    "cold": {"jsWire": 460000, "jsDecoded": 1570000, "jsUsed": 600000},
+    "warm": {"jsWire": 16000, "jsDecoded": 1570000, "jsUsed": 600000}
+  }
+}
