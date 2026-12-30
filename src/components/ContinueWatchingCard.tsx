@@ -80,10 +80,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
   return (
     <div
       data-testid={`continue-watching-card-${anime.id}`}
-      className="group relative flex w-[268px] sm:w-[296px] lg:w-[310px] shrink-0 snap-start flex-col gap-2"
+      className="group relative flex min-w-0 w-[268px] sm:w-[296px] lg:w-[calc((100%-2rem)/3)] lg:max-w-[310px] shrink-0 snap-start flex-col gap-2"
     >
       {/* isolate creates a local stacking context so inner z-30 progress bars never paint over the sticky Toolbar */}
-      <div className="replay-cover-frame relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
+      <div className="replay-cover-frame relative isolate aspect-video w-full overflow-hidden rounded-[14px] bg-[var(--bg-subtle)] has-[:focus-visible.replay-tv-card]:ring-2 has-[:focus-visible.replay-tv-card]:ring-[var(--accent)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.018]">
         <button
           type="button"
           data-tv-focusable="true"
