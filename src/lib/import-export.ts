@@ -70,6 +70,9 @@ export interface ReplayExportPayload {
 }
 
 const MAX_IMPORT_ROWS = 1000;
+const MAX_CSV_PARSED_ROWS = MAX_IMPORT_ROWS + 50;
+const MAX_CSV_SCANNED_ROWS = MAX_IMPORT_ROWS * 4;
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const MAX_IMPORT_TEXT_CHARS = 10 * 1024 * 1024;
 const CSV_FORMULA_PREFIX_PATTERN = /^[\t\r ]*[=+\-@\t\r]/;
 
@@ -814,9 +817,21 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
   let currentRow: string[] = [];
   let currentField = '';
   let inQuotes = false;
+  let scannedRows = 0;
 
   const normalized = csvText.replace(/^\uFEFF/, '');
   const delimiter = detectCsvDelimiter(normalized);
+
+  const pushCompletedRow = (): boolean => {
+    currentRow.push(currentField);
+    scannedRows += 1;
+    if (currentRow.some((cell) => cell.trim().length > 0)) {
+      rows.push(currentRow);
+    }
+    currentRow = [];
+    currentField = '';
+    return rows.length >= MAX_CSV_PARSED_ROWS || scannedRows >= MAX_CSV_SCANNED_ROWS;
+  };
 
   for (let i = 0; i < normalized.length; i += 1) {
     const ch = normalized[i];
@@ -837,34 +852,32 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
       currentRow.push(currentField);
       currentField = '';
     } else if (ch === '\r' && next === '\n') {
-      currentRow.push(currentField);
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = '';
       i += 1;
+      if (pushCompletedRow()) break;
     } else if (ch === '\n' || ch === '\r') {
-      currentRow.push(currentField);
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = '';
+      if (pushCompletedRow()) break;
     } else {
       currentField += ch;
     }
   }
 
-  if (currentField.length > 0 || currentRow.length > 0) {
-    currentRow.push(currentField);
-    rows.push(currentRow);
+  if (
+    rows.length < MAX_CSV_PARSED_ROWS &&
+    scannedRows < MAX_CSV_SCANNED_ROWS &&
+    (currentField.length > 0 || currentRow.length > 0)
+  ) {
+    pushCompletedRow();
   }
 
-  const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim().length > 0));
-  if (nonEmpty.length < 2) return [];
+  if (rows.length < 2) return [];
 
-  const headers = nonEmpty[0].map((h) => h.trim());
-  return nonEmpty.slice(1).map((row) => {
-    const rec: Record<string, string> = {};
+  const headers = rows[0].map((h) => h.trim());
+  return rows.slice(1).map((row) => {
+    const rec: Record<string, string> = Object.create(null);
     headers.forEach((header, idx) => {
-      if (header) rec[header] = (row[idx] ?? '').trim();
+      if (header && !DANGEROUS_OBJECT_KEYS.has(header)) {
+        rec[header] = (row[idx] ?? '').trim();
+      }
     });
     return rec;
   });
@@ -902,7 +915,11 @@ export function parseImportFileContent(
 
     if (Array.isArray(parsed)) {
       rawList = parsed;
-      const sample = parsed[0] as Record<string, unknown> | undefined;
+      const first = parsed[0];
+      const sample =
+        first && typeof first === 'object' && !Array.isArray(first)
+          ? (first as Record<string, unknown>)
+          : undefined;
       if (
         sample &&
         ('CompletionStatus' in sample || 'Playtime' in sample || 'Source' in sample)

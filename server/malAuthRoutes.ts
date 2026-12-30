@@ -270,6 +270,7 @@ export function registerMalAuthRoutes(
   });
 
   app.post('/api/auth/mal/logout', (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;
@@ -338,6 +339,7 @@ export function registerMalAuthRoutes(
   }
 
   app.post('/api/auth/mal/sync', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;
@@ -426,6 +428,7 @@ export function registerMalAuthRoutes(
 
   // Bidirectional write-back: App -> MyAnimeList (episodes, status, rating, dates)
   app.put('/api/auth/mal/list/:malId', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;
@@ -496,6 +499,7 @@ export function registerMalAuthRoutes(
   });
 
   app.delete('/api/auth/mal/list/:malId', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!isAllowedRequestOrigin(req.headers.origin, allowedCorsOrigins)) {
       res.status(403).json({ error: 'Invalid request origin.' });
       return;

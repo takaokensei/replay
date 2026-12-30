@@ -36,6 +36,12 @@ const SAFE_LAUNCH_PROTOCOLS = new Set([
   'http:',
 ]);
 
+const VALID_LAUNCHER_PROVIDERS = new Set<string>(GAME_LAUNCHER_PROVIDERS);
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+const UNSAFE_URI_CHARS_REGEX = /[\s<>"'`]/;
+const UNSAFE_LOCAL_PATH_CHARS_REGEX = /[;&|`$<>"'%^!*?]/;
+const PATH_TRAVERSAL_SEGMENT_REGEX = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+
 function getStorage(storage?: StorageLike | null): StorageLike | null {
   if (storage !== undefined) return storage;
   if (typeof window === 'undefined') return null;
@@ -46,46 +52,115 @@ function getStorage(storage?: StorageLike | null): StorageLike | null {
   }
 }
 
-export function isSafeLaunchTarget(raw: string): boolean {
+export type ClassifiedLaunchTarget =
+  | { kind: 'uri'; target: string; scheme: string }
+  | { kind: 'local-path'; target: string }
+  | { kind: 'invalid' };
+
+/**
+ * Classifies and validates a game launch target in a single semantic pass:
+ * Windows drive paths (C:\...) and POSIX paths are checked before URI schemes
+ * so drive letters are never misclassified as 1-letter URI protocols.
+ */
+export function classifyLaunchTarget(raw: string): ClassifiedLaunchTarget {
+  if (typeof raw !== 'string') return { kind: 'invalid' };
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512) return false;
-  // Allow safe URI schemes
-  const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
-  if (schemeMatch) {
-    return SAFE_LAUNCH_PROTOCOLS.has(`${schemeMatch[1].toLowerCase()}:`);
+  if (!trimmed || trimmed.length > 512) return { kind: 'invalid' };
+  if (CONTROL_CHAR_REGEX.test(trimmed)) return { kind: 'invalid' };
+
+  // Reject UNC / network share paths (//server/share or \\server\share)
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\\\')) {
+    return { kind: 'invalid' };
   }
+
   // Allow desktop local paths (Windows C:\..., macOS /Applications/..., Linux /usr/...)
   if (/^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('/')) {
-    return !/[;&|`$<>]/.test(trimmed);
+    if (UNSAFE_LOCAL_PATH_CHARS_REGEX.test(trimmed)) return { kind: 'invalid' };
+    if (PATH_TRAVERSAL_SEGMENT_REGEX.test(trimmed)) return { kind: 'invalid' };
+    return { kind: 'local-path', target: trimmed };
   }
-  return false;
+
+  // Allow safe URI schemes (no whitespace, embedded credentials, or HTML/CSS breakout chars)
+  const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schemeMatch) {
+    const scheme = `${schemeMatch[1].toLowerCase()}:`;
+    if (!SAFE_LAUNCH_PROTOCOLS.has(scheme)) return { kind: 'invalid' };
+    if (UNSAFE_URI_CHARS_REGEX.test(trimmed)) return { kind: 'invalid' };
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== scheme) return { kind: 'invalid' };
+      if (parsed.username || parsed.password) return { kind: 'invalid' };
+      if (scheme === 'https:' || scheme === 'http:') {
+        if (
+          !trimmed.toLowerCase().startsWith(`${scheme}//`) ||
+          parsed.hostname.length === 0
+        ) {
+          return { kind: 'invalid' };
+        }
+        return { kind: 'uri', target: trimmed, scheme };
+      }
+      const remainder = trimmed.slice(scheme.length).replace(/^\/+/, '');
+      if (remainder.length === 0) return { kind: 'invalid' };
+      return { kind: 'uri', target: trimmed, scheme };
+    } catch {
+      return { kind: 'invalid' };
+    }
+  }
+
+  return { kind: 'invalid' };
+}
+
+export function isSafeLaunchTarget(raw: string): boolean {
+  return classifyLaunchTarget(raw).kind !== 'invalid';
 }
 
 export function buildProviderLaunchUri(
   provider: GameLauncherProvider,
   identifier: string
 ): string {
+  if (typeof identifier !== 'string') return '';
   const id = identifier.trim();
-  if (!id) return '';
-  if (/^[a-z][a-z0-9+.-]*:/i.test(id)) return id;
+  if (!id || id.length > 512 || CONTROL_CHAR_REGEX.test(id)) return '';
 
+  const isWindowsDrivePath = /^[a-zA-Z]:[\\/]/.test(id);
+
+  // If the caller supplied a full URI (not a Windows drive path), allow it only if safe
+  if (!isWindowsDrivePath && /^[a-z][a-z0-9+.-]*:/i.test(id)) {
+    return isSafeLaunchTarget(id) ? id : '';
+  }
+
+  if (provider !== 'custom' && id.length > 256) {
+    return '';
+  }
+
+  let candidate = '';
   switch (provider) {
     case 'steam':
-      return /^\d+$/.test(id) ? `steam://rungameid/${id}` : '';
+      candidate = /^\d{1,12}$/.test(id) ? `steam://rungameid/${id}` : '';
+      break;
     case 'epic':
-      return `com.epicgames.launcher://apps/${encodeURIComponent(id)}?action=launch&silent=true`;
+      candidate = `com.epicgames.launcher://apps/${encodeURIComponent(id)}?action=launch&silent=true`;
+      break;
     case 'heroic':
-      return `heroic://launch/${encodeURIComponent(id)}`;
+      candidate = `heroic://launch/${encodeURIComponent(id)}`;
+      break;
     case 'lutris':
-      return `lutris:rungame/${encodeURIComponent(id)}`;
+      candidate = `lutris:rungame/${encodeURIComponent(id)}`;
+      break;
     case 'gog':
-      return `goggalaxy://openGameView/${encodeURIComponent(id)}`;
+      candidate = `goggalaxy://openGameView/${encodeURIComponent(id)}`;
+      break;
     case 'xbox':
-      return `xbox://game/${encodeURIComponent(id)}`;
+      candidate = `xbox://game/${encodeURIComponent(id)}`;
+      break;
     case 'custom':
     default:
-      return id;
+      candidate = id;
+      break;
   }
+
+  return candidate && isSafeLaunchTarget(candidate) ? candidate : '';
 }
 
 export function resolveDefaultLaunchConfig(
@@ -130,7 +205,11 @@ export function loadGameLaunchConfig(
 ): GameLaunchConfig | null {
   const map = readConfigMap(storage);
   const saved = map[String(game.id)];
-  if (saved && isSafeLaunchTarget(saved.launchTarget)) {
+  if (
+    saved &&
+    VALID_LAUNCHER_PROVIDERS.has(saved.provider) &&
+    isSafeLaunchTarget(saved.launchTarget)
+  ) {
     return saved;
   }
   return resolveDefaultLaunchConfig(game);
@@ -140,19 +219,31 @@ export function saveGameLaunchConfig(
   gameId: number,
   config: GameLaunchConfig | null,
   storage?: StorageLike | null
-): void {
+): boolean {
   const store = getStorage(storage);
-  if (!store) return;
+  if (!store) return false;
+  if (
+    config &&
+    (!VALID_LAUNCHER_PROVIDERS.has(config.provider) ||
+      !isSafeLaunchTarget(config.launchTarget))
+  ) {
+    return false;
+  }
   const map = readConfigMap(storage);
   if (!config) {
     delete map[String(gameId)];
   } else {
-    map[String(gameId)] = config;
+    map[String(gameId)] = {
+      ...config,
+      launchTarget: config.launchTarget.trim(),
+    };
   }
   try {
     store.setItem(LAUNCH_STORAGE_KEY, JSON.stringify(map));
+    return true;
   } catch {
     // Ignore storage quota errors
+    return false;
   }
 }
 

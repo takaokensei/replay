@@ -5,11 +5,6 @@ import {
   type GameFormInput,
   type GameItem,
 } from '@/src/lib/games-logic';
-import {
-  buildReplayExportPayload,
-  partitionImportCandidates,
-  serializeGamesToCsv,
-} from '@/src/lib/import-export';
 import { useAuth } from '@/src/hooks/useAuth';
 import { useOnlineStatus } from '@/src/hooks/useOnlineStatus';
 import { buildApiUrl } from '@/src/lib/api';
@@ -31,6 +26,7 @@ import {
   loadPgLastSyncedAt,
   loadPgOfflineQueue,
   markPgMutationRetry,
+  remapPgTempIdInQueue,
   removePgMutation,
   savePgLastSyncedAt,
   savePgOfflineQueue,
@@ -143,6 +139,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     loadPgLastSyncedAt(initialScopeKey)
   );
   const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueFlushTick, setQueueFlushTick] = useState(0);
   const queueRef = useRef<PgQueuedMutation[]>(offlineQueue);
   const flushingRef = useRef(false);
   const activeProfileRef = useRef<string>(safeProfileId);
@@ -227,6 +224,24 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     [isScopeCurrent]
   );
 
+  const mutateScopedQueue = useCallback(
+    (
+      requestUid: string,
+      requestProfileId: string,
+      requestScopeKey: string,
+      updater: (prev: PgQueuedMutation[]) => PgQueuedMutation[]
+    ): PgQueuedMutation[] => {
+      if (isScopeCurrent(requestUid, requestProfileId)) {
+        return commitQueue(updater);
+      }
+      const existing = loadPgOfflineQueue(requestScopeKey);
+      const next = updater(existing);
+      savePgOfflineQueue(next, requestScopeKey);
+      return next;
+    },
+    [commitQueue, isScopeCurrent]
+  );
+
   const enqueueScopedMutation = useCallback(
     (
       requestUid: string,
@@ -234,15 +249,11 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       requestScopeKey: string,
       mutation: PgQueuedMutation
     ) => {
-      if (isScopeCurrent(requestUid, requestProfileId)) {
-        commitQueue((prev) => enqueuePgMutation(prev, mutation));
-        return;
-      }
-      const existing = loadPgOfflineQueue(requestScopeKey);
-      const next = enqueuePgMutation(existing, mutation);
-      savePgOfflineQueue(next, requestScopeKey);
+      mutateScopedQueue(requestUid, requestProfileId, requestScopeKey, (prev) =>
+        enqueuePgMutation(prev, mutation)
+      );
     },
-    [commitQueue, isScopeCurrent]
+    [mutateScopedQueue]
   );
 
   const recordSyncedNow = useCallback(() => {
@@ -343,7 +354,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
   const flushPgQueue = useCallback(async () => {
     if (flushingRef.current) return;
     if (!user || !isOnline || !cloudScopeKey) return;
+    const requestUid = user.uid;
     const requestProfileId = safeProfileId;
+    const requestScopeKey = cloudScopeKey;
     const snapshot = [...queueRef.current];
     if (snapshot.length === 0) {
       await fetchAuthenticatedGames({ silent: true });
@@ -352,6 +365,10 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
 
     const token = await getIdToken();
     if (!token) return;
+    if (!isScopeCurrent(requestUid, requestProfileId)) return;
+
+    const jsonHeaders = buildProfileHeaders(token, true);
+    const authHeaders = buildProfileHeaders(token);
 
     flushingRef.current = true;
     setIsSyncingQueue(true);
@@ -359,47 +376,76 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
 
     try {
       let hadError = false;
-      for (const item of snapshot) {
-        if (activeProfileRef.current !== requestProfileId) break;
+      let pendingSnapshot: PgQueuedMutation[] = [...snapshot];
+      let remainingScopedQueue: PgQueuedMutation[] = [...snapshot];
+
+      for (let idx = 0; idx < pendingSnapshot.length; idx += 1) {
+        if (!isScopeCurrent(requestUid, requestProfileId)) break;
+        const item = pendingSnapshot[idx];
         try {
           if (item.kind === 'create' && item.createInput) {
             const response = await fetch(buildApiUrl('/api/games'), {
               method: 'POST',
-              headers: buildProfileHeaders(token, true),
+              headers: jsonHeaders,
               body: JSON.stringify(item.createInput),
             });
             if (!response.ok) {
               const body = await response.json().catch(() => ({}));
               const msg = body.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
-                commitQueue((prev) => markPgMutationRetry(prev, item.id, msg));
-                setQueueError(msg);
+                remainingScopedQueue = mutateScopedQueue(
+                  requestUid,
+                  requestProfileId,
+                  requestScopeKey,
+                  (prev) => markPgMutationRetry(prev, item.id, msg)
+                );
+                if (isScopeCurrent(requestUid, requestProfileId)) {
+                  setQueueError(msg);
+                }
                 hadError = true;
                 break;
               }
-              commitQueue((prev) => removePgMutation(prev, item.id));
+              remainingScopedQueue = mutateScopedQueue(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) => removePgMutation(prev, item.id)
+              );
               continue;
             }
             const data = await response.json().catch(() => ({}));
             const created = data.game as GameItem | undefined;
-            if (
-              created &&
-              typeof item.tempId === 'number' &&
-              activeProfileRef.current === requestProfileId
-            ) {
-              setGames((prev) => {
-                const next = prev.map((g) => (g.id === item.tempId ? created : g));
-                saveCachedCloudLibrary(
-                  cloudScopeKey,
-                  next,
-                  undefined,
-                  Date.now(),
-                  user.uid
-                );
-                return next;
-              });
+            if (created && typeof item.tempId === 'number') {
+              commitCloudLibraryMutation(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) => prev.map((g) => (g.id === item.tempId ? created : g))
+              );
+              pendingSnapshot = remapPgTempIdInQueue(
+                pendingSnapshot,
+                item.tempId,
+                created.id
+              );
+              remainingScopedQueue = mutateScopedQueue(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) =>
+                  remapPgTempIdInQueue(
+                    removePgMutation(prev, item.id),
+                    item.tempId!,
+                    created.id
+                  )
+              );
+            } else {
+              remainingScopedQueue = mutateScopedQueue(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) => removePgMutation(prev, item.id)
+              );
             }
-            commitQueue((prev) => removePgMutation(prev, item.id));
           } else if (
             item.kind === 'update' &&
             typeof item.gameId === 'number' &&
@@ -409,7 +455,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               buildApiUrl(`/api/games/${item.gameId}`),
               {
                 method: 'PATCH',
-                headers: buildProfileHeaders(token, true),
+                headers: jsonHeaders,
                 body: JSON.stringify(item.updatePatch),
               }
             );
@@ -417,51 +463,73 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               const body = await response.json().catch(() => ({}));
               const msg = body.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
-                commitQueue((prev) => markPgMutationRetry(prev, item.id, msg));
-                setQueueError(msg);
+                remainingScopedQueue = mutateScopedQueue(
+                  requestUid,
+                  requestProfileId,
+                  requestScopeKey,
+                  (prev) => markPgMutationRetry(prev, item.id, msg)
+                );
+                if (isScopeCurrent(requestUid, requestProfileId)) {
+                  setQueueError(msg);
+                }
                 hadError = true;
                 break;
               }
-              commitQueue((prev) => removePgMutation(prev, item.id));
+              remainingScopedQueue = mutateScopedQueue(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) => removePgMutation(prev, item.id)
+              );
               continue;
             }
             const data = await response.json().catch(() => ({}));
             const updated = data.game as GameItem | undefined;
-            if (updated && activeProfileRef.current === requestProfileId) {
-              setGames((prev) => {
-                const next = prev.map((g) =>
-                  g.id === item.gameId ? updated : g
-                );
-                saveCachedCloudLibrary(
-                  cloudScopeKey,
-                  next,
-                  undefined,
-                  Date.now(),
-                  user.uid
-                );
-                return next;
-              });
+            if (updated) {
+              commitCloudLibraryMutation(
+                requestUid,
+                requestProfileId,
+                requestScopeKey,
+                (prev) => prev.map((g) => (g.id === item.gameId ? updated : g))
+              );
             }
-            commitQueue((prev) => removePgMutation(prev, item.id));
+            remainingScopedQueue = mutateScopedQueue(
+              requestUid,
+              requestProfileId,
+              requestScopeKey,
+              (prev) => removePgMutation(prev, item.id)
+            );
           } else if (item.kind === 'delete' && typeof item.gameId === 'number') {
             const response = await fetch(
               buildApiUrl(`/api/games/${item.gameId}`),
               {
                 method: 'DELETE',
-                headers: buildProfileHeaders(token),
+                headers: authHeaders,
               }
             );
             if (!response.ok && response.status !== 404) {
               const body = await response.json().catch(() => ({}));
               const msg = body.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
-                commitQueue((prev) => markPgMutationRetry(prev, item.id, msg));
-                setQueueError(msg);
+                remainingScopedQueue = mutateScopedQueue(
+                  requestUid,
+                  requestProfileId,
+                  requestScopeKey,
+                  (prev) => markPgMutationRetry(prev, item.id, msg)
+                );
+                if (isScopeCurrent(requestUid, requestProfileId)) {
+                  setQueueError(msg);
+                }
                 hadError = true;
                 break;
               }
             }
-            commitQueue((prev) => removePgMutation(prev, item.id));
+            remainingScopedQueue = mutateScopedQueue(
+              requestUid,
+              requestProfileId,
+              requestScopeKey,
+              (prev) => removePgMutation(prev, item.id)
+            );
           } else if (
             item.kind === 'favorites-sync' &&
             item.favoritePatches &&
@@ -471,7 +539,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               buildApiUrl('/api/games/favorites-sync'),
               {
                 method: 'POST',
-                headers: buildProfileHeaders(token, true),
+                headers: jsonHeaders,
                 body: JSON.stringify({ patches: item.favoritePatches }),
               }
             );
@@ -479,32 +547,68 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               const body = await response.json().catch(() => ({}));
               const msg = body.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
-                commitQueue((prev) => markPgMutationRetry(prev, item.id, msg));
-                setQueueError(msg);
+                remainingScopedQueue = mutateScopedQueue(
+                  requestUid,
+                  requestProfileId,
+                  requestScopeKey,
+                  (prev) => markPgMutationRetry(prev, item.id, msg)
+                );
+                if (isScopeCurrent(requestUid, requestProfileId)) {
+                  setQueueError(msg);
+                }
                 hadError = true;
                 break;
               }
             }
-            commitQueue((prev) => removePgMutation(prev, item.id));
+            remainingScopedQueue = mutateScopedQueue(
+              requestUid,
+              requestProfileId,
+              requestScopeKey,
+              (prev) => removePgMutation(prev, item.id)
+            );
           } else {
-            commitQueue((prev) => removePgMutation(prev, item.id));
+            remainingScopedQueue = mutateScopedQueue(
+              requestUid,
+              requestProfileId,
+              requestScopeKey,
+              (prev) => removePgMutation(prev, item.id)
+            );
           }
         } catch (err: unknown) {
           const msg =
             err instanceof Error ? err.message : 'PostgreSQL connection error';
-          commitQueue((prev) => markPgMutationRetry(prev, item.id, msg));
-          setQueueError(msg);
+          remainingScopedQueue = mutateScopedQueue(
+            requestUid,
+            requestProfileId,
+            requestScopeKey,
+            (prev) => markPgMutationRetry(prev, item.id, msg)
+          );
+          if (isScopeCurrent(requestUid, requestProfileId)) {
+            setQueueError(msg);
+          }
           hadError = true;
           break;
         }
       }
 
-      if (!hadError && queueRef.current.length === 0) {
-        recordSyncedNow();
+      if (!hadError && remainingScopedQueue.length === 0) {
+        if (isScopeCurrent(requestUid, requestProfileId)) {
+          recordSyncedNow();
+        } else {
+          savePgLastSyncedAt(new Date().toISOString(), requestScopeKey);
+        }
       }
     } finally {
       flushingRef.current = false;
       setIsSyncingQueue(false);
+      // If the user switched to another profile that also has pending mutations
+      // while this flush was finishing, trigger an immediate flush for the active scope.
+      if (
+        !isScopeCurrent(requestUid, requestProfileId) &&
+        queueRef.current.length > 0
+      ) {
+        setQueueFlushTick((tick) => tick + 1);
+      }
     }
   }, [
     user,
@@ -513,7 +617,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     safeProfileId,
     getIdToken,
     buildProfileHeaders,
-    commitQueue,
+    isScopeCurrent,
+    commitCloudLibraryMutation,
+    mutateScopedQueue,
     fetchAuthenticatedGames,
     recordSyncedNow,
   ]);
@@ -528,7 +634,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     if (!authLoading && user && isOnline && offlineQueue.length > 0) {
       void flushPgQueue();
     }
-  }, [authLoading, user, isOnline, offlineQueue.length, flushPgQueue]);
+  }, [authLoading, user, isOnline, offlineQueue.length, queueFlushTick, flushPgQueue]);
 
   // Sync queue changes from other tabs or storage edits
   useEffect(() => {
@@ -1033,6 +1139,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
       duplicateStrategy: 'skip' | 'update-hours'
     ): Promise<{ added: number; updated: number }> => {
       setError(null);
+      const { partitionImportCandidates } = await import('@/src/lib/import-export');
       const { fresh, duplicates } = partitionImportCandidates(
         candidates,
         gamesRef.current
@@ -1343,6 +1450,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
         }
       }
     }
+    const { buildReplayExportPayload } = await import('@/src/lib/import-export');
     const payload = buildReplayExportPayload(games);
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -1350,7 +1458,8 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
     triggerFileDownload(blob, 'replay-biblioteca.json');
   }, [games, user, getIdToken, buildProfileHeaders]);
 
-  const exportLibraryCsv = useCallback(() => {
+  const exportLibraryCsv = useCallback(async () => {
+    const { serializeGamesToCsv } = await import('@/src/lib/import-export');
     const csv = serializeGamesToCsv(games);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     triggerFileDownload(blob, 'replay-biblioteca.csv');

@@ -500,40 +500,68 @@ export function getCachedAnimeWallpapers(
   }
 }
 
+function saveApiWallpaperCache(
+  storageKey: string,
+  entryKey: string,
+  items: MediaWallpaperItem[],
+  storage?: StorageLike | null
+): void {
+  if (!entryKey) return;
+  const store = getStorage(storage);
+  if (!store) return;
+
+  const now = Date.now();
+  const cleaned: Record<string, ApiWallpaperCacheEntry> = {};
+  try {
+    const raw = store.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [key, entry] of Object.entries(
+          parsed as Record<string, ApiWallpaperCacheEntry>
+        )) {
+          if (
+            entry &&
+            typeof entry === 'object' &&
+            Array.isArray(entry.items) &&
+            typeof entry.expiresAt === 'number' &&
+            entry.expiresAt > now
+          ) {
+            cleaned[key] = entry;
+          }
+        }
+      }
+    }
+  } catch {
+    // Replace corrupt cache cleanly with fresh entry
+  }
+
+  delete cleaned[entryKey];
+  cleaned[entryKey] = {
+    items,
+    expiresAt: now + WALLPAPER_API_TTL_MS,
+  };
+
+  const orderedEntries = Object.entries(cleaned).slice(-MAX_API_CACHE_ENTRIES);
+  let candidate = orderedEntries;
+  while (candidate.length > 0) {
+    try {
+      store.setItem(storageKey, JSON.stringify(Object.fromEntries(candidate)));
+      return;
+    } catch {
+      if (candidate.length === 1) return;
+      const dropCount = Math.max(1, Math.floor(candidate.length / 2));
+      candidate = candidate.slice(dropCount);
+    }
+  }
+}
+
 export function saveCachedAnimeWallpapers(
   malId: string,
   items: MediaWallpaperItem[],
   storage?: StorageLike | null
 ): void {
-  if (!malId) return;
-  const store = getStorage(storage);
-  if (!store) return;
-  try {
-    const raw = store.getItem(WALLPAPER_API_CACHE_KEY);
-    const parsed = raw
-      ? (JSON.parse(raw) as Record<string, ApiWallpaperCacheEntry>)
-      : {};
-    const now = Date.now();
-    const cleaned: Record<string, ApiWallpaperCacheEntry> = {};
-    for (const [key, entry] of Object.entries(parsed)) {
-      if (entry && entry.expiresAt > now) {
-        cleaned[key] = entry;
-      }
-    }
-    cleaned[malId] = {
-      items,
-      expiresAt: now + WALLPAPER_API_TTL_MS,
-    };
-    const keys = Object.keys(cleaned);
-    if (keys.length > MAX_API_CACHE_ENTRIES) {
-      for (const oldKey of keys.slice(0, keys.length - MAX_API_CACHE_ENTRIES)) {
-        delete cleaned[oldKey];
-      }
-    }
-    store.setItem(WALLPAPER_API_CACHE_KEY, JSON.stringify(cleaned));
-  } catch {
-    // Ignore quota errors
-  }
+  saveApiWallpaperCache(WALLPAPER_API_CACHE_KEY, malId, items, storage);
 }
 
 export function normalizeGameWallpaperCacheKey(
@@ -575,33 +603,5 @@ export function saveCachedGameWallpapers(
   items: MediaWallpaperItem[],
   storage?: StorageLike | null
 ): void {
-  if (!cacheKey) return;
-  const store = getStorage(storage);
-  if (!store) return;
-  try {
-    const raw = store.getItem(GAME_WALLPAPER_API_CACHE_KEY);
-    const parsed = raw
-      ? (JSON.parse(raw) as Record<string, ApiWallpaperCacheEntry>)
-      : {};
-    const now = Date.now();
-    const cleaned: Record<string, ApiWallpaperCacheEntry> = {};
-    for (const [key, entry] of Object.entries(parsed)) {
-      if (entry && entry.expiresAt > now) {
-        cleaned[key] = entry;
-      }
-    }
-    cleaned[cacheKey] = {
-      items,
-      expiresAt: now + WALLPAPER_API_TTL_MS,
-    };
-    const keys = Object.keys(cleaned);
-    if (keys.length > MAX_API_CACHE_ENTRIES) {
-      for (const oldKey of keys.slice(0, keys.length - MAX_API_CACHE_ENTRIES)) {
-        delete cleaned[oldKey];
-      }
-    }
-    store.setItem(GAME_WALLPAPER_API_CACHE_KEY, JSON.stringify(cleaned));
-  } catch {
-    // Ignore quota errors
-  }
+  saveApiWallpaperCache(GAME_WALLPAPER_API_CACHE_KEY, cacheKey, items, storage);
 }

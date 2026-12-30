@@ -17,12 +17,16 @@ import {
 } from '../src/lib/subtitle-autosync.ts';
 import {
   buildHlsVodPlaylist,
+  canCopyHlsAudioTrack,
   computeHlsSegmentCount,
   DriveHlsSessionManager,
   HLS_SEGMENT_DURATION_SECONDS,
 } from './hlsSessionManager.ts';
+import { DriveMediaCache } from './driveMediaCache.ts';
+import { asPlainObject, redactSensitiveLogText } from './apiSecurity.ts';
+import { getMediaBinaries } from './mediaBinaries.ts';
 
-import { type DriveStreamTicket, saveTicket, revokeTicket, sharedTickets } from './mediaTickets.ts';
+import { type DriveStreamTicket, saveTicket, revokeTicket, sharedTickets, readSharedTicket } from './mediaTickets.ts';
 import { AdmissionQueue } from './admission.ts';
 
 const DRIVE_STREAM_TICKET_TTL_MS = 20 * 60 * 1000;
@@ -32,14 +36,91 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const MAX_DRIVE_ACCESS_TOKEN_LENGTH = 4096;
 const SAFE_BYTE_RANGE_PATTERN = /^bytes=\d*-\d*(?:,\s*\d*-\d*)*$/i;
 const MAX_CONCURRENT_TRANSCODES = 6;
-const MAX_CONCURRENT_PROBES = 8;
+export const MAX_CONCURRENT_PROBES = 8;
 const MAX_CONCURRENT_SUBTITLES = 4;
 const MAX_CONCURRENT_THUMBS = 2;
 const MAX_CONCURRENT_AUTOSYNC = 2;
+const MAX_CONCURRENT_AUDIO_CLIPS = 2;
+const MAX_TRANSCODE_TIMING_WAITERS = 128;
+const MAX_TRANSCODE_TIMING_WAITERS_PER_KEY = 8;
+const MAX_FRAMECRC_BUFFER_CHARS = 4096;
+const DRIVE_STREAM_CONNECT_TIMEOUT_MS = 20_000;
+const AUDIO_CLIP_CACHE_TTL_MS = 5 * 60 * 1000;
+const AUDIO_CLIP_CACHE_MAX_ENTRIES = 30;
+const AUDIO_CLIP_MAX_BYTES = 1_200_000;
+const AUDIO_CLIP_TIMEOUT_MS = 8_500;
+const PROBE_FAILURE_CACHE_TTL_MS = 15_000;
+/**
+ * Maximum single-response Byte-Range chunk forwarded on `/api/drive/stream/:ticket` (8 MiB).
+ * Cloud Run HTTP/1.1 rejects non-chunked responses over 32 MiB with HTTP 500; capping open-ended
+ * `Range: bytes=0-` requests to 8 MiB keeps every 206 Partial Content response well under 32 MiB
+ * while remaining 100% RFC 7233 compliant for HTML5 `<video>` streaming and seeking.
+ */
+export const MAX_DIRECT_STREAM_RANGE_BYTES = 8 * 1024 * 1024;
+const MAX_NON_CHUNKED_DIRECT_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Normalizes and caps a client HTTP `Range` header to at most `maxChunkBytes` per response.
+ * - `bytes=0-` -> `bytes=0-8388607`
+ * - `bytes=0-1` -> `bytes=0-1` (preserved verbatim)
+ * - `bytes=1000-999999999` -> `bytes=1000-8389607`
+ * - `bytes=-65536` -> `bytes=-65536` (suffix capped to `maxChunkBytes`)
+ * Returns `null` when absent, malformed, or multi-range.
+ */
+export function buildCappedDriveRangeHeader(
+  rawRangeHeader: string | undefined | null,
+  maxChunkBytes: number = MAX_DIRECT_STREAM_RANGE_BYTES
+): string | null {
+  if (typeof rawRangeHeader !== 'string') return null;
+  const trimmed = rawRangeHeader.trim();
+  if (!trimmed || trimmed.length > 128 || !SAFE_BYTE_RANGE_PATTERN.test(trimmed)) {
+    return null;
+  }
+  const safeMax = Math.max(64 * 1024, Math.floor(maxChunkBytes));
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match) return null;
+
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+
+  if (!rawStart && rawEnd) {
+    const suffixLen = Number.parseInt(rawEnd, 10);
+    if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) return null;
+    return `bytes=-${Math.min(suffixLen, safeMax)}`;
+  }
+
+  const start = Number.parseInt(rawStart, 10);
+  if (!Number.isSafeInteger(start) || start < 0) return null;
+
+  if (!rawEnd) {
+    return `bytes=${start}-${start + safeMax - 1}`;
+  }
+
+  const requestedEnd = Number.parseInt(rawEnd, 10);
+  if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) return null;
+
+  const cappedEnd = Math.min(requestedEnd, start + safeMax - 1);
+  return `bytes=${start}-${cappedEnd}`;
+}
+
+/**
+ * Shared admission check ensuring `/probe`, `/hls/.../playlist.m3u8`, and
+ * `/hls/.../seg_*.ts` all honor `MAX_CONCURRENT_PROBES` when a probe is not
+ * already cached or coalesced in-flight.
+ */
+export function canAdmitDriveProbe(
+  hasCachedOrInFlight: boolean,
+  activeProbeCount: number,
+  maxConcurrent: number = MAX_CONCURRENT_PROBES
+): boolean {
+  if (hasCachedOrInFlight) return true;
+  return activeProbeCount < Math.max(1, Math.floor(maxConcurrent));
+}
 
 export interface DriveAutoSyncArgsOptions {
   driveUrl: string;
   accessToken: string;
+  localInputPath?: string | null;
   windowStartSeconds: number;
   windowDurationSeconds: number;
   audioStreamIndex: number | null;
@@ -52,6 +133,7 @@ export interface DriveAutoSyncArgsOptions {
 export function buildDriveAutoSyncFfmpegArgs({
   driveUrl,
   accessToken,
+  localInputPath = null,
   windowStartSeconds,
   windowDurationSeconds,
   audioStreamIndex,
@@ -61,6 +143,7 @@ export function buildDriveAutoSyncFfmpegArgs({
     25,
     Math.min(120, Math.round(Number(windowDurationSeconds) || 90))
   );
+  const useLocal = Boolean(localInputPath && localInputPath.trim());
   const args: string[] = [
     '-hide_banner',
     '-loglevel',
@@ -68,18 +151,23 @@ export function buildDriveAutoSyncFfmpegArgs({
     '-threads',
     '1',
     '-probesize',
-    '4M',
+    useLocal ? '1M' : '4M',
     '-analyzeduration',
-    '4000000',
-    '-reconnect',
-    '1',
-    '-reconnect_streamed',
-    '1',
-    '-reconnect_delay_max',
-    '4',
-    '-headers',
-    `Authorization: Bearer ${accessToken}\r\n`,
+    useLocal ? '1000000' : '4000000',
   ];
+
+  if (!useLocal) {
+    args.push(
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '4',
+      '-headers',
+      `Authorization: Bearer ${accessToken}\r\n`
+    );
+  }
 
   if (safeStart > 0) {
     args.push('-ss', String(safeStart));
@@ -89,7 +177,7 @@ export function buildDriveAutoSyncFfmpegArgs({
     '-t',
     String(safeDuration),
     '-i',
-    driveUrl,
+    useLocal ? String(localInputPath).trim() : driveUrl,
     '-vn',
     '-sn',
     '-dn',
@@ -109,9 +197,245 @@ export function buildDriveAutoSyncFfmpegArgs({
   return args;
 }
 
+export interface DriveAudioClipArgsOptions {
+  driveUrl: string;
+  accessToken: string;
+  localInputPath?: string | null;
+  startSeconds: number;
+  durationSeconds: number;
+  audioStreamIndex: number | null;
+}
+
+export interface ExtractedDriveAudioClip {
+  base64: string;
+  mimeType: 'audio/mpeg';
+  startSeconds: number;
+  durationSeconds: number;
+}
+
+/**
+ * Builds deterministic FFmpeg arguments to extract a compact 16 kHz mono 32 kbps MP3
+ * dialogue clip from an authenticated Drive stream for multimodal subtitle translation.
+ */
+export function buildDriveAudioClipFfmpegArgs({
+  driveUrl,
+  accessToken,
+  localInputPath = null,
+  startSeconds,
+  durationSeconds,
+  audioStreamIndex,
+}: DriveAudioClipArgsOptions): string[] {
+  const rawStart = Number(startSeconds);
+  const safeStart = Number.isFinite(rawStart)
+    ? Math.max(0, Math.min(28_800, Math.round(rawStart * 10) / 10))
+    : 0;
+  const rawDuration = Number(durationSeconds);
+  const safeDuration = Number.isFinite(rawDuration)
+    ? Math.max(4, Math.min(34, Math.round(rawDuration * 10) / 10))
+    : 18;
+  const safeAudioIdx =
+    typeof audioStreamIndex === 'number' &&
+    Number.isInteger(audioStreamIndex) &&
+    audioStreamIndex >= 0 &&
+    audioStreamIndex <= 64
+      ? audioStreamIndex
+      : null;
+  const useLocal = Boolean(localInputPath && localInputPath.trim());
+
+  const args: string[] = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-threads',
+    '1',
+    '-probesize',
+    useLocal ? '512k' : '2M',
+    '-analyzeduration',
+    useLocal ? '500000' : '2000000',
+  ];
+
+  if (!useLocal) {
+    args.push(
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '4',
+      '-headers',
+      `Authorization: Bearer ${accessToken}\r\n`
+    );
+  }
+
+  if (safeStart > 0) {
+    args.push('-ss', String(safeStart));
+  }
+
+  args.push(
+    '-i',
+    useLocal ? String(localInputPath).trim() : driveUrl,
+    '-t',
+    String(safeDuration),
+    '-vn',
+    '-sn',
+    '-dn',
+    '-map',
+    safeAudioIdx !== null ? `0:${safeAudioIdx}` : '0:a:0?',
+    '-c:a',
+    'libmp3lame',
+    '-ac',
+    '1',
+    '-ar',
+    '16000',
+    '-b:a',
+    '32k',
+    '-f',
+    'mp3',
+    'pipe:1'
+  );
+
+  return args;
+}
+
+let activeDriveTicketResolver: ((ticket: string) => DriveStreamTicket | null) | null = null;
+let activeMediaCacheResolver: ((fileId: string) => string | null) | null = null;
+const activeAudioClipProcs = new Set<ChildProcess>();
+const driveAudioClipCache = new Map<
+  string,
+  { clip: ExtractedDriveAudioClip; expiresAt: number }
+>();
+
+/**
+ * Extracts a short, bounded MP3 clip from an already-authenticated Drive stream ticket.
+ * Strictly validates the ticket through server-side ticket storage (no arbitrary URLs,
+ * no OAuth tokens exposed to callers), with LRU caching, byte limits, and timeouts.
+ */
+export async function extractDriveAudioClipForTranslation(params: {
+  ticket: string;
+  startSeconds: number;
+  durationSeconds: number;
+  audioStreamIndex?: number | null;
+}): Promise<ExtractedDriveAudioClip | null> {
+  if (!activeDriveTicketResolver) return null;
+  const ticket = typeof params.ticket === 'string' ? params.ticket.trim() : '';
+  const entry = sharedTickets ? await readSharedTicket(ticket) : activeDriveTicketResolver(ticket);
+  if (!entry) return null;
+
+  const rawStart = Number(params.startSeconds);
+  if (!Number.isFinite(rawStart) || rawStart < 0) return null;
+  const safeStart = Math.max(0, Math.min(28_800, Math.round(rawStart * 10) / 10));
+  const rawDuration = Number(params.durationSeconds);
+  const safeDuration = Number.isFinite(rawDuration)
+    ? Math.max(4, Math.min(34, Math.round(rawDuration * 10) / 10))
+    : 18;
+  const safeAudioIdx =
+    typeof params.audioStreamIndex === 'number' &&
+    Number.isInteger(params.audioStreamIndex) &&
+    params.audioStreamIndex >= 0 &&
+    params.audioStreamIndex <= 64
+      ? params.audioStreamIndex
+      : null;
+
+  const cacheKey = `${entry.fileId}:${safeAudioIdx ?? 'def'}:${Math.floor(
+    safeStart * 2
+  )}:${Math.ceil(safeDuration)}`;
+  const now = Date.now();
+  const cached = driveAudioClipCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    // LRU touch
+    driveAudioClipCache.delete(cacheKey);
+    driveAudioClipCache.set(cacheKey, cached);
+    return cached.clip;
+  }
+  if (cached) {
+    driveAudioClipCache.delete(cacheKey);
+  }
+
+  if (activeAudioClipProcs.size >= MAX_CONCURRENT_AUDIO_CLIPS) {
+    return null;
+  }
+
+  const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+  const localInputPath = activeMediaCacheResolver?.(entry.fileId) ?? null;
+  const args = buildDriveAudioClipFfmpegArgs({
+    driveUrl,
+    accessToken: entry.accessToken,
+    localInputPath,
+    startSeconds: safeStart,
+    durationSeconds: safeDuration,
+    audioStreamIndex: safeAudioIdx,
+  });
+
+  const ffmpegBin = getMediaBinaries().ffmpegPath;
+  if (!ffmpegBin) {
+    return null;
+  }
+
+  return new Promise<ExtractedDriveAudioClip | null>((resolve) => {
+    let settled = false;
+    const finish = (result: ExtractedDriveAudioClip | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      activeAudioClipProcs.delete(ff);
+      resolve(result);
+    };
+
+    const ff = spawn(ffmpegBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    activeAudioClipProcs.add(ff);
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    const timeout = setTimeout(() => {
+      if (!ff.killed) ff.kill('SIGKILL');
+      finish(null);
+    }, AUDIO_CLIP_TIMEOUT_MS);
+
+    ff.stdout.on('data', (chunk: Buffer) => {
+      if (totalBytes >= AUDIO_CLIP_MAX_BYTES) return;
+      const remaining = AUDIO_CLIP_MAX_BYTES - totalBytes;
+      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+      chunks.push(slice);
+      totalBytes += slice.length;
+    });
+
+    ff.stderr.on('data', () => {
+      // Drain stderr to prevent child pipe backpressure
+    });
+
+    ff.on('error', () => {
+      finish(null);
+    });
+
+    ff.on('close', () => {
+      if (totalBytes < 1024) {
+        finish(null);
+        return;
+      }
+      const clip: ExtractedDriveAudioClip = {
+        base64: Buffer.concat(chunks).toString('base64'),
+        mimeType: 'audio/mpeg',
+        startSeconds: safeStart,
+        durationSeconds: safeDuration,
+      };
+      if (driveAudioClipCache.size >= AUDIO_CLIP_CACHE_MAX_ENTRIES) {
+        const oldestKey = driveAudioClipCache.keys().next().value;
+        if (oldestKey) driveAudioClipCache.delete(oldestKey);
+      }
+      driveAudioClipCache.set(cacheKey, {
+        clip,
+        expiresAt: Date.now() + AUDIO_CLIP_CACHE_TTL_MS,
+      });
+      finish(clip);
+    });
+  });
+}
+
 export interface DriveSubtitleArgsOptions {
   driveUrl: string;
   accessToken: string;
+  localInputPath?: string | null;
   streamIndex: number;
   startSeconds?: number;
   /** Native 'ass' preserves PlayRes, [V4+ Styles], \pos/\move/\an coordinates, and filters graphics cleanly */
@@ -131,12 +455,14 @@ export interface DriveSubtitleArgsOptions {
 export function buildDriveSubtitleFfmpegArgs({
   driveUrl,
   accessToken,
+  localInputPath = null,
   streamIndex,
   startSeconds = 0,
   format = 'webvtt',
   fastProbe = false,
 }: DriveSubtitleArgsOptions): string[] {
   const safeStart = sanitizeSeekStartSeconds(startSeconds);
+  const useLocal = Boolean(localInputPath && localInputPath.trim());
   const args: string[] = [
     '-hide_banner',
     '-loglevel',
@@ -146,18 +472,23 @@ export function buildDriveSubtitleFfmpegArgs({
     '-fflags',
     '+nobuffer',
     '-probesize',
-    fastProbe ? '4M' : '16M',
+    useLocal ? '2M' : fastProbe ? '4M' : '16M',
     '-analyzeduration',
-    fastProbe ? '3000000' : '10000000',
-    '-reconnect',
-    '1',
-    '-reconnect_streamed',
-    '1',
-    '-reconnect_delay_max',
-    '4',
-    '-headers',
-    `Authorization: Bearer ${accessToken}\r\n`,
+    useLocal ? '1500000' : fastProbe ? '3000000' : '10000000',
   ];
+
+  if (!useLocal) {
+    args.push(
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '4',
+      '-headers',
+      `Authorization: Bearer ${accessToken}\r\n`
+    );
+  }
 
   if (safeStart > 0) {
     args.push('-copyts', '-ss', String(safeStart));
@@ -165,7 +496,7 @@ export function buildDriveSubtitleFfmpegArgs({
 
   args.push(
     '-i',
-    driveUrl,
+    useLocal ? String(localInputPath).trim() : driveUrl,
     '-vn',
     '-an',
     '-dn',
@@ -213,6 +544,7 @@ export function parseFramecrcInitialOffsetSeconds(raw: string): number | null {
 export interface DriveTranscodeArgsOptions {
   driveUrl: string;
   accessToken: string;
+  localInputPath?: string | null;
   startSeconds: number;
   audioStreamIndex: number | null;
   compatMode: boolean;
@@ -224,7 +556,7 @@ export interface DriveTranscodeArgsOptions {
 
 /**
  * Builds deterministic FFmpeg arguments for fragmented MP4 live streaming.
- * - Uses 2MB / 1.5s probe limits (fast startup while safe for 25Mbps Blu-Ray MKVs)
+ * - Uses 2MB / 1.5s probe limits (or 512k / 0.5s when backed by local disk cache)
  * - Places `-noaccurate_seek` before `-ss` when stream-copying H.264 on seeks (`startSeconds > 0`)
  *   so copied video and re-encoded AAC audio start cleanly at the exact same IDR keyframe
  *   instead of freezing video for 5–8 seconds waiting for audio/GOP alignment.
@@ -232,6 +564,7 @@ export interface DriveTranscodeArgsOptions {
 export function buildDriveTranscodeFfmpegArgs({
   driveUrl,
   accessToken,
+  localInputPath = null,
   startSeconds,
   audioStreamIndex,
   compatMode,
@@ -239,27 +572,33 @@ export function buildDriveTranscodeFfmpegArgs({
   canCopyAudio = false,
   reportInitialPtsFd,
 }: DriveTranscodeArgsOptions): string[] {
+  const useLocal = Boolean(localInputPath && localInputPath.trim());
   const args: string[] = [
     '-hide_banner',
     '-loglevel',
     'error',
     '-fflags',
-    '+genpts+discardcorrupt',
+    '+discardcorrupt',
     '-probesize',
-    '2M',
+    useLocal ? '512k' : '2M',
     '-analyzeduration',
-    '1500000',
+    useLocal ? '500000' : '1500000',
     '-threads',
     '0',
-    '-reconnect',
-    '1',
-    '-reconnect_streamed',
-    '1',
-    '-reconnect_delay_max',
-    '4',
-    '-headers',
-    `Authorization: Bearer ${accessToken}\r\n`,
   ];
+
+  if (!useLocal) {
+    args.push(
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '4',
+      '-headers',
+      `Authorization: Bearer ${accessToken}\r\n`
+    );
+  }
 
   if (startSeconds > 0) {
     if (canCopyVideo) {
@@ -274,7 +613,7 @@ export function buildDriveTranscodeFfmpegArgs({
 
   args.push(
     '-i',
-    driveUrl,
+    useLocal ? String(localInputPath).trim() : driveUrl,
     '-map',
     '0:v:0?',
     '-map',
@@ -287,6 +626,8 @@ export function buildDriveTranscodeFfmpegArgs({
     args.push('-c:v', 'copy');
   } else {
     args.push(
+      '-vsync',
+      'passthrough',
       '-vf',
       videoFilter,
       '-c:v',
@@ -311,10 +652,10 @@ export function buildDriveTranscodeFfmpegArgs({
   }
 
   if (canCopyAudio) args.push('-c:a', 'copy');
-  else args.push('-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', compatMode ? '128k' : '160k');
+  else args.push('-af', 'aresample=async=1000', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', compatMode ? '128k' : '160k');
   args.push(
     '-max_muxing_queue_size',
-    '1024',
+    '2048',
     '-start_at_zero',
     '-avoid_negative_ts',
     'make_zero',
@@ -393,6 +734,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
   const driveStreamTickets = new Map<string, DriveStreamTicket>();
   const hlsManager = new DriveHlsSessionManager();
   const transcodeQueue = new AdmissionQueue(MAX_CONCURRENT_TRANSCODES);
+  const mediaCache = new DriveMediaCache();
   const activeTranscodeProcs = new Map<string, ChildProcess>();
   const activeProbeProcs = new Set<ChildProcess>();
   const inFlightProbes = new Map<
@@ -514,6 +856,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       expiresAt: number;
     }
   >();
+  const driveProbeFailureCache = new Map<string, number>();
 
   function cleanupDriveTicket(ticket: string) {
     driveStreamTickets.delete(ticket);
@@ -539,11 +882,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
   }
 
-  function getValidDriveTicket(ticket: string, res: express.Response): DriveStreamTicket | null {
+  function getValidDriveTicket(ticket: string, res?: express.Response): DriveStreamTicket | null {
     if (!isValidDriveTicketFormat(ticket)) {
       return null;
     }
-    if (sharedTickets) return res.locals.mediaTicket ?? null;
+    if (sharedTickets) return res?.locals.mediaTicket ?? null;
     const entry = driveStreamTickets.get(ticket);
     if (!entry || entry.expiresAt <= Date.now()) {
       cleanupDriveTicket(ticket);
@@ -554,22 +897,31 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     return entry;
   }
 
+  activeDriveTicketResolver = getValidDriveTicket;
+  activeMediaCacheResolver = (fileId: string) => mediaCache.getReadyFilePath(fileId);
+
   app.post('/api/drive/stream-ticket', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       res.status(401).json({ error: 'Missing Google Drive authorization token.' });
       return;
     }
+    const body = asPlainObject(req.body);
+    if (!body) {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
     const accessToken = authHeader.slice('Bearer '.length).trim();
     const fileId =
-      typeof req.body?.fileId === 'string' ? req.body.fileId.trim() : '';
+      typeof body.fileId === 'string' ? body.fileId.trim() : '';
     const fileName =
-      typeof req.body?.fileName === 'string'
-        ? req.body.fileName.trim().slice(0, 255)
+      typeof body.fileName === 'string'
+        ? body.fileName.trim().slice(0, 255)
         : '';
     const mimeType =
-      typeof req.body?.mimeType === 'string'
-        ? req.body.mimeType.trim().slice(0, 120)
+      typeof body.mimeType === 'string'
+        ? body.mimeType.trim().slice(0, 120)
         : '';
 
     if (
@@ -596,16 +948,42 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       return;
     }
     if (!sharedTickets) driveStreamTickets.set(ticket, record);
-    res.set('Cache-Control', 'no-store').json({
+
+    // Proactively warm local NVMe/tmpfs episode cache at datacenter speed so seeks,
+    // HLS transcodes, thumbnails, and subtitles bypass Drive HTTPS round-trips (~2-5s).
+    const cachePriority = body.priority === 'prefetch' ? 'prefetch' : 'active';
+    mediaCache.ensureWarmDownload({
+      fileId,
+      driveUrl: buildDriveMediaDownloadUrl(fileId),
+      accessToken,
+      priority: cachePriority,
+    });
+
+    const binaries = getMediaBinaries();
+    res.json({
       ticket,
       streamUrl: `/api/drive/stream/${ticket}`,
-      transcodeUrl: `/api/drive/transcode/${ticket}`,
-      hlsPlaylistUrl: `/api/drive/hls/${ticket}/master.m3u8`,
-      transcodeTimingUrl: `/api/drive/transcode-timing/${ticket}`,
-      probeUrl: `/api/drive/probe/${ticket}`,
-      subtitleBaseUrl: `/api/drive/subtitle/${ticket}`,
-      thumbBaseUrl: `/api/drive/thumb/${ticket}`,
-      subtitleAutoSyncUrl: '/api/drive/subtitle-autosync',
+      ...(binaries.ffmpegAvailable
+        ? {
+            transcodeUrl: `/api/drive/transcode/${ticket}`,
+            transcodeTimingUrl: `/api/drive/transcode-timing/${ticket}`,
+            subtitleBaseUrl: `/api/drive/subtitle/${ticket}`,
+            thumbBaseUrl: `/api/drive/thumb/${ticket}`,
+            subtitleAutoSyncUrl: '/api/drive/subtitle-autosync',
+          }
+        : {}),
+      ...(binaries.hlsAvailable
+        ? { hlsPlaylistUrl: `/api/drive/hls/${ticket}/master.m3u8` }
+        : {}),
+      ...(binaries.ffprobeAvailable
+        ? { probeUrl: `/api/drive/probe/${ticket}` }
+        : {}),
+      capabilities: {
+        directStream: true,
+        transcode: binaries.ffmpegAvailable,
+        hls: binaries.hlsAvailable,
+        probe: binaries.ffprobeAvailable,
+      },
     });
   });
 
@@ -621,10 +999,43 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       return;
     }
 
+    // Fast Path: serve Direct Play HTTP Byte-Ranges directly from local NVMe/tmpfs cache (<5ms)
+    const localMediaPath = mediaCache.getReadyFilePath(entry.fileId);
+    if (localMediaPath) {
+      const contentType = resolvePlayableVideoMimeType(
+        null,
+        entry.fileName,
+        entry.mimeType
+      );
+      if (req.method === 'HEAD') {
+        try {
+          const stat = fs.statSync(localMediaPath);
+          res.status(200);
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Content-Length', String(stat.size));
+          res.setHeader('Cache-Control', 'private, max-age=300');
+          res.setHeader('X-Media-Source', 'local-cache');
+          res.end();
+          return;
+        } catch {
+          // Fall through to remote Drive stream if local file was evicted concurrently
+        }
+      } else if (
+        mediaCache.serveLocalFileRange(req, res, localMediaPath, contentType)
+      ) {
+        return;
+      }
+    }
+
     const controller = new AbortController();
     let nodeStream: Readable | null = null;
+    const connectTimeout = setTimeout(() => {
+      controller.abort();
+    }, DRIVE_STREAM_CONNECT_TIMEOUT_MS);
 
     res.on('close', () => {
+      clearTimeout(connectTimeout);
       if (!res.writableEnded) {
         controller.abort();
         if (nodeStream && !nodeStream.destroyed) {
@@ -637,29 +1048,55 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       const upstreamHeaders: Record<string, string> = {
         Authorization: `Bearer ${entry.accessToken}`,
       };
-      if (
-        typeof req.headers.range === 'string' &&
-        req.headers.range.length <= 128 &&
-        SAFE_BYTE_RANGE_PATTERN.test(req.headers.range.trim())
-      ) {
-        upstreamHeaders.Range = req.headers.range.trim();
+      const cappedRange =
+        req.method === 'HEAD'
+          ? typeof req.headers.range === 'string' &&
+            req.headers.range.length <= 128 &&
+            SAFE_BYTE_RANGE_PATTERN.test(req.headers.range.trim())
+            ? req.headers.range.trim()
+            : null
+          : buildCappedDriveRangeHeader(
+              typeof req.headers.range === 'string' ? req.headers.range : null
+            );
+      if (cappedRange) {
+        upstreamHeaders.Range = cappedRange;
       }
 
-      const upstream = await fetch(buildDriveMediaDownloadUrl(entry.fileId), {
+      const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+      let upstream = await fetch(driveUrl, {
         method: req.method,
         headers: upstreamHeaders,
         signal: controller.signal,
       });
 
+      // Retry once after a brief backoff on transient Google Drive 5xx blips
+      if (
+        !upstream.ok &&
+        upstream.status >= 500 &&
+        upstream.status <= 503 &&
+        !controller.signal.aborted
+      ) {
+        void upstream.body?.cancel().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (!controller.signal.aborted) {
+          upstream = await fetch(driveUrl, {
+            method: req.method,
+            headers: upstreamHeaders,
+            signal: controller.signal,
+          });
+        }
+      }
+      clearTimeout(connectTimeout);
+
       if (!upstream.ok && upstream.status !== 206) {
+        void upstream.body?.cancel().catch(() => {});
         if (upstream.status === 401 || upstream.status === 403) {
           cleanupDriveTicket(ticket);
           await revokeTicket(ticket);
         }
         const range = upstream.headers.get('content-range');
         if (upstream.status === 416 && range) res.set('Content-Range', range);
-        await upstream.body?.cancel();
-        res.set('Cache-Control', 'private, no-store').status(upstream.status).end();
+        res.set('Cache-Control', 'private, no-store').status(upstream.status >= 500 ? 502 : upstream.status).end();
         return;
       }
 
@@ -672,6 +1109,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       res.status(upstream.status);
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.setHeader(
         'Accept-Ranges',
         upstream.headers.get('accept-ranges') || 'bytes'
@@ -679,11 +1117,22 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       res.setHeader('Content-Type', playableContentType);
 
       const contentLength = upstream.headers.get('content-length');
-      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const parsedContentLength = contentLength ? Number(contentLength) : NaN;
+      // For GET responses exceeding 16 MiB (e.g. non-Range requests), omit Content-Length
+      // so Node streams with Transfer-Encoding: chunked and bypasses Cloud Run's 32 MiB cap.
+      if (
+        contentLength &&
+        (req.method === 'HEAD' ||
+          !Number.isFinite(parsedContentLength) ||
+          parsedContentLength <= MAX_NON_CHUNKED_DIRECT_RESPONSE_BYTES)
+      ) {
+        res.setHeader('Content-Length', contentLength);
+      }
       const contentRange = upstream.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
 
       if (req.method === 'HEAD' || !upstream.body) {
+        void upstream.body?.cancel().catch(() => {});
         controller.abort();
         res.end();
         return;
@@ -701,11 +1150,18 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       });
       nodeStream.pipe(res);
     } catch (err) {
+      clearTimeout(connectTimeout);
       if ((err as Error).name !== 'AbortError') {
-        console.error('GET /api/drive/stream/:ticket error:');
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          'GET /api/drive/stream/:ticket error:',
+          redactSensitiveLogText(msg)
+        );
         if (!res.headersSent) {
           res.status(502).json({ error: 'Unable to stream Google Drive media.' });
         }
+      } else if (!res.headersSent && !res.writableEnded) {
+        res.status(504).json({ error: 'Google Drive upstream timed out.' });
       }
     }
   }
@@ -729,15 +1185,14 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       return existingPromise;
     }
 
+    const binaries = getMediaBinaries();
     const fallbackPayload = () => ({
       duration: null as number | null,
       videoCodec: null as string | null,
       videoPixFmt: null as string | null,
-      needsTranscode: shouldPreferLiveTranscode(
-        null,
-        entry.fileName,
-        entry.mimeType
-      ),
+      needsTranscode: binaries.ffmpegAvailable
+        ? shouldPreferLiveTranscode(null, entry.fileName, entry.mimeType)
+        : false,
       audioTracks: [] as Array<{
         streamIndex: number;
         language: string | null;
@@ -759,37 +1214,72 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       }>,
     });
 
+    if (!binaries.ffprobePath) {
+      return fallbackPayload();
+    }
+
+    const recentFailureUntil = driveProbeFailureCache.get(entry.fileId);
+    if (recentFailureUntil && recentFailureUntil > Date.now()) {
+      return fallbackPayload();
+    }
+
+    const markProbeFailure = () => {
+      if (driveProbeFailureCache.size >= 160) {
+        const oldest = driveProbeFailureCache.keys().next().value;
+        if (oldest) driveProbeFailureCache.delete(oldest);
+      }
+      driveProbeFailureCache.set(
+        entry.fileId,
+        Date.now() + PROBE_FAILURE_CACHE_TTL_MS
+      );
+    };
+
+    const ffprobeBin = binaries.ffprobePath;
     const promise = new Promise<ReturnType<typeof fallbackPayload>>((resolve) => {
       const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
-      const probe = spawn(
-        'ffprobe',
-        [
-          '-v',
-          'error',
-          '-probesize',
-          '4M',
-          '-analyzeduration',
-          '2500000',
-          '-reconnect',
-          '1',
-          '-reconnect_streamed',
-          '1',
-          '-reconnect_delay_max',
-          '3',
-          '-headers',
-          `Authorization: Bearer ${entry.accessToken}\r\n`,
-          '-show_chapters',
-          '-show_entries',
-          'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:chapter=start_time,end_time:chapter_tags=title',
-          '-of',
-          'json',
-          driveUrl,
-        ],
-        { stdio: ['ignore', 'pipe', 'pipe'] }
-      );
+      const localProbePath = mediaCache.getReadyFilePath(entry.fileId);
+      const probeArgs = localProbePath
+        ? [
+            '-v',
+            'error',
+            '-probesize',
+            '2M',
+            '-analyzeduration',
+            '1500000',
+            '-show_chapters',
+            '-show_entries',
+            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:chapter=start_time,end_time:chapter_tags=title',
+            '-of',
+            'json',
+            localProbePath,
+          ]
+        : [
+            '-v',
+            'error',
+            '-probesize',
+            '4M',
+            '-analyzeduration',
+            '2500000',
+            '-reconnect',
+            '1',
+            '-reconnect_streamed',
+            '1',
+            '-reconnect_delay_max',
+            '3',
+            '-headers',
+            `Authorization: Bearer ${entry.accessToken}\r\n`,
+            '-show_chapters',
+            '-show_entries',
+            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:chapter=start_time,end_time:chapter_tags=title',
+            '-of',
+            'json',
+            driveUrl,
+          ];
+      const probe = spawn(ffprobeBin, probeArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
       activeProbeProcs.add(probe);
 
       let stdout = '';
+      let stderrTail = '';
       let settled = false;
       const releaseProbe = () => {
         activeProbeProcs.delete(probe);
@@ -804,6 +1294,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
       const timeout = setTimeout(() => {
         if (!probe.killed) probe.kill('SIGKILL');
+        markProbeFailure();
         done(fallbackPayload());
       }, 9500);
 
@@ -812,8 +1303,14 @@ export function registerDriveStreamRoutes(app: express.Express): void {
           stdout += chunk.toString('utf8');
         }
       });
+      // Drain stderr while keeping a small tail for diagnostics
+      probe.stderr.on('data', (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-512);
+      });
 
-      probe.on('error', () => {
+      probe.on('error', (err) => {
+        console.warn('[Drive Probe] ffprobe spawn error:', redactSensitiveLogText(err.message));
+        markProbeFailure();
         done(fallbackPayload());
       });
 
@@ -928,12 +1425,20 @@ export function registerDriveStreamRoutes(app: express.Express): void {
             const oldest = driveProbeCache.keys().next().value;
             if (oldest) driveProbeCache.delete(oldest);
           }
+          driveProbeFailureCache.delete(entry.fileId);
           driveProbeCache.set(entry.fileId, {
             payload,
             expiresAt: Date.now() + 15 * 60_000,
           });
           done(payload);
         } catch {
+          if (stderrTail.trim()) {
+            console.warn(
+              '[Drive Probe] ffprobe returned unparseable output:',
+              redactSensitiveLogText(stderrTail.trim())
+            );
+          }
+          markProbeFailure();
           done(fallbackPayload());
         }
       });
@@ -943,6 +1448,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
     inFlightProbes.set(entry.fileId, promise);
     return promise;
+  }
+
+  function hasReusableDriveProbe(fileId: string): boolean {
+    const cached = driveProbeCache.get(fileId);
+    return Boolean((cached && cached.expiresAt > Date.now()) || inFlightProbes.has(fileId));
   }
 
   app.get('/api/drive/probe/:ticket', (req, res) => {
@@ -961,10 +1471,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       return;
     }
 
-    if (
-      !inFlightProbes.has(entry.fileId) &&
-      activeProbeProcs.size >= MAX_CONCURRENT_PROBES
-    ) {
+    if (!canAdmitDriveProbe(hasReusableDriveProbe(entry.fileId), activeProbeProcs.size)) {
       res.setHeader('Retry-After', '2');
       res.status(503).json({ error: 'Media probe queue is temporarily busy.' });
       return;
@@ -999,10 +1506,25 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
   // On-demand VOD HLS Manifest (instant native MSE seeking, back-buffer, and random timeline jumps)
   app.get('/api/drive/hls/:ticket/playlist.m3u8', (req, res) => {
+    if (!getMediaBinaries().hlsAvailable) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.status(501).json({
+        error: 'HLS transcoding is unavailable on this server.',
+        code: 'TRANSCODE_UNAVAILABLE',
+      });
+      return;
+    }
+
     const ticket = String(req.params.ticket ?? '').trim();
     const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
+      return;
+    }
+
+    if (!canAdmitDriveProbe(hasReusableDriveProbe(entry.fileId), activeProbeProcs.size)) {
+      res.setHeader('Retry-After', '2');
+      res.status(503).json({ error: 'Media probe queue is temporarily busy.' });
       return;
     }
 
@@ -1016,33 +1538,48 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         ? rawAudio
         : null;
 
-    void probeDriveEntry(entry).then((probe) => {
-      if (res.writableEnded || res.headersSent) return;
-      const duration = probe.duration;
-      if (!duration || duration <= 0) {
-        res.status(503).json({ error: 'Media duration unavailable for HLS.' });
-        return;
-      }
+    void probeDriveEntry(entry)
+      .then((probe) => {
+        if (res.writableEnded || res.headersSent) return;
+        const duration = probe.duration;
+        if (!duration || duration <= 0) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.status(502).json({
+            error: 'Media duration unavailable for HLS.',
+            code: 'PROBE_UNAVAILABLE',
+          });
+          return;
+        }
 
-      const qp = new URLSearchParams();
-      if (audioStreamIndex !== null) qp.set('audio', String(audioStreamIndex));
-      if (compatMode) qp.set('compat', '1');
-      const manifest = buildHlsVodPlaylist({
-        durationSeconds: duration,
-        segmentDuration: HLS_SEGMENT_DURATION_SECONDS,
-        querySuffix: qp.toString(),
+        const qp = new URLSearchParams();
+        if (audioStreamIndex !== null) qp.set('audio', String(audioStreamIndex));
+        if (compatMode) qp.set('compat', '1');
+        const manifest = buildHlsVodPlaylist({
+          durationSeconds: duration,
+          segmentDuration: HLS_SEGMENT_DURATION_SECONDS,
+          querySuffix: qp.toString(),
+        });
+
+        res.status(200);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.send(manifest);
+      })
+      .catch(() => {
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(502).json({ error: 'Unable to prepare HLS playlist.' });
+        }
       });
-
-      res.status(200);
-      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('X-Accel-Buffering', 'no');
-      res.send(manifest);
-    });
   });
 
   // On-demand HLS MPEG-TS Segment Server (cache hit <2ms, rolling worker wait, or fast cold seek)
   app.get('/api/drive/hls/:ticket/seg_:index.ts', (req, res) => {
+    if (!getMediaBinaries().hlsAvailable) {
+      res.status(501).end();
+      return;
+    }
+
     const ticket = String(req.params.ticket ?? '').trim();
     const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
@@ -1053,6 +1590,13 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     const segIndex = Number.parseInt(String(req.params.index ?? ''), 10);
     if (!Number.isInteger(segIndex) || segIndex < 0 || segIndex > 20000) {
       res.status(400).end();
+      return;
+    }
+
+    if (!canAdmitDriveProbe(hasReusableDriveProbe(entry.fileId), activeProbeProcs.size)) {
+      res.setHeader('Retry-After', '2');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).end();
       return;
     }
 
@@ -1074,52 +1618,74 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     });
 
     void (async () => {
-      const probe = await probeDriveEntry(entry);
-      if (abortController.signal.aborted || res.headersSent) return;
-      const duration = probe.duration;
-      if (!duration || duration <= 0) {
-        res.status(503).end();
-        return;
-      }
-      const totalSegments = computeHlsSegmentCount(
-        duration,
-        HLS_SEGMENT_DURATION_SECONDS
+      try {
+        const probe = await probeDriveEntry(entry);
+        if (abortController.signal.aborted || res.headersSent) return;
+        const duration = probe.duration;
+        if (!duration || duration <= 0) {
+          res.status(503).end();
+          return;
+        }
+        const totalSegments = computeHlsSegmentCount(
+          duration,
+          HLS_SEGMENT_DURATION_SECONDS
+        );
+        if (segIndex >= totalSegments) {
+          res.status(404).end();
+          return;
+        }
+
+      const selectedAudioMeta =
+        audioStreamIndex !== null
+          ? probe.audioTracks.find((track) => track.streamIndex === audioStreamIndex)
+          : probe.audioTracks[0];
+      const canCopyAudio = canCopyHlsAudioTrack(
+        selectedAudioMeta?.codec,
+        selectedAudioMeta?.channels,
+        compatMode
       );
-      if (segIndex >= totalSegments) {
-        res.status(404).end();
-        return;
-      }
 
       const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
-      const ready = await hlsManager.ensureSegmentReady({
+      const localInputPath = mediaCache.getReadyFilePath(entry.fileId);
+      const result = await hlsManager.ensureSegmentReadyDetailed({
         ticket,
+        fileId: entry.fileId,
         driveUrl,
         accessToken: entry.accessToken,
+        localInputPath,
         audioStreamIndex,
         compatMode,
+        canCopyAudio,
         totalSegments,
         segIndex,
         signal: abortController.signal,
-      }).catch(() => null);
+      }).catch(() => ({ status: 'failed' as const }));
 
       if (abortController.signal.aborted || res.headersSent) return;
-      if (ready === 'busy') {
-        res.status(503).set('Retry-After', '2').end();
-        return;
-      }
-      if (!ready) {
+      if (result.status !== 'ready') {
+        if (result.status === 'aborted') {
+          return;
+        }
+        if (result.status === 'superseded' || result.status === 'timeout') {
+          res.setHeader('Retry-After', '1');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-HLS-Status', result.status);
+          res.status(503).end();
+          return;
+        }
+        res.setHeader('X-HLS-Status', 'failed');
         res.status(502).end();
         return;
       }
 
       try {
-        const stat = fs.statSync(ready.filePath);
+        const stat = fs.statSync(result.filePath);
         res.status(200);
         res.setHeader('Content-Type', 'video/mp2t');
         res.setHeader('Content-Length', String(stat.size));
         res.setHeader('Cache-Control', 'private, max-age=300');
-        res.setHeader('X-HLS-Cache', ready.fromCache ? 'hit' : 'miss');
-        const readStream = fs.createReadStream(ready.filePath);
+        res.setHeader('X-HLS-Cache', result.fromCache ? 'hit' : 'miss');
+        const readStream = fs.createReadStream(result.filePath);
         readStream.on('error', () => {
           if (!res.writableEnded) res.end();
         });
@@ -1129,6 +1695,9 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         readStream.pipe(res);
       } catch {
         if (!res.headersSent) res.status(502).end();
+      }
+      } catch {
+        if (!res.headersSent && !res.writableEnded) res.status(502).end();
       }
     })();
   });
@@ -1210,17 +1779,26 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       }
     }, timeoutMs);
 
+    const ffmpegBin = getMediaBinaries().ffmpegPath;
+    if (!ffmpegBin) {
+      clearTimeout(timeout);
+      res.status(501).end();
+      return;
+    }
+
     const launchSubtitleExtraction = (useFastProbe: boolean) => {
       if (clientClosed) return;
+      const localInputPath = mediaCache.getReadyFilePath(entry.fileId);
       const ffArgs = buildDriveSubtitleFfmpegArgs({
         driveUrl,
         accessToken: entry.accessToken,
+        localInputPath,
         streamIndex,
         startSeconds,
         format: subtitleFormat,
         fastProbe: useFastProbe,
       });
-      const ff = spawn('ffmpeg', ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const ff = spawn(ffmpegBin, ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
       activeFf = ff;
       activeSubtitleProcs.add(ff);
 
@@ -1336,7 +1914,28 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
     // Fast Path #2: If an HLS segment covering this timestamp is already on disk,
     // extract a crisp JPEG locally in ~15ms without touching Google Drive HTTP.
-    const localSegment = hlsManager.getCachedSegmentForTime(ticket, seekSeconds);
+    const localSegment =
+      hlsManager.getCachedSegmentForTime(entry.fileId, seekSeconds) ??
+      hlsManager.getCachedSegmentForTime(ticket, seekSeconds);
+
+    // Fast Path #3: If the full episode is already in local NVMe/tmpfs cache,
+    // extract a crisp JPEG locally in ~25ms with zero Drive HTTP contention.
+    const localCachedEpisode = !localSegment
+      ? mediaCache.getReadyFilePath(entry.fileId)
+      : null;
+
+    // Video-priority admission control: never spawn a competing remote Google Drive
+    // thumbnail FFmpeg while the user's video is in a cold-seek/startup window.
+    if (
+      !localSegment &&
+      !localCachedEpisode &&
+      hlsManager.isColdSeekInProgress(entry.fileId)
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Thumb-Source', 'deferred-video-priority');
+      res.status(204).end();
+      return;
+    }
 
     // Bound scrubbing thumbnail workers by evicting the oldest in-flight capture
     if (activeThumbProcs.size >= MAX_CONCURRENT_THUMBS) {
@@ -1345,6 +1944,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+    const thumbSourceLabel = localSegment
+      ? 'hls-local'
+      : localCachedEpisode
+        ? 'media-cache'
+        : 'drive-remote';
     const thumbArgs = localSegment
       ? [
           '-hide_banner',
@@ -1371,45 +1975,81 @@ export function registerDriveStreamRoutes(app: express.Express): void {
           'mjpeg',
           'pipe:1',
         ]
-      : [
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-threads',
-          '1',
-          '-probesize',
-          '8M',
-          '-analyzeduration',
-          '4000000',
-          '-reconnect',
-          '1',
-          '-reconnect_streamed',
-          '1',
-          '-reconnect_delay_max',
-          '3',
-          '-headers',
-          `Authorization: Bearer ${entry.accessToken}\r\n`,
-          '-ss',
-          String(seekSeconds),
-          '-i',
-          driveUrl,
-          '-an',
-          '-sn',
-          '-dn',
-          '-frames:v',
-          '1',
-          '-vf',
-          'scale=320:-2',
-          '-q:v',
-          '4',
-          '-f',
-          'image2',
-          '-vcodec',
-          'mjpeg',
-          'pipe:1',
-        ];
+      : localCachedEpisode
+        ? [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-threads',
+            '1',
+            '-probesize',
+            '512k',
+            '-analyzeduration',
+            '500000',
+            '-ss',
+            String(seekSeconds),
+            '-i',
+            localCachedEpisode,
+            '-an',
+            '-sn',
+            '-dn',
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=320:-2',
+            '-q:v',
+            '4',
+            '-f',
+            'image2',
+            '-vcodec',
+            'mjpeg',
+            'pipe:1',
+          ]
+        : [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-threads',
+            '1',
+            '-probesize',
+            '2M',
+            '-analyzeduration',
+            '1500000',
+            '-reconnect',
+            '1',
+            '-reconnect_streamed',
+            '1',
+            '-reconnect_delay_max',
+            '3',
+            '-headers',
+            `Authorization: Bearer ${entry.accessToken}\r\n`,
+            '-ss',
+            String(seekSeconds),
+            '-i',
+            driveUrl,
+            '-an',
+            '-sn',
+            '-dn',
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=320:-2',
+            '-q:v',
+            '4',
+            '-f',
+            'image2',
+            '-vcodec',
+            'mjpeg',
+            'pipe:1',
+          ];
 
-    const ff = spawn('ffmpeg', thumbArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ffmpegBin = getMediaBinaries().ffmpegPath;
+    if (!ffmpegBin) {
+      res.status(501).end();
+      return;
+    }
+
+    const ff = spawn(ffmpegBin, thumbArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     activeThumbProcs.add(ff);
 
     const chunks: Buffer[] = [];
@@ -1465,7 +2105,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       });
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Cache-Control', 'private, max-age=600');
-      res.setHeader('X-Thumb-Source', localSegment ? 'hls-local' : 'drive-remote');
+      res.setHeader('X-Thumb-Source', thumbSourceLabel);
       res.send(buf);
     });
 
@@ -1525,9 +2165,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
 
     const timingKey = `${ticket}:${startSeconds}:${seekNonce}`;
     const shouldProbeInitialPts = canCopyVideo && startSeconds > 0;
+    const localInputPath = mediaCache.getReadyFilePath(entry.fileId);
     const args = buildDriveTranscodeFfmpegArgs({
       driveUrl,
       accessToken: entry.accessToken,
+      localInputPath,
       startSeconds,
       audioStreamIndex,
       compatMode,
@@ -1536,7 +2178,18 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       reportInitialPtsFd: shouldProbeInitialPts ? 3 : undefined,
     });
 
-    const ff = spawn('ffmpeg', args, {
+    const ffmpegBin = getMediaBinaries().ffmpegPath;
+    if (!ffmpegBin) {
+      release();
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.status(501).json({
+        error: 'Live transcoding is unavailable on this server.',
+        code: 'TRANSCODE_UNAVAILABLE',
+      });
+      return;
+    }
+
+    const ff = spawn(ffmpegBin, args, {
       stdio: shouldProbeInitialPts
         ? ['ignore', 'pipe', 'pipe', 'pipe']
         : ['ignore', 'pipe', 'pipe'],
@@ -1556,8 +2209,11 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     } else if (ff.stdio[3]) {
       let crcBuffer = '';
       ff.stdio[3].on('data', (chunk: Buffer) => {
-        if (timingRecorded) return;
-        crcBuffer += chunk.toString('utf8');
+        if (timingRecorded || crcBuffer.length >= MAX_FRAMECRC_BUFFER_CHARS) return;
+        crcBuffer = (crcBuffer + chunk.toString('utf8')).slice(
+          0,
+          MAX_FRAMECRC_BUFFER_CHARS
+        );
         const ptsDelta = parseFramecrcInitialOffsetSeconds(crcBuffer);
         if (ptsDelta !== null) {
           timingRecorded = true;
@@ -1704,7 +2360,22 @@ export function registerDriveStreamRoutes(app: express.Express): void {
       res.json(payload);
     };
 
-    const waiters = transcodeTimingWaiters.get(timingKey) ?? [];
+    const existingWaiters = transcodeTimingWaiters.get(timingKey) ?? [];
+    if (
+      transcodeTimingWaiters.size >= MAX_TRANSCODE_TIMING_WAITERS ||
+      existingWaiters.length >= MAX_TRANSCODE_TIMING_WAITERS_PER_KEY
+    ) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({
+        requestedStartSeconds: startSeconds,
+        actualStartSeconds: startSeconds,
+        driftSeconds: 0,
+        exact: false,
+      });
+      return;
+    }
+
+    const waiters = existingWaiters;
     waiters.push(finish);
     transcodeTimingWaiters.set(timingKey, waiters);
 
@@ -1744,8 +2415,14 @@ export function registerDriveStreamRoutes(app: express.Express): void {
   });
 
   app.post('/api/drive/subtitle-autosync', (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = asPlainObject(req.body);
+    if (!body) {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
     const ticket =
-      typeof req.body?.ticket === 'string' ? req.body.ticket.trim() : '';
+      typeof body.ticket === 'string' ? body.ticket.trim() : '';
     const entry = getValidDriveTicket(ticket, res);
     if (!entry) {
       res.status(401).json({ error: 'Stream session expired.' });
@@ -1753,24 +2430,24 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
 
     const windowStartSeconds = sanitizeSeekStartSeconds(
-      req.body?.windowStartSeconds
+      body.windowStartSeconds
     );
-    const rawDuration = Number(req.body?.windowDurationSeconds);
+    const rawDuration = Number(body.windowDurationSeconds);
     const windowDurationSeconds = Math.max(
       25,
       Math.min(120, Number.isFinite(rawDuration) ? Math.round(rawDuration) : 90)
     );
     const rawAudio =
-      req.body?.audioStreamIndex !== undefined &&
-      req.body?.audioStreamIndex !== null
-        ? Number.parseInt(String(req.body.audioStreamIndex), 10)
+      body.audioStreamIndex !== undefined &&
+      body.audioStreamIndex !== null
+        ? Number.parseInt(String(body.audioStreamIndex), 10)
         : NaN;
     const audioStreamIndex =
       Number.isInteger(rawAudio) && rawAudio >= 0 && rawAudio <= 64
         ? rawAudio
         : null;
 
-    const rawCues = Array.isArray(req.body?.cues) ? req.body.cues : [];
+    const rawCues = Array.isArray(body.cues) ? body.cues : [];
     const cues: AutoSyncCueWindowItem[] = [];
     for (const item of rawCues.slice(0, 1500)) {
       if (!item || typeof item !== 'object') continue;
@@ -1803,15 +2480,26 @@ export function registerDriveStreamRoutes(app: express.Express): void {
     }
 
     const driveUrl = buildDriveMediaDownloadUrl(entry.fileId);
+    const localInputPath = mediaCache.getReadyFilePath(entry.fileId);
     const ffArgs = buildDriveAutoSyncFfmpegArgs({
       driveUrl,
       accessToken: entry.accessToken,
+      localInputPath,
       windowStartSeconds,
       windowDurationSeconds,
       audioStreamIndex,
     });
 
-    const ff = spawn('ffmpeg', ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ffmpegBin = getMediaBinaries().ffmpegPath;
+    if (!ffmpegBin) {
+      res.status(501).json({
+        error: 'Audio analysis engine unavailable on this server.',
+        code: 'TRANSCODE_UNAVAILABLE',
+      });
+      return;
+    }
+
+    const ff = spawn(ffmpegBin, ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     activeAutoSyncProcs.add(ff);
 
     const maxPcmBytes = (windowDurationSeconds + 4) * AUTO_SYNC_SAMPLE_RATE * 2;

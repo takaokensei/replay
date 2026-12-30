@@ -26,6 +26,7 @@ import {
   setBoundedCache,
   USERNAME_PATTERN,
 } from './serverUtils.ts';
+import { asPlainObject, readResponseTextWithLimit } from './apiSecurity.ts';
 import {
   resolveGameCoversBatch,
   type BatchCoverResolveItem,
@@ -182,7 +183,12 @@ export function registerCatalogRoutes(app: express.Express): void {
 
   app.post('/api/catalog/resolve-covers', async (req, res) => {
     try {
-      const rawItems = (req.body as { items?: unknown } | undefined)?.items;
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawItems = body.items;
       if (!Array.isArray(rawItems) || rawItems.length === 0) {
         res.json({ resolved: [] });
         return;
@@ -530,7 +536,8 @@ export function registerCatalogRoutes(app: express.Express): void {
             signal: AbortSignal.timeout(3500),
           });
           if (!malRes.ok) throw new Error('mal_html_not_ok');
-          const html = await malRes.text();
+          const html = await readResponseTextWithLimit(malRes, 2 * 1024 * 1024);
+          if (!html) throw new Error('mal_html_too_large');
           const match = html.match(
             /class="score-label[^"]*"[^>]*>(\d+(?:\.\d{1,2})?)</i
           );
@@ -1397,8 +1404,13 @@ export function registerCatalogRoutes(app: express.Express): void {
 
   app.post('/api/anime/banners', async (req, res) => {
     try {
-      const rawIds: unknown[] = Array.isArray(req.body?.malIds)
-        ? req.body.malIds
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawIds: unknown[] = Array.isArray(body.malIds)
+        ? body.malIds
         : [];
       const malIds = Array.from(
         new Set(
@@ -1578,10 +1590,15 @@ export function registerCatalogRoutes(app: express.Express): void {
 
   app.post('/api/mal/scores', async (req, res) => {
     try {
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
       const username =
-        typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-      const rawIds: unknown[] = Array.isArray(req.body?.malIds)
-        ? req.body.malIds
+        typeof body.username === 'string' ? body.username.trim() : '';
+      const rawIds: unknown[] = Array.isArray(body.malIds)
+        ? body.malIds
         : [];
       const malIds = Array.from(
         new Set(
@@ -1721,13 +1738,18 @@ export function registerCatalogRoutes(app: express.Express): void {
                 }
               );
               if (htmlRes.ok) {
-                const html = await htmlRes.text();
-                const match = html.match(
-                  /score-label[^>]*>\s*([0-9]+\.[0-9]{2})\s*</i
+                const html = await readResponseTextWithLimit(
+                  htmlRes,
+                  2 * 1024 * 1024
                 );
-                const parsed = match ? Number.parseFloat(match[1]) : NaN;
-                if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10) {
-                  scores[String(id)] = Math.round(parsed * 100) / 100;
+                if (html) {
+                  const match = html.match(
+                    /score-label[^>]*>\s*([0-9]+\.[0-9]{2})\s*</i
+                  );
+                  const parsed = match ? Number.parseFloat(match[1]) : NaN;
+                  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10) {
+                    scores[String(id)] = Math.round(parsed * 100) / 100;
+                  }
                 }
               }
             } catch {
@@ -2038,7 +2060,12 @@ export function registerCatalogRoutes(app: express.Express): void {
 
   app.post('/api/anime/airing', async (req, res) => {
     try {
-      const rawIds = Array.isArray(req.body?.malIds) ? req.body.malIds : [];
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawIds = Array.isArray(body.malIds) ? body.malIds : [];
       const malIds: number[] = Array.from(
         new Set<number>(
           rawIds

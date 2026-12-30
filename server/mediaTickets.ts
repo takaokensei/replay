@@ -44,10 +44,8 @@ export async function revokeTicket(id: string) {
   if (key) await pool.query('DELETE FROM replay_media_tickets WHERE id=$1', [id]);
 }
 
-export const resolveSharedTicket: RequestHandler = async (req, res, next) => {
-  const id = req.path === '/subtitle-autosync' ? req.body?.ticket : req.path.split('/')[2];
-  if (!key || typeof id !== 'string' || !/^[a-f0-9]{48}$/.test(id)) return next();
-  try {
+export async function readSharedTicket(id: string): Promise<DriveStreamTicket | null> {
+    if (!key || !/^[a-f0-9]{48}$/.test(id)) return null;
     await initialize();
     const { rows } = await pool.query(`UPDATE replay_media_tickets
       SET expires_at=now()+interval '20 minutes'
@@ -57,10 +55,18 @@ export const resolveSharedTicket: RequestHandler = async (req, res, next) => {
       const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
       decipher.setAAD(Buffer.from(id));
       decipher.setAuthTag(data.subarray(-16));
-      res.locals.mediaTicket = JSON.parse(Buffer.concat([
+      return JSON.parse(Buffer.concat([
         decipher.update(data.subarray(12, -16)), decipher.final(),
       ]).toString());
     }
+    return null;
+}
+
+export const resolveSharedTicket: RequestHandler = async (req, res, next) => {
+  const id = req.path === '/subtitle-autosync' ? req.body?.ticket : req.path.split('/')[2];
+  if (!key || typeof id !== 'string' || !/^[a-f0-9]{48}$/.test(id)) return next();
+  try {
+    res.locals.mediaTicket = await readSharedTicket(id);
   } catch {
     res.status(503).set('Retry-After','2').json({ code: 'SESSION_STORE_UNAVAILABLE' });
     return;

@@ -17,7 +17,15 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://store.steampowered.com/**" },
-        { "url": "https://steamcommunity.com/**" }
+        { "url": "https://steamcommunity.com/**" },
+        { "url": "steam://**" },
+        { "url": "com.epicgames.launcher://**" },
+        { "url": "heroic://**" },
+        { "url": "lutris:**" },
+        { "url": "goggalaxy://**" },
+        { "url": "xbox://**" },
+        { "url": "ms-xbl-multiplayer://**" },
+        { "url": "playnite://**" }
       ]
     }
   ]

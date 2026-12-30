@@ -173,13 +173,36 @@ export function enqueuePgMutation(
   }
 
   if (incoming.kind === 'favorites-sync' && incoming.favoritePatches?.length) {
+    const remainingPatches: PgFavoritePatch[] = [];
+    for (const patch of incoming.favoritePatches) {
+      const createIdx = next.findIndex(
+        (item) => item.kind === 'create' && item.tempId === patch.id
+      );
+      if (createIdx !== -1 && next[createIdx].createInput) {
+        const existingCreate = next[createIdx];
+        next[createIdx] = {
+          ...existingCreate,
+          createInput: {
+            ...existingCreate.createInput!,
+            isFavorite: patch.isFavorite,
+          },
+          queuedAt: incoming.queuedAt,
+        };
+      } else {
+        remainingPatches.push(patch);
+      }
+    }
+    if (remainingPatches.length === 0) {
+      return next;
+    }
+
     const existingIdx = next.findIndex((item) => item.kind === 'favorites-sync');
     if (existingIdx !== -1) {
       const merged = new Map<number, boolean>();
       for (const patch of next[existingIdx].favoritePatches ?? []) {
         merged.set(patch.id, patch.isFavorite);
       }
-      for (const patch of incoming.favoritePatches) {
+      for (const patch of remainingPatches) {
         merged.set(patch.id, patch.isFavorite);
       }
       next[existingIdx] = {
@@ -193,10 +216,54 @@ export function enqueuePgMutation(
       };
       return next;
     }
+
+    next.push({
+      ...incoming,
+      favoritePatches: remainingPatches,
+    });
+    return next;
   }
 
   next.push(incoming);
   return next;
+}
+
+/**
+ * Rewrites any queued mutations referencing an offline temporary ID (`tempId`)
+ * to use the canonical PostgreSQL `serverId` returned when the `create` flushes.
+ */
+export function remapPgTempIdInQueue(
+  queue: readonly PgQueuedMutation[],
+  tempId: number,
+  serverId: number
+): PgQueuedMutation[] {
+  if (tempId === serverId) return [...queue];
+  return queue.map((item) => {
+    if (
+      (item.kind === 'update' || item.kind === 'delete') &&
+      item.gameId === tempId
+    ) {
+      return {
+        ...item,
+        gameId: serverId,
+      };
+    }
+    if (item.kind === 'favorites-sync' && item.favoritePatches?.length) {
+      let changed = false;
+      const nextPatches = item.favoritePatches.map((patch) => {
+        if (patch.id !== tempId) return patch;
+        changed = true;
+        return { ...patch, id: serverId };
+      });
+      if (changed) {
+        return {
+          ...item,
+          favoritePatches: nextPatches,
+        };
+      }
+    }
+    return item;
+  });
 }
 
 export function removePgMutation(

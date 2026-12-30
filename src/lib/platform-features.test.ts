@@ -31,11 +31,13 @@ import {
 } from './drive-indexer.ts';
 import {
   buildProviderLaunchUri,
+  classifyLaunchTarget,
   isSafeLaunchTarget,
   loadGameLaunchConfig,
   resolveDefaultLaunchConfig,
   saveGameLaunchConfig,
 } from './game-launcher.ts';
+import { openGameLaunchTarget } from './api.ts';
 import type { StorageLike } from './player-prefs.ts';
 import type { GameItem } from './games-logic.ts';
 import type { GoogleDriveItem } from './google-drive.ts';
@@ -320,18 +322,60 @@ test('Playnite-style game launcher resolves Steam URIs, validates targets, and p
   assert.equal(buildProviderLaunchUri('heroic', 'elden-ring'), 'heroic://launch/elden-ring');
   assert.equal(buildProviderLaunchUri('lutris', 'hollow-knight'), 'lutris:rungame/hollow-knight');
   assert.equal(isSafeLaunchTarget('steam://rungameid/1245620'), true);
+  assert.equal(isSafeLaunchTarget('https://store.steampowered.com/app/1245620'), true);
   assert.equal(isSafeLaunchTarget('/Applications/Hades.app'), true);
-  assert.equal(isSafeLaunchTarget('javascript:alert(1)'), false);
-  assert.equal(isSafeLaunchTarget('/bin/sh; rm -rf /'), false);
+  assert.equal(isSafeLaunchTarget('C:\\Games\\Hades\\Hades.exe'), true);
 
-  saveGameLaunchConfig(
-    42,
-    {
-      provider: 'heroic',
-      launchTarget: 'heroic://launch/cyberpunk',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    },
-    store
+  // Reject unsafe URI schemes, credentials, control chars, whitespace, and empty targets
+  assert.equal(isSafeLaunchTarget('javascript:alert(1)'), false);
+  assert.equal(isSafeLaunchTarget('file:///etc/passwd'), false);
+  assert.equal(isSafeLaunchTarget('https://user:secret@example.com/game'), false);
+  assert.equal(isSafeLaunchTarget('steam://rungameid/12345\r\n--evil'), false);
+  assert.equal(isSafeLaunchTarget('steam://rungameid/12345 --arg'), false);
+  assert.equal(isSafeLaunchTarget('steam://'), false);
+  assert.equal(isSafeLaunchTarget('https:not-a-host'), false);
+
+  // Reject UNC network shares, path traversal segments, and shell metacharacters
+  assert.equal(isSafeLaunchTarget('//attacker.example/share/game.exe'), false);
+  assert.equal(isSafeLaunchTarget('\\\\attacker.example\\share\\game.exe'), false);
+  assert.equal(isSafeLaunchTarget('/Applications/../bin/sh'), false);
+  assert.equal(isSafeLaunchTarget('C:\\Games\\..\\Windows\\System32\\cmd.exe'), false);
+  assert.equal(isSafeLaunchTarget('/bin/sh; rm -rf /'), false);
+  assert.equal(isSafeLaunchTarget('C:\\Games\\%COMSPEC%\\run.exe'), false);
+  assert.equal(isSafeLaunchTarget('/Applications/"Hades".app'), false);
+
+  // Safe-by-construction URI builder never echoes disallowed schemes or unsafe custom targets
+  assert.equal(buildProviderLaunchUri('steam', 'javascript:alert(1)'), '');
+  assert.equal(buildProviderLaunchUri('custom', 'file:///etc/passwd'), '');
+  assert.equal(buildProviderLaunchUri('custom', '//evil.example/share/run.exe'), '');
+  assert.equal(buildProviderLaunchUri('heroic', 'bad\nid'), '');
+  assert.equal(buildProviderLaunchUri('steam', 'steam://rungameid/1245620'), 'steam://rungameid/1245620');
+  assert.equal(buildProviderLaunchUri('custom', 'C:\\Games\\Hades\\Hades.exe'), 'C:\\Games\\Hades\\Hades.exe');
+
+  // saveGameLaunchConfig rejects unsafe targets or unknown providers without overwriting valid entries
+  assert.equal(
+    saveGameLaunchConfig(
+      42,
+      {
+        provider: 'heroic',
+        launchTarget: '  heroic://launch/cyberpunk  ',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      store
+    ),
+    true
+  );
+  assert.equal(
+    saveGameLaunchConfig(
+      42,
+      {
+        provider: 'custom',
+        launchTarget: 'javascript:alert(1)',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      },
+      store
+    ),
+    false
   );
   const loaded = loadGameLaunchConfig(
     { id: 42, externalId: null, coverUrl: '', platform: 'PC' },
@@ -340,3 +384,83 @@ test('Playnite-style game launcher resolves Steam URIs, validates targets, and p
   assert.equal(loaded?.provider, 'heroic');
   assert.equal(loaded?.launchTarget, 'heroic://launch/cyberpunk');
 });
+
+test('classifyLaunchTarget & openGameLaunchTarget route URIs and Windows/POSIX paths accurately on Tauri and Web', async () => {
+  // Windows drive path must classify as local-path (never misread as 1-letter URI scheme "c:")
+  assert.deepEqual(classifyLaunchTarget('C:\\Games\\Hades\\Hades.exe'), {
+    kind: 'local-path',
+    target: 'C:\\Games\\Hades\\Hades.exe',
+  });
+  assert.deepEqual(classifyLaunchTarget('/Applications/Hades.app'), {
+    kind: 'local-path',
+    target: '/Applications/Hades.app',
+  });
+  assert.deepEqual(classifyLaunchTarget('steam://rungameid/1145350'), {
+    kind: 'uri',
+    target: 'steam://rungameid/1145350',
+    scheme: 'steam:',
+  });
+  assert.deepEqual(classifyLaunchTarget('javascript:alert(1)'), { kind: 'invalid' });
+
+  // Tauri Desktop launches steam:// via openUrl instead of silently dropping non-HTTP schemes
+  const tauriUrls: string[] = [];
+  const tauriPaths: string[] = [];
+  assert.equal(
+    await openGameLaunchTarget('steam://rungameid/1145350', {
+      isTauri: true,
+      openTauriUrl: async (u) => {
+        tauriUrls.push(u);
+      },
+    }),
+    'launched'
+  );
+  assert.deepEqual(tauriUrls, ['steam://rungameid/1145350']);
+
+  // Tauri Desktop launches local executables via openPath and falls back to copy on rejection
+  assert.equal(
+    await openGameLaunchTarget('C:\\Games\\Hades\\Hades.exe', {
+      isTauri: true,
+      openTauriPath: async (p) => {
+        tauriPaths.push(p);
+      },
+    }),
+    'launched'
+  );
+  assert.deepEqual(tauriPaths, ['C:\\Games\\Hades\\Hades.exe']);
+
+  assert.equal(
+    await openGameLaunchTarget('/Applications/Hades.app', {
+      isTauri: true,
+      openTauriPath: async () => {
+        throw new Error('denied');
+      },
+    }),
+    'copy-local-path'
+  );
+
+  // Web routes URIs via triggerWebUri and local Windows paths to copy-local-path
+  const webUris: string[] = [];
+  assert.equal(
+    await openGameLaunchTarget('heroic://launch/hades2', {
+      isTauri: false,
+      triggerWebUri: (u) => {
+        webUris.push(u);
+      },
+    }),
+    'launched'
+  );
+  assert.deepEqual(webUris, ['heroic://launch/hades2']);
+
+  assert.equal(
+    await openGameLaunchTarget('C:\\Games\\Hades\\Hades.exe', {
+      isTauri: false,
+      triggerWebUri: () => {
+        throw new Error('should not treat Windows drive path as web URI');
+      },
+    }),
+    'copy-local-path'
+  );
+
+  assert.equal(await openGameLaunchTarget('javascript:alert(1)', { isTauri: true }), 'invalid');
+});
+

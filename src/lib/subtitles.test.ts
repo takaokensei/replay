@@ -6,11 +6,16 @@ import {
   findActiveSubtitleCues,
   getAssAlignmentLayout,
   getSubtitleCueKey,
+  getSubtitleCueListSignature,
+  isRawAssDrawingPath,
   mergeSubtitleCueLists,
+  parseAssToCues,
   parseSubtitlesToCues,
   parseVttTimestamp,
   partitionActiveSubtitleCues,
+  sanitizeAssSpeakerName,
   sanitizeSubtitleLine,
+  sliceCompleteSubtitleChunk,
   validateExternalSubtitleFile,
 } from './subtitles.ts';
 
@@ -249,5 +254,218 @@ test('parseSubtitlesToCues enforces MAX_SUBTITLE_CUES cap for both SRT and ASS p
   const assCues = parseSubtitlesToCues(assLines.join('\n'));
   assert.equal(assCues.length, MAX_SUBTITLE_CUES);
 });
+
+test('parseSubtitlesToCues extracts ASS Name/Actor speaker metadata, filters generic placeholders, and preserves speaker across merges', () => {
+  assert.equal(sanitizeAssSpeakerName('Senjougahara'), 'Senjougahara');
+  assert.equal(sanitizeAssSpeakerName('Hitagi Senjougahara'), 'Hitagi Senjougahara');
+  assert.equal(sanitizeAssSpeakerName('Default'), undefined);
+  assert.equal(sanitizeAssSpeakerName('Signs'), undefined);
+  assert.equal(sanitizeAssSpeakerName('Top'), undefined);
+  assert.equal(sanitizeAssSpeakerName('SFX'), undefined);
+  assert.equal(sanitizeAssSpeakerName(''), undefined);
+
+  const ass = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[Events]
+Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,Senjougahara,0,0,0,,Thank you.
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,Araragi,0,0,0,,No problem.
+Dialogue: 0,0:00:07.00,0:00:09.00,Default,Default,0,0,0,,Generic narrator line.
+Dialogue: 0,0:00:10.00,0:00:12.00,Signs,SignTitle,0,0,0,,{\\pos(960,120)}Chapter 1`;
+
+  const cues = parseSubtitlesToCues(ass);
+  assert.equal(cues.length, 4);
+  assert.equal(cues[0].speaker, 'Senjougahara');
+  assert.equal(cues[1].speaker, 'Araragi');
+  assert.equal(cues[2].speaker, undefined);
+  // Signs should not receive a speaker tag
+  assert.equal(cues[3].isSign, true);
+  assert.equal(cues[3].speaker, undefined);
+
+  // Merging an incoming replacement cue without speaker preserves the existing speaker
+  const merged = mergeSubtitleCueLists(
+    [{ id: 'a0', startSeconds: 1.0, endSeconds: 3.0, lines: ['Thank you.'], speaker: 'Senjougahara' }],
+    [{ id: 'b0', startSeconds: 1.02, endSeconds: 3.0, lines: ['Thank you.'] }]
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].speaker, 'Senjougahara');
+});
+
+test('findActiveSubtitleCues uses half-open [start, end) intervals and getSubtitleCueListSignature detects changes', () => {
+  const cues = [
+    { id: 'c1', startSeconds: 10.0, endSeconds: 12.0, lines: ['First line.'] },
+    { id: 'c2', startSeconds: 12.0, endSeconds: 14.0, lines: ['Second line.'] },
+  ];
+
+  // Immediately before boundary: only c1
+  assert.deepEqual(
+    findActiveSubtitleCues(cues, 11.999, 0).map((c) => c.id),
+    ['c1']
+  );
+  // At exact boundary 12.0: c1 has exited and only c2 is active (zero end-of-line overhang)
+  assert.deepEqual(
+    findActiveSubtitleCues(cues, 12.0, 0).map((c) => c.id),
+    ['c2']
+  );
+  // At exact end of c2 (14.0): cue exits cleanly
+  assert.equal(findActiveSubtitleCues(cues, 14.0, 0).length, 0);
+
+  // Cue list signature detects entry, translation change, and exit
+  const sigEmpty = getSubtitleCueListSignature([]);
+  const sigEn = getSubtitleCueListSignature([cues[0]]);
+  const sigPt = getSubtitleCueListSignature([{ ...cues[0], lines: ['Primeira fala.'] }]);
+  assert.equal(sigEmpty, '');
+  assert.notEqual(sigEn, sigEmpty);
+  assert.notEqual(sigEn, sigPt);
+  assert.equal(sigEn, getSubtitleCueListSignature([{ ...cues[0] }]));
+});
+
+test('findActiveSubtitleCues indexed binary search matches linear scan on dense overlapping ASS tracks and handles unsorted input safely', () => {
+  // Build 120 sorted cues including a long-spanning sign (0..90s) and overlapping dialogue
+  const denseCues = Array.from({ length: 120 }, (_, i) => ({
+    id: `c-${i}`,
+    startSeconds: i * 1.5,
+    endSeconds: i === 2 ? 90 : i * 1.5 + (i % 7 === 0 ? 6.5 : 2.0),
+    lines: [`Line ${i}`],
+  }));
+
+  const naiveScan = (t: number, offset = 0) => {
+    const adj = t - offset;
+    if (adj < 0) return [];
+    return denseCues.filter((c) => adj >= c.startSeconds && adj < c.endSeconds).map((c) => c.id);
+  };
+
+  for (const probe of [0, 1.5, 3.0, 10.5, 45.2, 89.99, 90.0, 179.9, 250.0]) {
+    assert.deepEqual(
+      findActiveSubtitleCues(denseCues, probe, 0).map((c) => c.id),
+      naiveScan(probe, 0),
+      `Mismatch at t=${probe}`
+    );
+  }
+
+  // Positive/negative subtitle sync offsets preserve exact order & boundaries
+  assert.deepEqual(
+    findActiveSubtitleCues(denseCues, 20.0, 2.5).map((c) => c.id),
+    naiveScan(20.0, 2.5)
+  );
+  assert.deepEqual(
+    findActiveSubtitleCues(denseCues, 20.0, -1.5).map((c) => c.id),
+    naiveScan(20.0, -1.5)
+  );
+
+  // Unsorted array (>16 cues) falls back safely and still finds all active cues
+  const unsorted = [...denseCues.slice(0, 25)].reverse();
+  const unsortedIds = findActiveSubtitleCues(unsorted, 10.5, 0)
+    .map((c) => c.id)
+    .sort();
+  assert.deepEqual(unsortedIds, naiveScan(10.5, 0).sort());
+});
+
+test('isRawAssDrawingPath detects ASS vector commands in linear time without backtracking on adversarial payloads', () => {
+  assert.equal(isRawAssDrawingPath('m 0 0 l 100 0 100 100'), true);
+  assert.equal(isRawAssDrawingPath('M 12.5 -4.2 b 10 20 30 40 50 60 c'), true);
+  assert.equal(isRawAssDrawingPath('m 0 0 l 10 10 m 20 20 l 30 30'), true);
+  assert.equal(isRawAssDrawingPath('Maybe later, let us meet at 10.'), false);
+  assert.equal(isRawAssDrawingPath('m 0 0'), false);
+  assert.equal(isRawAssDrawingPath('m 0 0 l'), false);
+  assert.equal(isRawAssDrawingPath('m 0 0 l 10 20 !'), false);
+
+  // Formerly caused >10s exponential backtracking at n=18; must complete in milliseconds at n=2500
+  const adversarial = 'm 0 0' + ' l 1  '.repeat(2500) + '!';
+  const startedAt = performance.now();
+  assert.equal(isRawAssDrawingPath(adversarial), false);
+  const elapsedMs = performance.now() - startedAt;
+  assert.ok(elapsedMs < 100, `Expected linear-time evaluation (<100ms), took ${elapsedMs.toFixed(2)}ms`);
+
+  const assPayload = `[Script Info]
+ScriptType: v4.00+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,m 0 0 l 100 0 100 100
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,${adversarial}`;
+  const parsed = parseAssToCues(assPayload);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].lines[0], adversarial);
+});
+
+test('sliceCompleteSubtitleChunk defers incomplete trailing ASS lines and WebVTT blocks until terminated', () => {
+  const assChunk1 = `[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:40.00,0:00:43.00,Default,,0,0,0,,First complete line.
+Dialogue: 0,0:00:44.41,0:00:47.00,Default,,0,0,0,,Hello, Ara`;
+
+  const assChunk2 = `${assChunk1}ragi!\n`;
+
+  const partialSlice = sliceCompleteSubtitleChunk(assChunk1);
+  const cuesPartial = parseSubtitlesToCues(partialSlice);
+  assert.equal(cuesPartial.length, 1);
+  assert.deepEqual(cuesPartial[0].lines, ['First complete line.']);
+
+  const cuesComplete = parseSubtitlesToCues(sliceCompleteSubtitleChunk(assChunk2));
+  assert.equal(cuesComplete.length, 2);
+  assert.deepEqual(cuesComplete[1].lines, ['Hello, Araragi!']);
+
+  // Merging chunk 1 and chunk 2 must never leave a truncated ghost cue or duplicate ID
+  const mergedProgressive = mergeSubtitleCueLists(cuesPartial, cuesComplete);
+  assert.equal(mergedProgressive.length, 2);
+  assert.deepEqual(
+    mergedProgressive.map((c) => c.lines[0]),
+    ['First complete line.', 'Hello, Araragi!']
+  );
+
+  // WebVTT mid-block chunk waits until blank line separates blocks
+  const vttPartial = `WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nComplete cue.\n\n00:00:04.000 --> 00:00:06.000\nHalf-arrived`;
+  const vttCuesPartial = parseSubtitlesToCues(sliceCompleteSubtitleChunk(vttPartial));
+  assert.equal(vttCuesPartial.length, 1);
+  assert.deepEqual(vttCuesPartial[0].lines, ['Complete cue.']);
+});
+
+test('mergeSubtitleCueLists guarantees strictly unique cue IDs when distinct cues collide on line index and timestamp', () => {
+  // Exact collision scenario from error report: two distinct active cues sharing id "ass-68-44410"
+  const windowA = [
+    {
+      id: 'ass-68-44410',
+      startSeconds: 44.41,
+      endSeconds: 47.0,
+      lines: ['Namishiro Park'],
+      posXPercent: 62,
+      posYPercent: 28,
+      isSign: true,
+    },
+  ];
+  const windowB = [
+    {
+      id: 'ass-68-44410',
+      startSeconds: 44.41,
+      endSeconds: 47.2,
+      lines: ['Are you lost?'],
+    },
+    {
+      id: 'ass-68-44410',
+      startSeconds: 44.41,
+      endSeconds: 46.8,
+      lines: ['Chapter 3'],
+      alignment: 8 as const,
+    },
+  ];
+
+  const merged = mergeSubtitleCueLists(windowA, windowB);
+  assert.equal(merged.length, 3);
+  const ids = merged.map((c) => c.id);
+  assert.equal(new Set(ids).size, 3, `Expected 3 unique IDs, got: ${ids.join(', ')}`);
+  assert.equal(ids[0], 'ass-68-44410');
+
+  // Empty-existing fast path must also disambiguate duplicate IDs
+  const singlePass = mergeSubtitleCueLists([], windowB);
+  assert.equal(singlePass.length, 2);
+  assert.equal(new Set(singlePass.map((c) => c.id)).size, 2);
+});
+
 
 

@@ -375,3 +375,45 @@ export function shouldShowStartupProfileGate(
   return profilesCount > 1;
 }
 
+export const SURFACE_THEME_META: Array<{
+  id: ProfileSurfaceTheme;
+  label: string;
+  descPt: string;
+  descEn: string;
+  lightSwatches: [string, string, string];
+  darkSwatches: [string, string, string];
+}> = [
+  {
+    id: 'tahoe',
+    label: 'macOS Tahoe',
+    descPt: 'Neutro limpo com vidro translúcido',
+    descEn: 'Clean neutral surfaces with Liquid Glass',
+    lightSwatches: ['#ffffff', '#f5f5f7', '#007aff'],
+    darkSwatches: ['#1c1c1e', '#252528', '#0a84ff'],
+  },
+  {
+    id: 'midnight',
+    label: 'Midnight Graphite',
+    descPt: 'Grafite profundo para sessões noturnas',
+    descEn: 'Deep studio graphite for cinema viewing',
+    lightSwatches: ['#f8f9fb', '#eff1f5', '#007aff'],
+    darkSwatches: ['#141518', '#1c1d21', '#0a84ff'],
+  },
+  {
+    id: 'nord',
+    label: 'Nordic Slate',
+    descPt: 'Cinza ardósia frio e equilibrado',
+    descEn: 'Cool balanced slate-gray palette',
+    lightSwatches: ['#f7f9fb', '#edf1f6', '#007aff'],
+    darkSwatches: ['#1e232c', '#252b36', '#0a84ff'],
+  },
+  {
+    id: 'stone',
+    label: 'Warm Stone',
+    descPt: 'Pedra neutra quente de baixo cansaço visual',
+    descEn: 'Warm neutral stone for low eye strain',
+    lightSwatches: ['#faf9f7', '#f2f0ec', '#007aff'],
+    darkSwatches: ['#1d1c1a', '#262522', '#0a84ff'],
+  },
+];
+

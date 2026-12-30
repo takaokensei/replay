@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isImageUrlLoaded, markImageUrlLoaded } from '@/src/lib/image-cache';
 import {
   BookOpen,
@@ -75,6 +75,7 @@ import {
   buildApiUrl,
   isTauriRuntime,
   openExternalUrl,
+  openGameLaunchTarget,
 } from '@/src/lib/api';
 import {
   extractMalIdFromExternalId,
@@ -130,6 +131,14 @@ import {
 } from '@/src/lib/i18n';
 import { useI18n } from '@/src/hooks/useI18n';
 import { formatNextAiringCountdown } from '@/src/lib/library-features';
+import { lazyWithRetry } from '@/src/lib/lazy-retry';
+import type { AnimeReview } from '@/src/lib/community';
+
+const AnimeCommunityReviewsSection = lazyWithRetry(() =>
+  import('@/src/components/AnimeCommunityReviewsSection').then((m) => ({
+    default: m.AnimeCommunityReviewsSection,
+  }))
+);
 
 interface GameDetailViewProps {
   game: GameItem;
@@ -149,13 +158,35 @@ interface GameDetailViewProps {
   onCelebrateAchievement?: (achievement: GameAchievement, gameTitle: string) => void;
   onEdit?: () => void;
   onRequestDelete?: () => void;
+  communityEnabled?: boolean;
+  communityReviews?: AnimeReview[];
+  communityLoading?: boolean;
+  communityIsLive?: boolean;
+  currentCommunityUid?: string;
+  onPublishCommunityReview?: (draft: {
+    animeKey: string;
+    animeTitle: string;
+    animeCoverUrl: string;
+    rating: number;
+    body: string;
+    spoiler: boolean;
+    episodeNumber: number;
+  }) => Promise<boolean>;
+  onDeleteCommunityReview?: (reviewId: string) => Promise<void>;
+  onOpenGiftAnime?: (
+    animeKey: string,
+    game: GameItem,
+    source: LinkedDriveSource | null
+  ) => void;
 }
 
 function copyToClipboard(text: string) {
   try {
-    void navigator.clipboard?.writeText(text);
+    void navigator.clipboard?.writeText(text)?.catch(() => {
+      // Ignore clipboard permission denials in restricted iframes
+    });
   } catch {
-    // Ignore clipboard errors in restricted contexts
+    // Ignore synchronous clipboard errors in restricted contexts
   }
 }
 
@@ -174,6 +205,14 @@ export function GameDetailView({
   onCelebrateAchievement,
   onEdit,
   onRequestDelete,
+  communityEnabled = false,
+  communityReviews = [],
+  communityLoading = false,
+  communityIsLive = false,
+  currentCommunityUid = 'local_preview_user',
+  onPublishCommunityReview,
+  onDeleteCommunityReview,
+  onOpenGiftAnime,
 }: GameDetailViewProps) {
   const { locale, t } = useI18n();
   const isAnime = getItemMediaType(game) === 'anime';
@@ -356,7 +395,7 @@ export function GameDetailView({
     );
   };
 
-  const handleLaunchGame = () => {
+  const handleLaunchGame = async () => {
     const target = launchConfig?.launchTarget ?? '';
     if (!target || !isSafeLaunchTarget(target)) {
       setLauncherPanelOpen(true);
@@ -368,33 +407,32 @@ export function GameDetailView({
       return;
     }
 
+    const providerLabel = LAUNCHER_PROVIDER_LABELS[launchConfig!.provider];
     setLaunchFeedback(
       locale === 'pt-BR'
-        ? `Iniciando via ${LAUNCHER_PROVIDER_LABELS[launchConfig!.provider]}...`
-        : `Launching via ${LAUNCHER_PROVIDER_LABELS[launchConfig!.provider]}...`
+        ? `Iniciando via ${providerLabel}...`
+        : `Launching via ${providerLabel}...`
     );
 
-    if (isTauriRuntime()) {
-      void openExternalUrl(target);
-      return;
-    }
+    const outcome = await openGameLaunchTarget(target);
+    if (outcome === 'launched') return;
 
-    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
-      const anchor = document.createElement('a');
-      anchor.href = target;
-      anchor.rel = 'noopener noreferrer';
-      anchor.style.display = 'none';
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-    } else {
+    if (outcome === 'copy-local-path') {
       copyToClipboard(target);
       setLaunchFeedback(
         locale === 'pt-BR'
           ? 'Caminho do executável copiado (execução direta disponível no app Desktop Tauri).'
           : 'Executable path copied (direct binary launch is available in the Tauri Desktop app).'
       );
+      return;
     }
+
+    copyToClipboard(target);
+    setLaunchFeedback(
+      locale === 'pt-BR'
+        ? `Não foi possível abrir via ${providerLabel}. Endereço copiado para a área de transferência.`
+        : `Could not launch via ${providerLabel}. Target copied to clipboard.`
+    );
   };
 
   // Fetch rich Steam metadata (games) or AniList/Tenrai/MAL banner, score & cast (anime)
@@ -929,6 +967,11 @@ export function GameDetailView({
               src={activeHeroUrl}
               alt=""
               aria-hidden="true"
+              width={1200}
+              height={420}
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
               referrerPolicy="no-referrer"
               onLoad={() => {
                 markImageUrlLoaded(activeHeroUrl);
@@ -1545,6 +1588,7 @@ export function GameDetailView({
                                   src={shot.thumbnail}
                                   alt={`${game.title} screenshot ${idx + 1}`}
                                   loading="lazy"
+                                  decoding="async"
                                   referrerPolicy="no-referrer"
                                   className="replay-group-hover-zoom h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
                                 />
@@ -1806,10 +1850,10 @@ export function GameDetailView({
                           >
                             <ContextMenu>
                               <ContextMenuTrigger asChild>
-                                <div className="group flex items-center gap-3 py-2.5">
+                                <div className="group flex items-center gap-2 py-2">
                                   <motion.button
                                     type="button"
-                                    whileTap={{ scale: 0.85 }}
+                                    whileTap={{ scale: 0.88 }}
                                     onClick={() => void handleToggleGoal(goal.id)}
                                     aria-pressed={goal.completed}
                                     aria-label={
@@ -1817,16 +1861,21 @@ export function GameDetailView({
                                         ? `${t.detail.uncheckGoal}: ${goal.text}`
                                         : `${t.detail.completeGoal}: ${goal.text}`
                                     }
-                                    className={cn(
-                                      'flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
-                                      goal.completed
-                                        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                                        : 'border-[var(--border-strong)] bg-transparent hover:border-[var(--accent)]'
-                                    )}
+                                    className="group/goal -ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                                   >
-                                    {goal.completed && (
-                                      <Check className="h-3 w-3" strokeWidth={2.7} />
-                                    )}
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        'flex h-[20px] w-[20px] items-center justify-center rounded-full border transition-colors',
+                                        goal.completed
+                                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                          : 'border-[var(--border-strong)] bg-transparent group-hover/goal:border-[var(--accent)]'
+                                      )}
+                                    >
+                                      {goal.completed && (
+                                        <Check className="h-3 w-3" strokeWidth={2.7} />
+                                      )}
+                                    </span>
                                   </motion.button>
                                   <span
                                     className={cn(
@@ -2008,6 +2057,39 @@ export function GameDetailView({
                 />
               </div>
             )}
+
+            {/* 6. Opt-In Community Reviews & Scoped Drive Gift Action (Anime only, hidden in Local-First default) */}
+            {isAnime &&
+              communityEnabled &&
+              onPublishCommunityReview &&
+              onDeleteCommunityReview && (
+                <div className="border-t border-[var(--border-hairline)] pt-8">
+                  <Suspense fallback={null}>
+                    <AnimeCommunityReviewsSection
+                      animeKey={animeDriveKey}
+                      animeTitle={game.title}
+                      animeCoverUrl={game.coverUrl ?? ''}
+                      currentUserUid={currentCommunityUid}
+                      reviews={communityReviews}
+                      loading={communityLoading}
+                      isLiveCloud={communityIsLive}
+                      canGiftDrive={Boolean(effectiveDriveSource)}
+                      onPublishReview={onPublishCommunityReview}
+                      onDeleteReview={onDeleteCommunityReview}
+                      onOpenGiftDialog={
+                        onOpenGiftAnime
+                          ? () =>
+                              onOpenGiftAnime(
+                                animeDriveKey,
+                                game,
+                                effectiveDriveSource
+                              )
+                          : undefined
+                      }
+                    />
+                  </Suspense>
+                </div>
+              )}
           </div>
 
           {/* Right Quiet Sticky Tahoe Inspector Column: Status, Rating, Progress & Technical Info */}

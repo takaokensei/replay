@@ -51,6 +51,7 @@ export interface AudioContextLike {
   state: AudioContextState | string;
   destination: unknown;
   resume: () => Promise<void> | void;
+  suspend?: () => Promise<void> | void;
   createOscillator: () => OscillatorLike;
   createGain: () => GainNodeLike;
   createBiquadFilter: () => BiquadFilterLike;
@@ -63,6 +64,19 @@ export interface UiSoundPlayOptions {
 
 export const UI_SOUND_MIN_COOLDOWN_MS = 45;
 export const UI_SOUND_RAPID_WINDOW_MS = 115;
+export const UI_SOUND_TOUCH_TAP_SLOP_PX = 10;
+
+export function isTouchTapWithinSlop(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  maxSlopPx = UI_SOUND_TOUCH_TAP_SLOP_PX
+): boolean {
+  const dx = endX - startX;
+  const dy = endY - startY;
+  return Math.hypot(dx, dy) < maxSlopPx;
+}
 
 export function shouldPlayUiSound(
   enabled: boolean,
@@ -138,6 +152,11 @@ export function classifyInteractiveAudioTarget(
     return currentlyChecked ? 'toggleOff' : 'toggleOn';
   }
 
+  if (role === 'radio') {
+    const currentlyChecked = interactive.getAttribute?.('aria-checked') === 'true';
+    return currentlyChecked ? null : 'select';
+  }
+
   const ariaPressed = interactive.getAttribute?.('aria-pressed');
   if (ariaPressed === 'true') {
     return 'toggleOff';
@@ -161,6 +180,69 @@ export function classifyInteractiveAudioTarget(
   }
 
   return 'click';
+}
+
+export interface KeyboardAudioEventLike {
+  key: string;
+  repeat?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  target: AudioTargetLike | null | undefined;
+}
+
+/**
+ * Classifies a keyboard event into a tactile UI sound kind:
+ * - Expanded combobox inputs (Spotlight / Unified Search): Arrow/Home/End -> 'select', Enter -> 'confirm'
+ *   (regular typing and Spacebar remain strictly silent).
+ * - Focused interactive controls: Enter / Space -> classified target sound.
+ * - 10-foot TV / Gamepad focusable cards: Arrow keys -> 'select'.
+ */
+export function classifyKeyboardAudioEvent(
+  event: KeyboardAudioEventLike
+): UiSoundKind | null {
+  if (event.repeat) return null;
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+
+  const target = event.target;
+  if (!target || typeof target.closest !== 'function') return null;
+  if (target.closest('[data-no-ui-sound="true"]')) return null;
+
+  const role = target.getAttribute?.('role');
+  if (
+    role === 'combobox' &&
+    target.getAttribute?.('aria-expanded') === 'true' &&
+    Boolean(target.getAttribute?.('aria-activedescendant'))
+  ) {
+    if (
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      return 'select';
+    }
+    if (event.key === 'Enter') {
+      return 'confirm';
+    }
+    return null;
+  }
+
+  if (event.key === 'Enter' || event.key === ' ') {
+    return classifyInteractiveAudioTarget(target);
+  }
+
+  if (
+    (event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight') &&
+    target.closest('[data-tv-focusable="true"]')
+  ) {
+    return 'select';
+  }
+
+  return null;
 }
 
 interface ToneStage {
@@ -382,6 +464,24 @@ export function triggerAppleUiSound(
   if (!ctx) return false;
   lastPlayedTimestampMs = nowMs;
   return playAppleUiSound(ctx, kind, { gainScale });
+}
+
+/**
+ * Suspends the shared AudioContext when running so disabled sound settings
+ * or hidden tabs do not keep a hardware audio output stream alive.
+ */
+export function suspendSharedUiAudioContext(
+  ctx: AudioContextLike | null | undefined = sharedAudioContext
+): boolean {
+  if (!ctx || ctx.state !== 'running' || typeof ctx.suspend !== 'function') {
+    return false;
+  }
+  try {
+    void Promise.resolve(ctx.suspend()).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resetUiSoundRuntimeForTests(): void {

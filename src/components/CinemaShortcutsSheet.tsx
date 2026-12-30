@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Keyboard, X } from 'lucide-react';
 import { useI18n } from '@/src/hooks/useI18n';
+import { trapFocusKeydown } from '@/src/lib/focus-trap';
 import { APPLE_EASE } from '@/src/lib/motion';
 
 interface CinemaShortcutsSheetProps {
@@ -19,6 +21,16 @@ export function CinemaShortcutsSheet({
   const { locale, t } = useI18n();
   const isPt = locale === 'pt-BR';
   const isJa = locale === 'ja';
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
 
   const groups: Array<{
     title: string;
@@ -93,9 +105,16 @@ export function CinemaShortcutsSheet({
           className="absolute inset-0 z-40 flex items-center justify-center bg-black/55 p-4"
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={t.cinemaPlayer.shortcutsTitle}
+            onKeyDown={(e) => {
+              if (e.key === 'Tab') {
+                e.stopPropagation();
+                trapFocusKeydown(dialogRef.current, e);
+              }
+            }}
             initial={
               prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }
             }
@@ -115,16 +134,17 @@ export function CinemaShortcutsSheet({
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div className="flex items-center gap-2.5">
-                <Keyboard className="h-4.5 w-4.5 text-[#0A84FF]" strokeWidth={2} />
+                <Keyboard className="h-4.5 w-4.5 text-[#409CFF]" strokeWidth={2} />
                 <h3 className="text-[15.5px] font-semibold tracking-[-0.015em]">
                   {t.cinemaPlayer.shortcutsTitle}
                 </h3>
               </div>
               <button
+                ref={closeButtonRef}
                 type="button"
                 onClick={onClose}
                 aria-label={t.updater.close}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/12 hover:text-white cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 hover:bg-white/12 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -133,7 +153,7 @@ export function CinemaShortcutsSheet({
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-6">
               {groups.map((group) => (
                 <section key={group.title} className="space-y-2">
-                  <h4 className="px-2 text-[11px] font-semibold text-white/50">
+                  <h4 className="px-2 text-[11px] font-semibold text-white/68">
                     {group.title}
                   </h4>
                   <div className="space-y-1">
@@ -142,7 +162,7 @@ export function CinemaShortcutsSheet({
                         key={row.label}
                         className="flex items-center justify-between gap-3 rounded-lg px-2 py-1 text-[12.5px]"
                       >
-                        <span className="text-white/85 truncate">{row.label}</span>
+                        <span className="text-white/88 truncate">{row.label}</span>
                         <span className="flex items-center gap-1 shrink-0">
                           {row.keys.map((key) => (
                             <kbd
@@ -160,7 +180,7 @@ export function CinemaShortcutsSheet({
               ))}
             </div>
 
-            <p className="mt-4 border-t border-white/10 pt-3 text-center text-[12px] text-white/55">
+            <p className="mt-4 border-t border-white/10 pt-3 text-center text-[12px] text-white/68">
               {t.cinemaPlayer.shortcutsHintHoldSpeed}
             </p>
           </motion.div>

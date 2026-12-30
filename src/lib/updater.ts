@@ -129,3 +129,30 @@ export function mapUpdaterErrorToPt(error: unknown): string {
   }
   return 'Não foi possível verificar atualizações agora.';
 }
+
+export type UpdaterStatus =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'error';
+
+export type UpdaterAction = 'check' | 'install';
+
+/**
+ * Prevents overlapping updater checks or duplicate binary downloads across
+ * rapid clicks and startup background checks.
+ */
+export function canStartUpdaterAction(
+  status: UpdaterStatus,
+  action: UpdaterAction,
+  hasPendingUpdate = false
+): boolean {
+  if (action === 'check') {
+    return status !== 'checking' && status !== 'downloading' && status !== 'ready';
+  }
+  return hasPendingUpdate && (status === 'available' || status === 'error');
+}
+

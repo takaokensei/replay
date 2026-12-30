@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canStartUpdaterAction,
   compareSemver,
   computeDownloadPercent,
   formatBytesPt,
@@ -58,3 +59,21 @@ test('mapUpdaterErrorToPt maps common updater setup and network errors clearly',
     /conexão/i
   );
 });
+
+test('canStartUpdaterAction prevents overlapping checks and duplicate installs', () => {
+  assert.equal(canStartUpdaterAction('idle', 'check', false), true);
+  assert.equal(canStartUpdaterAction('up-to-date', 'check', false), true);
+  assert.equal(canStartUpdaterAction('error', 'check', false), true);
+  assert.equal(canStartUpdaterAction('available', 'check', true), true);
+  assert.equal(canStartUpdaterAction('checking', 'check', false), false);
+  assert.equal(canStartUpdaterAction('downloading', 'check', true), false);
+  assert.equal(canStartUpdaterAction('ready', 'check', true), false);
+
+  assert.equal(canStartUpdaterAction('available', 'install', true), true);
+  assert.equal(canStartUpdaterAction('error', 'install', true), true);
+  assert.equal(canStartUpdaterAction('available', 'install', false), false);
+  assert.equal(canStartUpdaterAction('downloading', 'install', true), false);
+  assert.equal(canStartUpdaterAction('ready', 'install', true), false);
+  assert.equal(canStartUpdaterAction('checking', 'install', true), false);
+});
+

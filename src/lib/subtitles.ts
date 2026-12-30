@@ -17,6 +17,8 @@ export interface SubtitleCue {
   isSign?: boolean;
   /** Source ASS style name if present */
   styleName?: string;
+  /** Source ASS Name/Actor speaker identifier when explicitly tagged by the subtitle track */
+  speaker?: string;
 }
 
 export const MAX_SUBTITLE_FILE_BYTES = 4 * 1024 * 1024;
@@ -62,8 +64,53 @@ const SIGN_STYLE_NAME_PATTERN =
 const DIALOGUE_STYLE_NAME_PATTERN =
   /(?:^|[\s_\-/])(default|main|dialogue|dialog|italic|italics|overlap|flashback|thought|thoughts|narration|narrator|voice|whisper|internal|phone|speech|subs?)(?:$|[\s_\-/0-9])/i;
 
-const RAW_ASS_DRAWING_PATH_PATTERN =
-  /^m\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?(?:\s+[lbspc]\s+[-\d.\s]+)+$/i;
+const ASS_DRAWING_NUMBER_TOKEN = /^-?\d+(?:\.\d+)?$/;
+const ASS_DRAWING_COMMAND_TOKEN = /^[lbspcm]$/i;
+
+/**
+ * Linear-time O(n) detector for raw ASS/SSA vector drawing commands
+ * (e.g. `m 0 0 l 100 0 100 100`). Avoids nested-quantifier regex backtracking
+ * on untrusted external subtitle files.
+ */
+export function isRawAssDrawingPath(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length < 9) return false;
+  const firstChar = trimmed.charCodeAt(0);
+  if (firstChar !== 109 && firstChar !== 77) return false; // 'm' or 'M'
+  const secondChar = trimmed.charCodeAt(1);
+  if (secondChar !== 32 && secondChar !== 9) return false; // space or tab
+
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length < 5) return false;
+  if (tokens[0].toLowerCase() !== 'm') return false;
+  if (
+    !ASS_DRAWING_NUMBER_TOKEN.test(tokens[1]) ||
+    !ASS_DRAWING_NUMBER_TOKEN.test(tokens[2])
+  ) {
+    return false;
+  }
+
+  let sawDrawCommand = false;
+  let expectingCoordinate = false;
+
+  for (let i = 3; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (ASS_DRAWING_NUMBER_TOKEN.test(token)) {
+      expectingCoordinate = false;
+      continue;
+    }
+    if (ASS_DRAWING_COMMAND_TOKEN.test(token)) {
+      if (expectingCoordinate) return false;
+      const lower = token.toLowerCase();
+      if (lower !== 'm') sawDrawCommand = true;
+      expectingCoordinate = lower !== 'c';
+      continue;
+    }
+    return false;
+  }
+
+  return sawDrawCommand && !expectingCoordinate;
+}
 
 interface ParsedAssStyle {
   fontName: string;
@@ -108,6 +155,64 @@ function isSymbolOrIconFont(fontName: string | undefined): boolean {
   const cleaned = fontName.replace(/^@/, '').trim();
   if (!cleaned) return false;
   return SYMBOL_FONT_PATTERN.test(cleaned);
+}
+
+const NON_SPEAKER_ASS_NAMES = new Set([
+  'default',
+  'main',
+  'dialogue',
+  'dialog',
+  'sign',
+  'signs',
+  'top',
+  'bottom',
+  'op',
+  'ed',
+  'opening',
+  'ending',
+  'lyric',
+  'lyrics',
+  'karaoke',
+  'romaji',
+  'kanji',
+  'note',
+  'notes',
+  'tl',
+  't/n',
+  'staff',
+  'credit',
+  'credits',
+  'title',
+  'typeset',
+  'ts',
+  'sfx',
+  'bgm',
+  'unknown',
+  'none',
+  'n/a',
+  'ntp',
+  'italics',
+  'italic',
+  'overlap',
+  'flashback',
+]);
+
+/**
+ * Extracts a clean character/speaker name from an ASS `Name` / `Actor` column,
+ * discarding empty placeholders, pure numbers, and generic typesetting tags.
+ */
+export function sanitizeAssSpeakerName(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(/\{[^}]*\}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 48) return undefined;
+  if (/^[\d\W_]+$/.test(cleaned)) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (NON_SPEAKER_ASS_NAMES.has(lower)) return undefined;
+  if (SIGN_STYLE_NAME_PATTERN.test(cleaned)) return undefined;
+  return cleaned;
 }
 
 function isSignStyleName(styleName: string | undefined): boolean {
@@ -206,16 +311,18 @@ interface RawParsedAssEvent {
   rawPosY: number | null;
   isSign: boolean;
   styleName?: string;
+  speaker?: string;
 }
 
 /**
  * Parses SubStation Alpha (.ass / .ssa) subtitle files by extracting `Dialogue:` events,
  * preserving `[Script Info]` `PlayResX`/`PlayResY`, `[V4+ Styles]` alignment/fonts,
- * inline `\pos(x,y)` / `\move(...)` / `\an1..9` coordinates, and filtering out vector
- * drawings (`\p1`), invisible mask layers, symbol fonts, and stray single-glyph sign boxes.
+ * `[Events]` `Name`/`Actor` speaker tags, inline `\pos(x,y)` / `\move(...)` / `\an1..9`
+ * coordinates, and filtering out vector drawings (`\p1`), invisible mask layers,
+ * symbol fonts, and stray single-glyph sign boxes.
  */
 export function parseAssToCues(rawContent: string): SubtitleCue[] {
-  const normalized = rawContent
+  const normalized = clampSubtitleText(rawContent)
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n');
@@ -237,6 +344,7 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
   let startIdx = 1;
   let endIdx = 2;
   let eventStyleIdx = 3;
+  let eventNameIdx = 4;
   let textIdx = 9;
 
   const rawEvents: RawParsedAssEvent[] = [];
@@ -327,10 +435,12 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
       const s = fields.indexOf('start');
       const e = fields.indexOf('end');
       const st = fields.indexOf('style');
+      const nm = fields.indexOf('name') >= 0 ? fields.indexOf('name') : fields.indexOf('actor');
       const t = fields.indexOf('text');
       if (s >= 0) startIdx = s;
       if (e >= 0) endIdx = e;
       if (st >= 0) eventStyleIdx = st;
+      if (nm >= 0) eventNameIdx = nm;
       if (t >= 0) textIdx = t;
       continue;
     }
@@ -360,6 +470,7 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
     }
 
     const rawStyleName = (parts[eventStyleIdx] ?? '').replace(/^\*/, '').trim();
+    const speaker = sanitizeAssSpeakerName(parts[eventNameIdx]);
     const styleDef = rawStyleName
       ? stylesByName.get(rawStyleName.toLowerCase())
       : undefined;
@@ -447,7 +558,7 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
     const textLines = rawText
       .split(/\\N|\\n/g)
       .map(sanitizeSubtitleLine)
-      .filter((l) => l.length > 0 && !RAW_ASS_DRAWING_PATH_PATTERN.test(l));
+      .filter((l) => l.length > 0 && !isRawAssDrawingPath(l));
 
     if (textLines.length === 0) continue;
 
@@ -473,6 +584,7 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
       rawPosY,
       isSign,
       styleName: rawStyleName || undefined,
+      speaker: !isSign ? speaker : undefined,
     });
     if (rawEvents.length >= MAX_SUBTITLE_CUES) {
       break;
@@ -516,6 +628,9 @@ export function parseAssToCues(rawContent: string): SubtitleCue[] {
     }
     if (ev.styleName) {
       cue.styleName = ev.styleName;
+    }
+    if (ev.speaker) {
+      cue.speaker = ev.speaker;
     }
     return cue;
   });
@@ -590,9 +705,62 @@ export function parseSubtitlesToCues(rawContent: string): SubtitleCue[] {
   return cues.sort((a, b) => a.startSeconds - b.startSeconds);
 }
 
+interface SubtitleCueLookupIndex {
+  length: number;
+  sorted: boolean;
+  maxEndPrefix: Float64Array;
+}
+
+const subtitleCueLookupCache = new WeakMap<
+  readonly SubtitleCue[],
+  SubtitleCueLookupIndex
+>();
+
+function getSubtitleCueLookupIndex(
+  cues: readonly SubtitleCue[]
+): SubtitleCueLookupIndex | null {
+  const cached = subtitleCueLookupCache.get(cues);
+  if (cached && cached.length === cues.length) {
+    return cached.sorted ? cached : null;
+  }
+
+  const len = cues.length;
+  const maxEndPrefix = new Float64Array(len);
+  let sorted = true;
+  let prevStart = -Infinity;
+  let runningMaxEnd = -Infinity;
+
+  for (let i = 0; i < len; i += 1) {
+    const cue = cues[i];
+    if (cue.startSeconds < prevStart) {
+      sorted = false;
+      break;
+    }
+    prevStart = cue.startSeconds;
+    if (cue.endSeconds > runningMaxEnd) {
+      runningMaxEnd = cue.endSeconds;
+    }
+    maxEndPrefix[i] = runningMaxEnd;
+  }
+
+  const entry: SubtitleCueLookupIndex = {
+    length: len,
+    sorted,
+    maxEndPrefix: sorted ? maxEndPrefix : new Float64Array(0),
+  };
+  subtitleCueLookupCache.set(cues, entry);
+  return sorted ? entry : null;
+}
+
 /**
  * Finds cues active at `currentTimeSeconds`, applying user sync `offsetSeconds`.
  * Positive offset delays subtitles; negative offset advances them earlier.
+ * Uses the standard ASS/WebVTT half-open interval `[startSeconds, endSeconds)` so
+ * back-to-back dialogue lines never linger or overlap on their exact boundary timestamp.
+ *
+ * Uses a WeakMap-cached prefix-max `endSeconds` index + O(log N) binary search for
+ * sorted cue lists (>16 cues) so 24–60Hz `requestVideoFrameCallback` loops remain O(log N + k)
+ * even deep into dense multi-thousand-cue ASS anime tracks.
  */
 export function findActiveSubtitleCues(
   cues: readonly SubtitleCue[],
@@ -606,15 +774,80 @@ export function findActiveSubtitleCues(
   const adjustedTime = currentTimeSeconds - safeOffset;
   if (adjustedTime < 0) return [];
 
+  if (cues.length > 16) {
+    const index = getSubtitleCueLookupIndex(cues);
+    if (index) {
+      let lo = 0;
+      let hi = cues.length - 1;
+      let rightmost = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (cues[mid].startSeconds <= adjustedTime) {
+          rightmost = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (rightmost < 0 || index.maxEndPrefix[rightmost] <= adjustedTime) {
+        return [];
+      }
+
+      const active: SubtitleCue[] = [];
+      const { maxEndPrefix } = index;
+      for (let i = rightmost; i >= 0; i -= 1) {
+        if (maxEndPrefix[i] <= adjustedTime) break;
+        const cue = cues[i];
+        if (adjustedTime < cue.endSeconds) {
+          active.push(cue);
+        }
+      }
+      if (active.length > 1) {
+        active.reverse();
+      }
+      return active;
+    }
+  }
+
   const active: SubtitleCue[] = [];
   for (let i = 0; i < cues.length; i += 1) {
     const cue = cues[i];
-    if (cue.startSeconds > adjustedTime) break;
-    if (adjustedTime >= cue.startSeconds && adjustedTime <= cue.endSeconds) {
+    if (cue.startSeconds > adjustedTime) {
+      // Only break early when sorted; unsorted callers still match every active cue
+      if (i === 0 || cue.startSeconds >= cues[i - 1].startSeconds) {
+        // Keep scanning only if an unsorted tail could exist; for small sorted arrays this breaks cleanly
+        let hasUnsortedLater = false;
+        for (let j = i + 1; j < cues.length; j += 1) {
+          if (cues[j].startSeconds < cues[j - 1].startSeconds) {
+            hasUnsortedLater = true;
+            break;
+          }
+        }
+        if (!hasUnsortedLater) break;
+      }
+      continue;
+    }
+    if (adjustedTime >= cue.startSeconds && adjustedTime < cue.endSeconds) {
       active.push(cue);
     }
   }
   return active;
+}
+
+/**
+ * Computes a compact deterministic signature for an active cue list (IDs + displayed lines)
+ * so frame-accurate subtitle loops only commit React state updates when visible text
+ * actually enters, exits, or changes translation.
+ */
+export function getSubtitleCueListSignature(cues: readonly SubtitleCue[]): string {
+  if (cues.length === 0) return '';
+  let sig = '';
+  for (let i = 0; i < cues.length; i += 1) {
+    const cue = cues[i];
+    if (i > 0) sig += '\u001e';
+    sig += `${cue.id}\u001f${cue.lines.join('\n')}`;
+  }
+  return sig;
 }
 
 export function normalizeSubtitleCueText(lines: readonly string[]): string {
@@ -644,22 +877,64 @@ function hasSameSpatialBucket(a: SubtitleCue, b: SubtitleCue): boolean {
 }
 
 /**
+ * Slices a progressively streamed subtitle buffer to the last complete line (for ASS/SSA)
+ * or complete cue block boundary (for WebVTT/SRT), preventing partial trailing lines split
+ * across TCP chunks from generating truncated ghost cues with colliding IDs.
+ */
+export function sliceCompleteSubtitleChunk(buffer: string): string {
+  if (!buffer) return '';
+  if (/^\[Script Info\]/im.test(buffer) || /^Dialogue:\s*\d+,/im.test(buffer)) {
+    const lastNewline = buffer.lastIndexOf('\n');
+    return lastNewline >= 0 ? buffer.slice(0, lastNewline + 1) : '';
+  }
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const lastBlockBreak = normalized.lastIndexOf('\n\n');
+  return lastBlockBreak >= 0 ? normalized.slice(0, lastBlockBreak + 2) : '';
+}
+
+function ensureUniqueCueIds(cues: SubtitleCue[]): SubtitleCue[] {
+  const usedIds = new Set<string>();
+  let mutated = false;
+  const result = cues.map((cue) => {
+    if (!usedIds.has(cue.id)) {
+      usedIds.add(cue.id);
+      return cue;
+    }
+    mutated = true;
+    let suffix = 2;
+    let candidate = `${cue.id}#${suffix}`;
+    while (usedIds.has(candidate)) {
+      suffix += 1;
+      candidate = `${cue.id}#${suffix}`;
+    }
+    usedIds.add(candidate);
+    return { ...cue, id: candidate };
+  });
+  return mutated ? result : cues;
+}
+
+/**
  * Merges two SubtitleCue lists (e.g. an instant playhead-window extraction and a
  * full-episode backfill) into a single chronologically sorted list, deduplicating
- * cues that have identical normalized text, timing (<=80ms), and spatial bucket.
+ * cues that have identical normalized text, timing (<=80ms), and spatial bucket,
+ * while guaranteeing strictly unique `cue.id` values across the returned list.
  */
 export function mergeSubtitleCueLists(
   existing: readonly SubtitleCue[],
   incoming: readonly SubtitleCue[]
 ): SubtitleCue[] {
   if (existing.length === 0) {
-    return [...incoming].sort(
-      (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+    return ensureUniqueCueIds(
+      [...incoming].sort(
+        (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+      )
     );
   }
   if (incoming.length === 0) {
-    return [...existing].sort(
-      (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+    return ensureUniqueCueIds(
+      [...existing].sort(
+        (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+      )
     );
   }
 
@@ -682,10 +957,12 @@ export function mergeSubtitleCueLists(
     if (matchIdx >= 0) {
       if (preferReplace) {
         const previous = bucket[matchIdx];
+        const mergedCue =
+          !cue.speaker && previous.speaker ? { ...cue, speaker: previous.speaker } : cue;
         const mergedIdx = merged.indexOf(previous);
-        bucket[matchIdx] = cue;
+        bucket[matchIdx] = mergedCue;
         if (mergedIdx >= 0) {
-          merged[mergedIdx] = cue;
+          merged[mergedIdx] = mergedCue;
         }
       }
       return;
@@ -704,7 +981,7 @@ export function mergeSubtitleCueLists(
   merged.sort(
     (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
   );
-  return merged;
+  return ensureUniqueCueIds(merged);
 }
 
 export interface PositionedSubtitleRenderItem {

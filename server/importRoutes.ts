@@ -17,6 +17,10 @@ import {
   parseSteamProfileIdentifier,
   USERNAME_PATTERN,
 } from './serverUtils.ts';
+import { readResponseTextWithLimit } from './apiSecurity.ts';
+
+const MAX_MAL_PROFILE_HTML_BYTES = 3 * 1024 * 1024;
+const MAX_STEAM_PROFILE_HTML_BYTES = 5 * 1024 * 1024;
 
 type MalFavoritesPayload = {
   anime: Array<{ malId: number; title: string; imageUrl: string | null }>;
@@ -98,10 +102,15 @@ async function fetchMalUserFavorites(username: string): Promise<MalFavoritesPayl
         signal: AbortSignal.timeout(7000),
       });
       if (profileRes.status === 200) {
-        const html = await profileRes.text();
-        const parsed = parseMalFavoritesHtml(html, isSafeCoverUrl);
-        if (parsed.anime.length > 0 || parsed.characters.length > 0) {
-          return parsed;
+        const html = await readResponseTextWithLimit(
+          profileRes,
+          MAX_MAL_PROFILE_HTML_BYTES
+        );
+        if (html) {
+          const parsed = parseMalFavoritesHtml(html, isSafeCoverUrl);
+          if (parsed.anime.length > 0 || parsed.characters.length > 0) {
+            return parsed;
+          }
         }
       }
     } catch {
@@ -193,7 +202,8 @@ async function fetchMalUserFavorites(username: string): Promise<MalFavoritesPayl
 export function registerImportRoutes(app: express.Express): void {
   app.post('/api/import/anilist', async (req, res) => {
     try {
-      const username = String(req.body?.username ?? '').trim();
+      const username =
+        typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       if (!USERNAME_PATTERN.test(username)) {
         res.status(400).json({
           error:
@@ -413,7 +423,8 @@ export function registerImportRoutes(app: express.Express): void {
 
   app.post('/api/mal/favorites', async (req, res) => {
     try {
-      const username = String(req.body?.username ?? '').trim();
+      const username =
+        typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       if (!USERNAME_PATTERN.test(username)) {
         res.status(400).json({
           error:
@@ -438,7 +449,8 @@ export function registerImportRoutes(app: express.Express): void {
 
   app.post('/api/import/mal', async (req, res) => {
     try {
-      const username = String(req.body?.username ?? '').trim();
+      const username =
+        typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       if (!USERNAME_PATTERN.test(username)) {
         res.status(400).json({
           error:
@@ -630,9 +642,9 @@ export function registerImportRoutes(app: express.Express): void {
 
   app.post('/api/import/steam', async (req, res) => {
     try {
-      const identifier = parseSteamProfileIdentifier(
-        String(req.body?.profile ?? '')
-      );
+      const rawProfile =
+        typeof req.body?.profile === 'string' ? req.body.profile : '';
+      const identifier = parseSteamProfileIdentifier(rawProfile);
       if (!identifier) {
         res.status(400).json({
           error:
@@ -732,8 +744,11 @@ export function registerImportRoutes(app: express.Express): void {
         });
 
         if (pageRes.ok) {
-          const html = await pageRes.text();
-          const configMatch = html.match(/data-profile-gameslist="([^"]+)"/);
+          const html = await readResponseTextWithLimit(
+            pageRes,
+            MAX_STEAM_PROFILE_HTML_BYTES
+          );
+          const configMatch = html ? html.match(/data-profile-gameslist="([^"]+)"/) : null;
           if (configMatch) {
             const decoded = configMatch[1]
               .replace(/&quot;/g, '"')

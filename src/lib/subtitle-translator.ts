@@ -1,3 +1,4 @@
+import type { AnimeDetailsPayload } from './games-logic.ts';
 import type { AppLocale } from './i18n.ts';
 import { resolveSubtitleMatchTokens } from './onboarding.ts';
 import type { SubtitleCue } from './subtitles.ts';
@@ -9,7 +10,22 @@ export type SubtitleTranslationEngine =
   | 'neural-free'
   | 'mymemory-free'
   | 'gemini-ai'
+  | 'gemini-audio'
   | 'cache';
+
+export type SubtitleSpeakerGender = 'female' | 'male' | 'unknown';
+
+export interface SubtitleCastMember {
+  name: string;
+  gender?: SubtitleSpeakerGender;
+  role?: 'main' | 'supporting';
+  aliases?: string[];
+}
+
+export interface SubtitleStoryContext {
+  synopsis?: string;
+  cast?: SubtitleCastMember[];
+}
 
 export interface SubtitleTrackLike {
   id: string;
@@ -22,6 +38,10 @@ export interface SubtitleTranslationBatchItem {
   text: string;
   startSeconds?: number;
   endSeconds?: number;
+  /** Optional explicit speaker name from ASS Name/Actor column */
+  speaker?: string;
+  /** Optional speaker gender resolved from anime cast roster */
+  speakerGender?: SubtitleSpeakerGender;
 }
 
 export interface SubtitleTranslationBatchPlan {
@@ -72,10 +92,11 @@ export interface DiscourseCueCluster {
   weights: number[];
 }
 
-const CACHE_PREFIX = 'replay:sub-translate:v4:';
-const CACHE_INDEX_KEY = 'replay:sub-translate:v4:index';
+const CACHE_PREFIX = 'replay:sub-translate:v7:';
+const CACHE_INDEX_KEY = 'replay:sub-translate:v7:index';
 const MAX_CACHED_TRACKS = 24;
 const CONTEXT_KEY_SEPARATOR = ' ⟪ctx⟫ ';
+const SPEAKER_KEY_SEPARATOR = ' ⟪spk⟫ ';
 
 // Common capitalized English words / discourse starters / titles that should NEVER be
 // locked as anime character proper nouns during statistical mid-sentence entity extraction.
@@ -213,16 +234,39 @@ export function normalizeCueTextForDedup(text: string): string {
     .join('\n');
 }
 
+const GENDER_SENSITIVE_FIRST_PERSON_RE =
+  /\b(?:thank\s+you(?:\s+(?:so|very)\s+much)?|thanks(?:\s+a\s+lot)?|much\s+obliged|(?:i['’]?m|i\s+am|i\s+was|i\s+feel|i\s+felt|i\s+got|i['’]?ve\s+been)\s+(?:so\s+|really\s+|very\s+|too\s+|pretty\s+|quite\s+|a\s+bit\s+|a\s+little\s+|just\s+|finally\s+)?(?:sorry|tired|exhausted|sleepy|ready|prepared|sure|certain|glad|happy|excited|relieved|worried|scared|afraid|nervous|embarrassed|ashamed|confused|lost|alone|lonely|bored|angry|mad|upset|hurt|fine|okay|ok|alright|good|grateful|thankful|honored|proud|satisfied|convinced|disappointed|surprised|shocked|amazed|impressed|curious|interested|busy|free|done|finished|hungry|full|drunk|sick|dizzy|alive|dead|awake|asleep|late|early|back|home|safe|stuck|trapped|caught|used\s+to|obsessed|addicted|pregnant|single|married|engaged|serious|honest|wrong|right|crazy|stupid|dumb|foolish|weak|strong|lucky|unlucky|shy|jealous|envious|welcome|obliged)|nice\s+to\s+meet\s+you|glad\s+to\s+meet\s+you|welcome\s+back)\b/i;
+
+const GENDER_SENSITIVE_SECOND_PERSON_RE =
+  /\b(?:(?:you['’]?re|you\s+are|you\s+were|are\s+you|were\s+you|you\s+look|you\s+seem|you\s+sound|you\s+got|you\s+became|you\s+stayed)\s+(?:so\s+|really\s+|very\s+|too\s+|pretty\s+|quite\s+|a\s+bit\s+|a\s+little\s+|just\s+|still\s+|always\s+|never\s+|not\s+)?(?:sorry|tired|exhausted|sleepy|ready|prepared|sure|certain|glad|happy|excited|relieved|worried|scared|afraid|nervous|embarrassed|ashamed|confused|lost|alone|lonely|bored|angry|mad|upset|hurt|injured|wounded|fine|okay|ok|alright|good|grateful|thankful|honored|proud|satisfied|convinced|disappointed|surprised|shocked|amazed|impressed|curious|interested|busy|free|done|finished|hungry|full|drunk|sick|dizzy|alive|dead|awake|asleep|late|early|safe|stuck|trapped|caught|used\s+to|obsessed|addicted|single|married|engaged|serious|honest|wrong|right|crazy|stupid|dumb|foolish|weak|strong|lucky|unlucky|shy|jealous|envious|quiet|cute|pretty|annoying|weird|strange|welcome|deceived|fooled|tricked))\b/i;
+
 /**
- * Identifies short, elliptical, or discourse-dependent lines (e.g. "Get along?",
- * "Really?", "Wait...", "Him?", "Right?", "Normal?") whose natural translation
- * depends strongly on the preceding/following dialogue lines.
+ * Returns true when a cue contains 1st-person or 2nd-person expressions whose translation
+ * into grammatically gendered languages (like PT-BR: "Obrigado/a", "cansado/a", "você está perdido/a")
+ * depends on who is speaking or who is being addressed.
+ */
+export function isGenderSensitiveSubtitleCue(text: string): boolean {
+  const norm = normalizeCueTextForDedup(text);
+  if (!norm || isNonTranslatableCueText(norm)) return false;
+  return (
+    GENDER_SENSITIVE_FIRST_PERSON_RE.test(norm) ||
+    GENDER_SENSITIVE_SECOND_PERSON_RE.test(norm)
+  );
+}
+
+/**
+ * Identifies short, elliptical, discourse-dependent, or speaker-gender-sensitive lines
+ * (e.g. "Get along?", "Thank you.", "I'm so tired.") whose natural translation depends
+ * strongly on the active speaker and surrounding dialogue turns.
  * Such cues should NOT be collapsed across distant scenes or served from a
  * context-free global translation memory.
  */
 export function isContextSensitiveSubtitleCue(text: string): boolean {
   const norm = normalizeCueTextForDedup(text);
   if (!norm || isNonTranslatableCueText(norm)) return false;
+  if (isGenderSensitiveSubtitleCue(norm)) {
+    return true;
+  }
   // Multi-speaker lines or longer self-contained sentences carry their own context
   if (norm.includes('\n')) return false;
   const words = norm
@@ -239,6 +283,219 @@ export function isContextSensitiveSubtitleCue(text: string): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * Normalizes AniList/MAL character gender strings into canonical speaker gender.
+ */
+export function normalizeCastGender(raw: string | null | undefined): SubtitleSpeakerGender {
+  if (!raw) return 'unknown';
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'female' || lower === 'f' || lower === 'woman' || lower === 'girl') {
+    return 'female';
+  }
+  if (lower === 'male' || lower === 'm' || lower === 'man' || lower === 'boy') {
+    return 'male';
+  }
+  return 'unknown';
+}
+
+function normalizeCharacterLookupToken(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Builds a compact story & cast dossier (synopsis + top characters with normalized
+ * gender and name aliases) from cached MAL/AniList anime details so Gemini can
+ * disambiguate polysemous idioms ("taken in", "master") and preserve speaker gender.
+ */
+export function buildSubtitleStoryContextFromDetails(
+  details: Pick<AnimeDetailsPayload, 'summary' | 'characters'> | null | undefined
+): SubtitleStoryContext | null {
+  if (!details) return null;
+
+  const rawSummary = typeof details.summary === 'string' ? details.summary : '';
+  const cleanSynopsis = rawSummary
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\[Written by MAL Rewrite\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 560);
+
+  const rawChars = Array.isArray(details.characters) ? details.characters : [];
+  const sortedChars = [...rawChars].sort((a, b) => {
+    const roleDiff = (a.role === 'MAIN' ? 0 : 1) - (b.role === 'MAIN' ? 0 : 1);
+    if (roleDiff !== 0) return roleDiff;
+    return (b.favourites ?? 0) - (a.favourites ?? 0);
+  });
+
+  const cast: SubtitleCastMember[] = [];
+  const seenNames = new Set<string>();
+  for (const ch of sortedChars) {
+    if (cast.length >= 14) break;
+    const name = typeof ch.name === 'string' ? ch.name.trim().slice(0, 64) : '';
+    if (!name) continue;
+    const key = normalizeCharacterLookupToken(name);
+    if (!key || seenNames.has(key)) continue;
+    seenNames.add(key);
+
+    const aliasSet = new Set<string>();
+    for (const alt of ch.alternativeNames ?? []) {
+      const cleanAlt = typeof alt === 'string' ? alt.trim().slice(0, 40) : '';
+      if (cleanAlt && cleanAlt.length >= 2 && cleanAlt !== name) {
+        aliasSet.add(cleanAlt);
+      }
+    }
+    const nameParts = name.split(/\s+/).filter((p) => p.length >= 3);
+    if (nameParts.length >= 2) {
+      for (const part of nameParts) {
+        if (!GLOSSARY_STOPWORDS.has(part.toLowerCase())) {
+          aliasSet.add(part);
+        }
+      }
+    }
+
+    const gender = normalizeCastGender(ch.gender);
+    cast.push({
+      name,
+      ...(gender !== 'unknown' ? { gender } : {}),
+      role: ch.role === 'MAIN' ? 'main' : 'supporting',
+      ...(aliasSet.size > 0 ? { aliases: Array.from(aliasSet).slice(0, 4) } : {}),
+    });
+  }
+
+  if (!cleanSynopsis && cast.length === 0) return null;
+  return {
+    ...(cleanSynopsis ? { synopsis: cleanSynopsis } : {}),
+    ...(cast.length > 0 ? { cast } : {}),
+  };
+}
+
+/**
+ * Matches an ASS speaker tag (e.g. "Hitagi", "Senjougahara", "Michiru") against
+ * the anime cast roster to resolve known character gender cleanly.
+ */
+export function resolveSpeakerGenderFromCast(
+  speaker: string | undefined,
+  cast?: readonly SubtitleCastMember[]
+): SubtitleSpeakerGender {
+  if (!speaker || !cast || cast.length === 0) return 'unknown';
+  const needle = normalizeCharacterLookupToken(speaker);
+  if (!needle) return 'unknown';
+
+  // Exact full-name or alias match first
+  for (const member of cast) {
+    if (!member.gender || member.gender === 'unknown') continue;
+    if (normalizeCharacterLookupToken(member.name) === needle) {
+      return member.gender;
+    }
+    if (member.aliases?.some((a) => normalizeCharacterLookupToken(a) === needle)) {
+      return member.gender;
+    }
+  }
+
+  // Unique token match (e.g. ASS Name="Senjougahara" -> "Hitagi Senjougahara")
+  if (needle.length >= 3) {
+    const matchedGenders = new Set<SubtitleSpeakerGender>();
+    for (const member of cast) {
+      if (!member.gender || member.gender === 'unknown') continue;
+      const tokens = normalizeCharacterLookupToken(member.name).split(' ');
+      if (tokens.includes(needle)) {
+        matchedGenders.add(member.gender);
+      }
+    }
+    if (matchedGenders.size === 1) {
+      return Array.from(matchedGenders)[0];
+    }
+  }
+
+  return 'unknown';
+}
+
+/**
+ * Extracts canonical character names and surnames from the cast roster so the
+ * translation glossary locks them consistently across both Free NMT and Gemini.
+ */
+export function extractCastGlossaryNames(cast?: readonly SubtitleCastMember[]): string[] {
+  if (!cast || cast.length === 0) return [];
+  const names = new Set<string>();
+  for (const member of cast.slice(0, 14)) {
+    const clean = member.name.trim();
+    if (clean.length >= 3) names.add(clean);
+    for (const part of clean.split(/\s+/)) {
+      if (
+        part.length >= 4 &&
+        /^[A-Z][a-zA-Z']+$/.test(part) &&
+        !GLOSSARY_STOPWORDS.has(part.toLowerCase())
+      ) {
+        names.add(part);
+      }
+    }
+  }
+  return Array.from(names).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Computes a tight bounded audio clip window `[startSeconds, durationSeconds]`
+ * covering a batch of timed subtitle cues for Stage 3 multimodal Japanese audio
+ * translation. Returns `null` when timestamps are absent or overly fragmented.
+ */
+export function computeBatchAudioWindow(
+  items: readonly SubtitleTranslationBatchItem[],
+  options?: {
+    maxSpanSeconds?: number;
+    minDurationSeconds?: number;
+    padBeforeSeconds?: number;
+    padAfterSeconds?: number;
+  }
+): { startSeconds: number; durationSeconds: number } | null {
+  const maxSpan = Math.max(6, Math.min(34, options?.maxSpanSeconds ?? 30));
+  const minDur = Math.max(3, Math.min(maxSpan, options?.minDurationSeconds ?? 4));
+  const padBefore = Math.max(0, Math.min(2, options?.padBeforeSeconds ?? 0.6));
+  const padAfter = Math.max(0, Math.min(2, options?.padAfterSeconds ?? 0.6));
+
+  const timed = items.filter(
+    (it): it is SubtitleTranslationBatchItem & { startSeconds: number; endSeconds: number } =>
+      typeof it.startSeconds === 'number' &&
+      Number.isFinite(it.startSeconds) &&
+      it.startSeconds >= 0 &&
+      typeof it.endSeconds === 'number' &&
+      Number.isFinite(it.endSeconds) &&
+      it.endSeconds > it.startSeconds
+  );
+  if (timed.length === 0) return null;
+
+  const minStart = timed.reduce((acc, it) => Math.min(acc, it.startSeconds), Infinity);
+  const maxEnd = timed.reduce((acc, it) => Math.max(acc, it.endSeconds), 0);
+  if (!Number.isFinite(minStart) || maxEnd <= minStart) return null;
+
+  // If cues span too widely (e.g. scattered backfill across minutes), cap around the
+  // leading anchor window rather than pulling an oversized clip.
+  const paddedStart = Math.max(0, minStart - padBefore);
+  const rawSpan = maxEnd + padAfter - paddedStart;
+  if (rawSpan > maxSpan * 2.5) {
+    // Only use cues clustered near the batch anchor
+    const anchorEnd = timed
+      .filter((it) => it.startSeconds <= minStart + maxSpan - padAfter)
+      .reduce((acc, it) => Math.max(acc, it.endSeconds), minStart + minDur);
+    const boundedDur = Math.max(minDur, Math.min(maxSpan, anchorEnd + padAfter - paddedStart));
+    return {
+      startSeconds: Math.round(paddedStart * 10) / 10,
+      durationSeconds: Math.round(boundedDur * 10) / 10,
+    };
+  }
+
+  const durationSeconds = Math.max(minDur, Math.min(maxSpan, rawSpan));
+  return {
+    startSeconds: Math.round(paddedStart * 10) / 10,
+    durationSeconds: Math.round(durationSeconds * 10) / 10,
+  };
 }
 
 /**
@@ -261,9 +518,10 @@ export function getImmediatePreviousSourceText(
 
 /**
  * Builds a cache key for a cue inside an episode:
- * - Self-contained sentences use their normalized source text (maximum reuse).
- * - Context-sensitive short/elliptical lines include their immediate preceding
- *   source line so Scene A's "Get along?" never collides with Scene B's.
+ * - Self-contained sentences without speaker tags use their normalized source text.
+ * - Context-sensitive short/elliptical/gendered lines include their speaker tag (if any)
+ *   and immediate preceding source line so Scene A's "Thank you." / "Get along?" never
+ *   collides with Scene B's or another character's line.
  */
 export function buildContextualSourceCacheKey(
   cues: readonly SubtitleCue[],
@@ -273,9 +531,15 @@ export function buildContextualSourceCacheKey(
   if (!cue) return '';
   const norm = normalizeCueTextForDedup(getCuePlainText(cue));
   if (!norm) return '';
-  if (!isContextSensitiveSubtitleCue(norm)) return norm;
+  const speakerPrefix = cue.speaker
+    ? `${cue.speaker.trim().toLowerCase()}${SPEAKER_KEY_SEPARATOR}`
+    : '';
+  if (!isContextSensitiveSubtitleCue(norm)) {
+    return speakerPrefix ? `${speakerPrefix}${norm}` : norm;
+  }
   const prev = getImmediatePreviousSourceText(cues, index);
-  return prev ? `${prev}${CONTEXT_KEY_SEPARATOR}${norm}` : norm;
+  const body = prev ? `${prev}${CONTEXT_KEY_SEPARATOR}${norm}` : norm;
+  return speakerPrefix ? `${speakerPrefix}${body}` : body;
 }
 
 export function buildCueEquivalenceClasses(
@@ -554,6 +818,15 @@ export function clusterContinuationCues(
       const prevText = prev.text.trim();
       const nextText = next.text.trim();
 
+      // Never merge across two distinct explicitly tagged speakers
+      if (
+        prev.speaker &&
+        next.speaker &&
+        prev.speaker.trim().toLowerCase() !== next.speaker.trim().toLowerCase()
+      ) {
+        break;
+      }
+
       // Do not merge multi-speaker cues or lines with explicit internal breaks
       if (
         prevText.includes('\n') ||
@@ -564,11 +837,12 @@ export function clusterContinuationCues(
         break;
       }
 
-      // Stop merging if previous cue already completed a sentence
-      if (/[.!?…"”」』:]$/.test(prevText)) break;
+      // Stop merging only when previous cue actually ended a sentence (allow mid-sentence
+      // continuations ending in comma or comma-inside-quotes like `this "master,"`).
+      if (/[.!?…:]["”’'」』)\]]*$/.test(prevText)) break;
 
       // Keep merged clauses compact so NMT stays crisp
-      if (merged.length + 1 + nextText.length > 230) break;
+      if (merged.length + 1 + nextText.length > 260) break;
 
       group.push(next);
       merged = `${merged} ${nextText}`;
@@ -649,6 +923,192 @@ export function splitTranslatedClusterProportionally(
   return segments;
 }
 
+export interface LeadingStutterMatch {
+  /** Leading punctuation / dialogue marker before the stutter (e.g. `"`, `...`, `— `) */
+  leadingPunct: string;
+  /** Raw stutter onset prefix (e.g. `B`, `Th`, `W`) */
+  stutterOnset: string;
+  /** The remainder starting at the clean full word (e.g. `But then it says...`) */
+  cleanRemainder: string;
+  /** Whether the original stutter onset was capitalized */
+  isCapitalized: boolean;
+  /** Whether the original stutter onset + following word were ALL-CAPS */
+  isAllCaps: boolean;
+}
+
+const LEADING_STUTTER_RE =
+  /^((?:[-–—]\s+|["“«(\[]|\.{3}\s*|…\s*)*)([A-Za-zÀ-ÖØ-öø-ÿ]{1,2})-([A-Za-zÀ-ÖØ-öø-ÿ]{1,28}(?:['’][A-Za-zÀ-ÖØ-öø-ÿ]+)?)(.*)$/s;
+
+/**
+ * Detects genuine leading dialogue stutters such as "B-But", "W-What?!", "Th-That's",
+ * "I-I didn't", or `— S-Sorry...` while ignoring unrelated hyphenated compounds
+ * ("X-ray", "T-shirt", "co-op") by verifying the stutter onset matches the start of
+ * the immediately following word.
+ */
+export function extractLeadingStutter(text: string): LeadingStutterMatch | null {
+  if (!text) return null;
+  const trimmed = text.trim();
+  const m = trimmed.match(LEADING_STUTTER_RE);
+  if (!m) return null;
+
+  const leadingPunct = m[1] ?? '';
+  const onset = m[2] ?? '';
+  const word = m[3] ?? '';
+  const tail = m[4] ?? '';
+  if (!onset || !word) return null;
+
+  const onsetNorm = onset
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const wordNorm = word
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  // Require the stutter prefix to match the word's actual onset (e.g. "B" in "But", "Th" in "That", "I" in "I")
+  if (!wordNorm.startsWith(onsetNorm)) {
+    return null;
+  }
+  // Avoid false positives on two-letter words that look like abbreviations unless single-letter repeat ("I-I")
+  if (onset.length === 2 && word.length < 3) {
+    return null;
+  }
+
+  const isCapitalized = onset[0] === onset[0].toUpperCase() && onset[0] !== onset[0].toLowerCase();
+  const isAllCaps =
+    onset === onset.toUpperCase() &&
+    word.length >= 2 &&
+    word === word.toUpperCase() &&
+    word !== word.toLowerCase();
+
+  return {
+    leadingPunct,
+    stutterOnset: onset,
+    cleanRemainder: `${word}${tail}`,
+    isCapitalized,
+    isAllCaps,
+  };
+}
+
+/**
+ * Strips a leading English/Latin stutter before sending text to Neural MT so
+ * tokenizers translate the full word cleanly instead of leaking "B-Mas" or "W-O quê".
+ */
+export function stripLeadingStutterForMt(text: string): {
+  stripped: string;
+  stutter: LeadingStutterMatch | null;
+} {
+  const match = extractLeadingStutter(text);
+  if (!match) {
+    return { stripped: text, stutter: null };
+  }
+  return {
+    stripped: `${match.leadingPunct}${match.cleanRemainder}`,
+    stutter: match,
+  };
+}
+
+function extractLocalizedStutterPrefix(
+  word: string,
+  targetLang: SubtitleTargetLanguage
+): string | null {
+  if (!word) return null;
+  if (targetLang === 'ja') return null;
+
+  const letters = word.match(/^[A-Za-zÀ-ÖØ-öø-ÿ]+/);
+  if (!letters) return null;
+  const alpha = letters[0];
+  if (alpha.length === 0) return null;
+
+  // Preserve natural Portuguese / English onset digraphs ("Ch-Chega", "Nh-", "Lh-", "Qu-Quem", "Sh-She", "Th-That")
+  if (alpha.length >= 3) {
+    const two = alpha.slice(0, 2).toLowerCase();
+    const digraphs =
+      targetLang === 'pt-BR'
+        ? ['ch', 'nh', 'lh', 'qu', 'gu']
+        : ['ch', 'sh', 'th', 'wh', 'ph'];
+    if (digraphs.includes(two)) {
+      return alpha.slice(0, 2);
+    }
+  }
+  return alpha.slice(0, 1);
+}
+
+/**
+ * Reapplies a natural target-language phonetic stutter onto a translated line
+ * (e.g. `"Mas aí diz..."` -> `"M-Mas aí diz..."`, `"O quê?!"` -> `"O-O quê?!"`).
+ */
+export function reapplyLocalizedStutter(
+  translatedText: string,
+  stutter: LeadingStutterMatch | null,
+  targetLang: SubtitleTargetLanguage
+): string {
+  if (!stutter || !translatedText || targetLang === 'ja') return translatedText;
+  const trimmed = translatedText.trim();
+  if (!trimmed) return translatedText;
+
+  // If the translator already produced a valid matching stutter in target language, keep it
+  if (extractLeadingStutter(trimmed)) {
+    return trimmed;
+  }
+
+  const m = trimmed.match(/^((?:[-–—]\s+|["“«(\[]|\.{3}\s*|…\s*)*)([A-Za-zÀ-ÖØ-öø-ÿ][^\s]*)(.*)$/s);
+  if (!m) return trimmed;
+  const leadPunct = m[1] ?? '';
+  const firstWord = m[2] ?? '';
+  const rest = m[3] ?? '';
+
+  const onset = extractLocalizedStutterPrefix(firstWord, targetLang);
+  if (!onset) return trimmed;
+
+  const formattedOnset = stutter.isAllCaps
+    ? onset.toUpperCase()
+    : stutter.isCapitalized
+      ? onset[0].toUpperCase() + onset.slice(1).toLowerCase()
+      : onset.toLowerCase();
+
+  return `${leadPunct}${formattedOnset}-${firstWord}${rest}`;
+}
+
+/**
+ * Repairs leaked foreign stutter prefixes on translated lines when the source had
+ * a real stutter (e.g. EN `"B-But..."` -> PT `"B-Mas..."` is repaired to `"M-Mas..."`,
+ * EN `"W-What?!"` -> PT `"W-O quê?!"` is repaired to `"O-O quê?!"`).
+ */
+export function repairMismatchedStutterInTranslation(
+  sourceText: string,
+  translatedText: string,
+  targetLang: SubtitleTargetLanguage
+): string {
+  if (!sourceText || !translatedText || targetLang === 'ja') return translatedText;
+  const srcStutter = extractLeadingStutter(sourceText);
+  if (!srcStutter) return translatedText;
+
+  const trimmedDst = translatedText.trim();
+  // Already has a valid matching target-language stutter (e.g. "M-Mas")
+  if (extractLeadingStutter(trimmedDst)) {
+    return trimmedDst;
+  }
+
+  // Detect leaked foreign stutter prefix like "B-Mas" or "Th-Isso" where prefix matches source stutter
+  const dstForeign = trimmedDst.match(
+    /^((?:[-–—]\s+|["“«(\[]|\.{3}\s*|…\s*)*)([A-Za-zÀ-ÖØ-öø-ÿ]{1,2})-\s*([A-Za-zÀ-ÖØ-öø-ÿ][^\s]*)(.*)$/s
+  );
+  if (dstForeign) {
+    const leadPunct = dstForeign[1] ?? '';
+    const leakedOnset = (dstForeign[2] ?? '').toLowerCase();
+    const firstWord = dstForeign[3] ?? '';
+    const rest = dstForeign[4] ?? '';
+    const srcOnsetLower = srcStutter.stutterOnset.toLowerCase();
+    if (leakedOnset === srcOnsetLower || leakedOnset === srcOnsetLower[0]) {
+      return reapplyLocalizedStutter(`${leadPunct}${firstWord}${rest}`, srcStutter, targetLang);
+    }
+  }
+
+  return trimmedDst;
+}
+
 /**
  * Lightweight linguistic post-processor for natural subtitle typography & PT-BR anime phrasing.
  */
@@ -664,8 +1124,8 @@ export function polishAnimeSubtitleTranslation(
       line
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([,.;!?…])/g, '$1')
-        .replace(/([(\[«"“])\s+/g, '$1')
-        .replace(/\s+([)\]»"”])/g, '$1')
+        .replace(/([(\[«“])\s+/g, '$1')
+        .replace(/\s+([)\]»”])/g, '$1')
         .replace(/\.{4,}/g, '...')
         .replace(/\s*…\s*/g, '... ')
         .replace(/\.\.\.\s+([!?])/g, '...$1')
@@ -708,6 +1168,241 @@ export function preserveQuestionPunctuation(
   return dst;
 }
 
+const PT_BR_PERSON_ADJ_MASC_TO_FEM = new Map<string, string>([
+  ['cansado', 'cansada'],
+  ['pronto', 'pronta'],
+  ['surpreso', 'surpresa'],
+  ['ocupado', 'ocupada'],
+  ['preocupado', 'preocupada'],
+  ['aliviado', 'aliviada'],
+  ['atrasado', 'atrasada'],
+  ['perdido', 'perdida'],
+  ['confuso', 'confusa'],
+  ['assustado', 'assustada'],
+  ['exausto', 'exausta'],
+  ['satisfeito', 'satisfeita'],
+  ['convencido', 'convencida'],
+  ['desapontado', 'desapontada'],
+  ['envergonhado', 'envergonhada'],
+  ['salvo', 'salva'],
+  ['grato', 'grata'],
+  ['apaixonado', 'apaixonada'],
+  ['animado', 'animada'],
+  ['empolgado', 'empolgada'],
+  ['chateado', 'chateada'],
+  ['irritado', 'irritada'],
+  ['nervoso', 'nervosa'],
+  ['sozinho', 'sozinha'],
+  ['acordado', 'acordada'],
+  ['acostumado', 'acostumada'],
+  ['arrependido', 'arrependida'],
+  ['orgulhoso', 'orgulhosa'],
+  ['curioso', 'curiosa'],
+  ['ansioso', 'ansiosa'],
+  ['calmo', 'calma'],
+  ['seguro', 'segura'],
+  ['certo', 'certa'],
+  ['errado', 'errada'],
+  ['quieto', 'quieta'],
+  ['calado', 'calada'],
+  ['chato', 'chata'],
+  ['lindo', 'linda'],
+  ['bonito', 'bonita'],
+  ['fofo', 'fofa'],
+  ['bobo', 'boba'],
+  ['tolo', 'tola'],
+  ['louco', 'louca'],
+  ['maluco', 'maluca'],
+  ['estranho', 'estranha'],
+  ['esquisito', 'esquisita'],
+  ['enganado', 'enganada'],
+  ['acolhido', 'acolhida'],
+  ['machucado', 'machucada'],
+  ['ferido', 'ferida'],
+  ['disposto', 'disposta'],
+  ['interessado', 'interessada'],
+  ['entediado', 'entediada'],
+  ['comovido', 'comovida'],
+  ['tocado', 'tocada'],
+  ['preso', 'presa'],
+  ['solto', 'solta'],
+  ['vivo', 'viva'],
+  ['morto', 'morta'],
+  ['bêbado', 'bêbada'],
+  ['tímido', 'tímida'],
+  ['ciumento', 'ciumenta'],
+  ['teimoso', 'teimosa'],
+  ['corajoso', 'corajosa'],
+  ['medroso', 'medrosa'],
+  ['mentiroso', 'mentirosa'],
+  ['honesto', 'honesta'],
+  ['sincero', 'sincera'],
+  ['sério', 'séria'],
+  ['obcecado', 'obcecada'],
+  ['viciado', 'viciada'],
+  ['casado', 'casada'],
+  ['solteiro', 'solteira'],
+  ['noivo', 'noiva'],
+  ['bem-vindo', 'bem-vinda'],
+]);
+
+const PT_BR_PERSON_ADJ_FEM_TO_MASC = new Map<string, string>(
+  Array.from(PT_BR_PERSON_ADJ_MASC_TO_FEM.entries()).map(([m, f]) => [f, m])
+);
+
+const PT_BR_FIRST_PERSON_PREDICATE_RE = new RegExp(
+  `\\b(estou|tô|estava|tava|fiquei|sou|fui|fico|andei|me\\s+sinto)(\\s+(?:ainda|já|não|muito|tão|bem|meio|realmente|completamente|totalmente|super|um\\s+pouco))?\\s+([A-Za-zÀ-ÖØ-öø-ÿ-]+)\\b`,
+  'gi'
+);
+
+const PT_BR_SECOND_PERSON_PREDICATE_RE = new RegExp(
+  `\\b((?:você|cê)(?:\\s+(?:ainda|já|não|realmente|mesmo|também|sempre|nunca))?\\s+(?:está|tá|estava|tava|parece|parecia|ficou|fica|é|era|foi|anda|andava|continua|continuava|esteve|seja|fique))(\\s+(?:ainda|muito|tão|bem|meio|realmente|completamente|totalmente|super|um\\s+pouco))?\\s+([A-Za-zÀ-ÖØ-öø-ÿ-]+)\\b`,
+  'gi'
+);
+
+function matchWordCasing(sourceWord: string, replacementLower: string): string {
+  if (sourceWord === sourceWord.toUpperCase() && sourceWord !== sourceWord.toLowerCase()) {
+    return replacementLower.toUpperCase();
+  }
+  if (sourceWord[0] === sourceWord[0].toUpperCase()) {
+    return `${replacementLower[0].toUpperCase()}${replacementLower.slice(1)}`;
+  }
+  return replacementLower;
+}
+
+/**
+ * Deterministic PT-BR 1st-person grammatical gender inflection guard when the speaker's
+ * gender is explicitly known (from ASS Name/Actor + AniList/MAL cast roster or audio-assisted LLM).
+ * Ensures unambiguous 1st-person phrases inflect accurately
+ * (e.g. Senjougahara saying "Obrigado." -> "Obrigada.", "Estou cansado." -> "Estou cansada.").
+ */
+export function applyKnownSpeakerGenderInflection(
+  translatedText: string,
+  speakerGender: SubtitleSpeakerGender | undefined,
+  targetLang: SubtitleTargetLanguage
+): string {
+  if (
+    !translatedText ||
+    targetLang !== 'pt-BR' ||
+    (speakerGender !== 'female' && speakerGender !== 'male')
+  ) {
+    return translatedText;
+  }
+
+  let out = translatedText;
+
+  if (speakerGender === 'female') {
+    out = out.replace(/\bobrigado\b/gi, (match, offset: number, full: string) => {
+      const before = full.slice(Math.max(0, offset - 20), offset);
+      if (/(?:\b(?:ele|disse|falou|dizer|falar|um|o|seu|meu|foi|é|está|estava|ficou)\s+)$/i.test(before)) {
+        return match;
+      }
+      return matchWordCasing(match, 'obrigada');
+    });
+
+    out = out.replace(
+      PT_BR_FIRST_PERSON_PREDICATE_RE,
+      (fullMatch, verb: string, adverb: string | undefined, adj: string) => {
+        // Guard "eu estava" vs "ele/ela estava" so 3rd-person "ele estava perdido" isn't touched
+        if (/^(?:estava|tava)$/i.test(verb)) {
+          return fullMatch;
+        }
+        const mapped = PT_BR_PERSON_ADJ_MASC_TO_FEM.get(adj.toLowerCase());
+        if (!mapped) return fullMatch;
+        return `${verb}${adverb ?? ''} ${matchWordCasing(adj, mapped)}`;
+      }
+    );
+  } else {
+    out = out.replace(/\bobrigada\b/gi, (match, offset: number, full: string) => {
+      const before = full.slice(Math.max(0, offset - 20), offset);
+      if (/(?:\b(?:ela|disse|falou|dizer|falar|uma|a|sua|minha|foi|é|está|estava|ficou)\s+)$/i.test(before)) {
+        return match;
+      }
+      return matchWordCasing(match, 'obrigado');
+    });
+
+    out = out.replace(
+      PT_BR_FIRST_PERSON_PREDICATE_RE,
+      (fullMatch, verb: string, adverb: string | undefined, adj: string) => {
+        if (/^(?:estava|tava)$/i.test(verb)) {
+          return fullMatch;
+        }
+        const mapped = PT_BR_PERSON_ADJ_FEM_TO_MASC.get(adj.toLowerCase());
+        if (!mapped) return fullMatch;
+        return `${verb}${adverb ?? ''} ${matchWordCasing(adj, mapped)}`;
+      }
+    );
+  }
+
+  return out;
+}
+
+const PT_BR_SECOND_PERSON_COORDINATED_TAIL_RE = new RegExp(
+  `^(\\s*(?:,|\\b(?:e|ou|mas|nem)\\b)\\s*(?:(?:ainda|já|não|também)\\s+)?(?:(?:está|tá|estava|tava|parece|parecia|ficou|fica|é|era|foi|anda|continua|seja|fique)\\s+)?(?:(?:ainda|muito|tão|bem|meio|realmente|completamente|totalmente|super|um\\s+pouco)\\s+)?)([A-Za-zÀ-ÖØ-öø-ÿ-]+)\\b`,
+  'i'
+);
+
+/**
+ * Deterministic PT-BR 2nd-person ("você") grammatical gender inflection guard when the
+ * addressee/listener gender is known (e.g. Araragi speaking to Mayoi:
+ * "você está perdido, não está?" -> "você está perdida, não está?").
+ */
+export function applyKnownAddresseeGenderInflection(
+  translatedText: string,
+  addresseeGender: SubtitleSpeakerGender | undefined,
+  targetLang: SubtitleTargetLanguage
+): string {
+  if (
+    !translatedText ||
+    targetLang !== 'pt-BR' ||
+    (addresseeGender !== 'female' && addresseeGender !== 'male')
+  ) {
+    return translatedText;
+  }
+
+  const dict =
+    addresseeGender === 'female'
+      ? PT_BR_PERSON_ADJ_MASC_TO_FEM
+      : PT_BR_PERSON_ADJ_FEM_TO_MASC;
+
+  const outParts: string[] = [];
+  let cursor = 0;
+  PT_BR_SECOND_PERSON_PREDICATE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = PT_BR_SECOND_PERSON_PREDICATE_RE.exec(translatedText)) !== null) {
+    const [fullMatch, prefix, adverb, adj] = match;
+    const mapped = dict.get(adj.toLowerCase());
+    outParts.push(translatedText.slice(cursor, match.index));
+    outParts.push(
+      mapped ? `${prefix}${adverb ?? ''} ${matchWordCasing(adj, mapped)}` : fullMatch
+    );
+    cursor = match.index + fullMatch.length;
+
+    // Also inflect immediately coordinated predicates sharing the same "você" subject
+    // (e.g. "Você ainda está perdida ou já ficou pronta?", "Você está cansado e nervoso.")
+    if (mapped) {
+      let guard = 0;
+      while (guard < 3) {
+        guard += 1;
+        const tailMatch = PT_BR_SECOND_PERSON_COORDINATED_TAIL_RE.exec(
+          translatedText.slice(cursor)
+        );
+        if (!tailMatch) break;
+        const [tailFull, connector, tailAdj] = tailMatch;
+        const tailMapped = dict.get(tailAdj.toLowerCase());
+        if (!tailMapped) break;
+        outParts.push(`${connector}${matchWordCasing(tailAdj, tailMapped)}`);
+        cursor += tailFull.length;
+        PT_BR_SECOND_PERSON_PREDICATE_RE.lastIndex = cursor;
+      }
+    }
+  }
+
+  outParts.push(translatedText.slice(cursor));
+  return outParts.join('');
+}
+
 /**
  * Selects the next window of untranslated cues prioritized around the active
  * playhead (so seeking anywhere in an episode immediately translates nearby dialogue)
@@ -718,18 +1413,20 @@ export function selectNextTranslationBatch(
   translatedMap: Readonly<Record<number, string>>,
   currentTimeSeconds: number,
   batchSize = 20,
-  contextWindow = 4,
+  contextWindow = 6,
   options?: {
     deduplicate?: boolean;
     horizonSeconds?: number;
+    cast?: readonly SubtitleCastMember[];
   }
 ): SubtitleTranslationBatchPlan | null {
   if (cues.length === 0) return null;
   const safeBatchSize = Math.max(1, Math.min(60, Math.floor(batchSize)));
-  const safeContextWindow = Math.max(0, Math.min(8, Math.floor(contextWindow)));
+  const safeContextWindow = Math.max(0, Math.min(10, Math.floor(contextWindow)));
   const playheadThreshold = Math.max(0, currentTimeSeconds);
   const horizonSeconds = Math.max(30, options?.horizonSeconds ?? 210);
   const deduplicate = options?.deduplicate ?? true;
+  const cast = options?.cast;
 
   const partition = deduplicate ? buildCueEquivalenceClasses(cues) : null;
 
@@ -776,23 +1473,28 @@ export function selectNextTranslationBatch(
     if (!isEligible(i)) continue;
     const text = getCuePlainText(cues[i]);
     if (!text) continue;
+    const cueSpeaker = cues[i].speaker;
 
     if (partition) {
       const key = partition.keyByIndex.get(i);
       if (key) {
-        if (isContextSensitiveSubtitleCue(key)) {
-          // Keep context-sensitive short lines in-place so each scene translates with its own context
+        // Keep context-sensitive, gender-sensitive, or speaker-tagged cues scene-scoped
+        if (isContextSensitiveSubtitleCue(key) || Boolean(cueSpeaker)) {
           duplicateFanOut[i] = [i];
         } else {
           if (seenCanonicalKeys.has(key)) continue;
           seenCanonicalKeys.add(key);
           const dupIndices = (partition.indicesByKey.get(key) ?? [i]).filter(
-            (dupIdx) => translatedMap[dupIdx] === undefined
+            (dupIdx) => translatedMap[dupIdx] === undefined && !cues[dupIdx]?.speaker
           );
           duplicateFanOut[i] = dupIndices.length > 0 ? dupIndices : [i];
         }
       }
     }
+
+    const speakerGender = cueSpeaker
+      ? resolveSpeakerGenderFromCast(cueSpeaker, cast)
+      : 'unknown';
 
     indices.push(i);
     items.push({
@@ -800,10 +1502,19 @@ export function selectNextTranslationBatch(
       text: text.slice(0, 500),
       startSeconds: cues[i].startSeconds,
       endSeconds: cues[i].endSeconds,
+      ...(cueSpeaker ? { speaker: cueSpeaker } : {}),
+      ...(speakerGender !== 'unknown' ? { speakerGender } : {}),
     });
   }
 
   if (items.length === 0) return null;
+
+  const formatContextLine = (cue: SubtitleCue, lineText: string): string => {
+    if (!cue.speaker) return lineText;
+    const gender = resolveSpeakerGenderFromCast(cue.speaker, cast);
+    const genderBadge = gender === 'female' ? ' (F)' : gender === 'male' ? ' (M)' : '';
+    return `[${cue.speaker}${genderBadge}]: ${lineText}`;
+  };
 
   const previousContext: string[] = [];
   const previousContextSource: string[] = [];
@@ -814,14 +1525,14 @@ export function selectNextTranslationBatch(
     previousContextSource.push(srcLine.slice(0, 240));
     const displayLine = (translatedMap[i] ?? srcLine).trim();
     if (displayLine && !isNonTranslatableCueText(displayLine)) {
-      previousContext.push(displayLine.slice(0, 260));
+      previousContext.push(formatContextLine(cues[i], displayLine).slice(0, 260));
     }
   }
 
-  // Look-ahead context: up to 2 immediate following source cues right after the batch
+  // Look-ahead context: up to 3 immediate following source cues right after the batch
   const nextContext: string[] = [];
   const lastIdx = indices[indices.length - 1];
-  for (let i = lastIdx + 1; i < cues.length && nextContext.length < 2; i += 1) {
+  for (let i = lastIdx + 1; i < cues.length && nextContext.length < 3; i += 1) {
     const srcLine = getCuePlainText(cues[i]).trim();
     if (srcLine && !isNonTranslatableCueText(srcLine)) {
       nextContext.push(srcLine.slice(0, 240));
@@ -1046,9 +1757,9 @@ export function applyTranslatedBatchToCurrentCues(
     if (!cleanText) continue;
     const sentMeta = sentByIndex.get(item.index);
     if (!sentMeta) continue;
-    const normalizedTranslated = preserveQuestionPunctuation(
+    const normalizedTranslated = repairMismatchedStutterInTranslation(
       sentMeta.canonical,
-      cleanText,
+      preserveQuestionPunctuation(sentMeta.canonical, cleanText, targetLang),
       targetLang
     );
     if (!isPlausibleSubtitleTranslation(sentMeta.canonical, normalizedTranslated, targetLang)) {
@@ -1117,8 +1828,15 @@ export function applyTranslatedBatchToCurrentCues(
 }
 
 function extractRawSourceFromCacheKey(cacheKey: string): string {
-  const sepIdx = cacheKey.lastIndexOf(CONTEXT_KEY_SEPARATOR);
-  return sepIdx >= 0 ? cacheKey.slice(sepIdx + CONTEXT_KEY_SEPARATOR.length) : cacheKey;
+  const ctxIdx = cacheKey.lastIndexOf(CONTEXT_KEY_SEPARATOR);
+  if (ctxIdx >= 0) {
+    return cacheKey.slice(ctxIdx + CONTEXT_KEY_SEPARATOR.length);
+  }
+  const spkIdx = cacheKey.lastIndexOf(SPEAKER_KEY_SEPARATOR);
+  if (spkIdx >= 0) {
+    return cacheKey.slice(spkIdx + SPEAKER_KEY_SEPARATOR.length);
+  }
+  return cacheKey;
 }
 
 /**
@@ -1203,7 +1921,9 @@ export function hydrateCachedTranslationsForCues(
     const contextualKey = buildContextualSourceCacheKey(cues, i);
     const hit =
       cachedBySource[contextualKey] ??
-      (!isContextSensitiveSubtitleCue(rawSource) ? cachedBySource[rawSource] : undefined);
+      (!cues[i].speaker && !isContextSensitiveSubtitleCue(rawSource)
+        ? cachedBySource[rawSource]
+        : undefined);
     if (typeof hit !== 'string' || !hit.trim()) continue;
     const clean = hit.trim();
     if (!isPlausibleSubtitleTranslation(rawSource, clean, targetLang)) continue;
@@ -1216,11 +1936,13 @@ export function hydrateCachedTranslationsForCues(
 export function buildSubtitleTranslationCacheKey(
   episodeKey: string,
   trackId: string,
-  targetLang: SubtitleTargetLanguage
+  targetLang: SubtitleTargetLanguage,
+  options?: { audioAssisted?: boolean }
 ): string {
   const safeEp = episodeKey.replace(/[^a-zA-Z0-9:_-]/g, '_').slice(0, 96);
   const safeTrack = trackId.replace(/[^a-zA-Z0-9:_-]/g, '_').slice(0, 64);
-  return `${CACHE_PREFIX}${safeEp}::${safeTrack}::${targetLang}`;
+  const modeSuffix = options?.audioAssisted ? '::audio' : '';
+  return `${CACHE_PREFIX}${safeEp}::${safeTrack}::${targetLang}${modeSuffix}`;
 }
 
 export function loadCachedTranslatedCuesBySource(
@@ -1234,7 +1956,7 @@ export function loadCachedTranslatedCuesBySource(
     const raw = target.getItem(cacheKey);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Partial<SubtitleTranslationCacheEntry>;
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 4 || !parsed.translationsBySource) {
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 5 || !parsed.translationsBySource) {
       return {};
     }
     const out: Record<string, string> = {};
@@ -1249,6 +1971,66 @@ export function loadCachedTranslatedCuesBySource(
   }
 }
 
+function readSubtitleCacheIndex(
+  target: Pick<Storage, 'getItem'>
+): string[] {
+  try {
+    const rawIndex = target.getItem(CACHE_INDEX_KEY);
+    if (!rawIndex) return [];
+    const parsed = JSON.parse(rawIndex);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeSubtitleCacheWithQuotaRecovery(
+  target: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  cacheKey: string,
+  serialized: string
+): void {
+  const trackedKeys = readSubtitleCacheIndex(target).filter((k) => k !== cacheKey);
+
+  // Evict oldest tracked entries proactively if the index already exceeds MAX_CACHED_TRACKS - 1
+  while (trackedKeys.length >= MAX_CACHED_TRACKS) {
+    const evicted = trackedKeys.pop();
+    if (evicted) {
+      try {
+        target.removeItem(evicted);
+      } catch {
+        // Ignore removal errors
+      }
+    }
+  }
+
+  let saved = false;
+  for (;;) {
+    try {
+      target.setItem(cacheKey, serialized);
+      saved = true;
+      break;
+    } catch {
+      const evicted = trackedKeys.pop();
+      if (!evicted) break;
+      try {
+        target.removeItem(evicted);
+      } catch {
+        // Keep trying remaining older entries
+      }
+    }
+  }
+
+  const nextKeys = saved ? [cacheKey, ...trackedKeys] : trackedKeys;
+  try {
+    target.setItem(CACHE_INDEX_KEY, JSON.stringify(nextKeys));
+  } catch {
+    // Ignore index write failure if storage is completely unavailable
+  }
+}
+
 export function saveCachedTranslatedCuesBySource(
   cacheKey: string,
   targetLang: SubtitleTargetLanguage,
@@ -1260,24 +2042,14 @@ export function saveCachedTranslatedCuesBySource(
   if (!target) return;
   try {
     const payload: SubtitleTranslationCacheEntry = {
-      version: 4,
+      version: 5,
       updatedAt: Date.now(),
       targetLang,
       translationsBySource,
     };
-    target.setItem(cacheKey, JSON.stringify(payload));
-
-    // Maintain bounded LRU index so localStorage stays lean across episodes
-    const rawIndex = target.getItem(CACHE_INDEX_KEY);
-    const prevKeys = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
-    const nextKeys = [cacheKey, ...prevKeys.filter((k) => k !== cacheKey)];
-    while (nextKeys.length > MAX_CACHED_TRACKS) {
-      const evicted = nextKeys.pop();
-      if (evicted) target.removeItem(evicted);
-    }
-    target.setItem(CACHE_INDEX_KEY, JSON.stringify(nextKeys));
+    writeSubtitleCacheWithQuotaRecovery(target, cacheKey, JSON.stringify(payload));
   } catch {
-    // Ignore storage quota errors cleanly
+    // Ignore storage errors cleanly
   }
 }
 
@@ -1322,18 +2094,56 @@ export function saveCachedTranslatedCues(
       targetLang,
       translations,
     };
-    target.setItem(cacheKey, JSON.stringify(payload));
-
-    // Maintain bounded LRU index so localStorage stays lean across episodes
-    const rawIndex = target.getItem(CACHE_INDEX_KEY);
-    const prevKeys = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
-    const nextKeys = [cacheKey, ...prevKeys.filter((k) => k !== cacheKey)];
-    while (nextKeys.length > MAX_CACHED_TRACKS) {
-      const evicted = nextKeys.pop();
-      if (evicted) target.removeItem(evicted);
-    }
-    target.setItem(CACHE_INDEX_KEY, JSON.stringify(nextKeys));
+    writeSubtitleCacheWithQuotaRecovery(target, cacheKey, JSON.stringify(payload));
   } catch {
-    // Ignore storage quota errors cleanly
+    // Ignore storage errors cleanly
   }
 }
+
+export interface TranslationBatchCommitContext {
+  requestEpisodeKey: string;
+  currentEpisodeKey: string;
+  requestTrackId: string | null;
+  currentTrackId: string | null;
+  requestAudioAssisted: boolean;
+  currentAudioAssisted: boolean;
+}
+
+/**
+ * Ensures an in-flight subtitle translation response only commits to state and
+ * localStorage when the episode, subtitle track, and audio-assisted mode still
+ * match the session that initiated the request—preventing text-only batches from
+ * poisoning audio-assisted caches (or vice versa) across mid-flight toggles.
+ */
+export function shouldCommitTranslationBatchResult(
+  ctx: TranslationBatchCommitContext
+): boolean {
+  if (!ctx.requestEpisodeKey || ctx.requestEpisodeKey !== ctx.currentEpisodeKey) {
+    return false;
+  }
+  if (ctx.requestTrackId !== ctx.currentTrackId) {
+    return false;
+  }
+  if (ctx.requestAudioAssisted !== ctx.currentAudioAssisted) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Computes remaining HTTP 429 Retry-After cooldown milliseconds so progressive
+ * subtitle chunk wakes or playhead seeks never bypass an active server backoff.
+ */
+export function computeRemainingRateLimitCooldownMs(
+  rateLimitUntilMs: number,
+  nowMs = Date.now(),
+  maxCapMs = 30_000
+): number {
+  if (!Number.isFinite(rateLimitUntilMs) || !Number.isFinite(nowMs)) {
+    return 0;
+  }
+  const remaining = rateLimitUntilMs - nowMs;
+  if (remaining <= 0) return 0;
+  return Math.min(maxCapMs, Math.ceil(remaining));
+}
+

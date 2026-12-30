@@ -8,9 +8,11 @@ import {
   Database,
   Eye,
   Film,
+  Gift,
   Globe,
   Keyboard,
   LayoutGrid,
+  Lock,
   LogIn,
   LogOut,
   Moon,
@@ -30,7 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/src/components/ui/dialog';
-import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import { ProfileAvatarBadge } from '@/src/components/ProfileAvatarBadge';
 import { formatPlatformShortcut } from '@/src/lib/api';
 import { useI18n } from '@/src/hooks/useI18n';
 import type { AppLocale } from '@/src/lib/i18n';
@@ -63,6 +65,10 @@ import type { UserProfile } from '@/src/lib/profiles';
 import type { GridDensity, UiPreferences } from '@/src/lib/ui-prefs';
 import { triggerAppleUiSound } from '@/src/lib/ui-sound';
 import type { ThemeMode, ThemeTransitionOrigin } from '@/src/hooks/useTheme';
+import {
+  sanitizeCommunityHandle,
+  type CommunityPreference,
+} from '@/src/lib/community';
 import { computeScrollEdgeState } from '@/src/lib/sheet-chrome';
 import { cn } from '@/src/lib/utils';
 
@@ -72,6 +78,7 @@ export type SettingsTabId =
   | 'library'
   | 'player'
   | 'sync'
+  | 'community'
   | 'shortcuts';
 
 interface SystemSettingsDialogProps {
@@ -85,6 +92,10 @@ interface SystemSettingsDialogProps {
   onToggleReduceTransparency: () => void;
   uiPrefs: UiPreferences;
   onUpdateUiPrefs: (patch: Partial<UiPreferences>) => void;
+  communityPref: CommunityPreference;
+  onUpdateCommunityPref: (patch: Partial<CommunityPreference>) => void;
+  onOpenCommunityHub?: () => void;
+  onPreviewGiftReveal?: () => void;
   user: User | null;
   authLoading: boolean;
   onSignIn: () => void;
@@ -197,6 +208,10 @@ export function SystemSettingsDialog({
   onToggleReduceTransparency,
   uiPrefs,
   onUpdateUiPrefs,
+  communityPref,
+  onUpdateCommunityPref,
+  onOpenCommunityHub,
+  onPreviewGiftReveal,
   user,
   authLoading,
   onSignIn,
@@ -266,6 +281,7 @@ export function SystemSettingsDialog({
           library: 'Biblioteca',
           player: 'Player e OSD',
           sync: 'Sincronização',
+          community: 'Comunidade',
           shortcuts: 'Atalhos',
         },
         general: {
@@ -326,6 +342,9 @@ export function SystemSettingsDialog({
           autoTranslate: 'Tradução inteligente de legendas',
           autoTranslateDesc:
             'Traduz automaticamente faixas em outro idioma para o idioma do app.',
+          audioAssistedTranslate: 'Ouvir áudio original na tradução IA',
+          audioAssistedTranslateDesc:
+            'Opcional (Drive): usa trechos curtos do áudio japonês e o elenco do anime para acertar concordância de gênero.',
           sizes: { small: 'Pequena', medium: 'Média', large: 'Grande', xlarge: 'Extra' },
           styles: {
             shadow: 'Sombra limpa',
@@ -379,6 +398,7 @@ export function SystemSettingsDialog({
             library: 'ライブラリ',
             player: 'プレーヤーとOSD',
             sync: '同期とデータ',
+            community: 'コミュニティ',
             shortcuts: 'ショートカット',
           },
           general: {
@@ -435,6 +455,9 @@ export function SystemSettingsDialog({
             positions: { low: '低', normal: '標準', high: '高' },
             autoTranslate: 'スマート字幕翻訳',
             autoTranslateDesc: '異なる言語の字幕を自動で翻訳します。',
+            audioAssistedTranslate: '原音声を参照してAI翻訳を補正',
+            audioAssistedTranslateDesc:
+              '任意（Drive再生時）：日本語音声とキャスト情報を使い、性別・口調の翻訳精度を高めます。',
             sizes: { small: '小', medium: '中', large: '大', xlarge: '特大' },
             styles: {
               shadow: 'シャドウ',
@@ -487,6 +510,7 @@ export function SystemSettingsDialog({
             library: 'Library',
             player: 'Player & OSD',
             sync: 'Sync & Data',
+            community: 'Community',
             shortcuts: 'Shortcuts',
           },
           general: {
@@ -547,6 +571,9 @@ export function SystemSettingsDialog({
             autoTranslate: 'Smart subtitle translation',
             autoTranslateDesc:
               'Automatically translates foreign subtitle tracks to your app language.',
+            audioAssistedTranslate: 'Listen to original audio (AI + Gender)',
+            audioAssistedTranslateDesc:
+              'Optional (Drive streams): sends short Japanese audio clips with the anime cast to improve grammatical gender agreement.',
             sizes: { small: 'Small', medium: 'Medium', large: 'Large', xlarge: 'Extra' },
             styles: {
               shadow: 'Clean shadow',
@@ -600,6 +627,7 @@ export function SystemSettingsDialog({
     { id: 'library', label: copy.tabs.library, icon: LayoutGrid },
     { id: 'player', label: copy.tabs.player, icon: Film },
     { id: 'sync', label: copy.tabs.sync, icon: Cloud },
+    { id: 'community', label: copy.tabs.community, icon: Users },
     { id: 'shortcuts', label: copy.tabs.shortcuts, icon: Keyboard },
   ];
 
@@ -1365,6 +1393,24 @@ export function SystemSettingsDialog({
                       />
                     }
                   />
+
+                  <SettingsRow
+                    label={copy.player.audioAssistedTranslate}
+                    description={copy.player.audioAssistedTranslateDesc}
+                    control={
+                      <MacSwitch
+                        checked={playerPrefs.audioAssistedSubtitleTranslation}
+                        onChange={() =>
+                          updatePlayerPref({
+                            audioAssistedSubtitleTranslation:
+                              !playerPrefs.audioAssistedSubtitleTranslation,
+                          })
+                        }
+                        ariaLabel={copy.player.audioAssistedTranslate}
+                        testId="settings-audio-assisted-translate-switch"
+                      />
+                    }
+                  />
                 </SettingsGroup>
               </>
             )}
@@ -1452,6 +1498,225 @@ export function SystemSettingsDialog({
                     }
                   />
                 </SettingsGroup>
+              </>
+            )}
+
+            {activeTab === 'community' && (
+              <>
+                <SettingsGroup
+                  title={
+                    isPt
+                      ? 'Privacidade e Comunidade REPLAY'
+                      : isJa
+                        ? 'プライバシーとコミュニティ'
+                        : 'Privacy & REPLAY Community'
+                  }
+                >
+                  <SettingsRow
+                    label={
+                      isPt
+                        ? 'Ativar modo Comunidade (Opcional)'
+                        : isJa
+                          ? 'REPLAY コミュニティを有効にする（任意）'
+                          : 'Enable REPLAY Community (Optional)'
+                    }
+                    description={
+                      isPt
+                        ? 'Desativado por padrão. Quando desativado, o REPLAY opera 100% local-first, sem perfis públicos, comentários ou presentes.'
+                        : isJa
+                          ? '既定でオフです。オフの間は完全ローカルファーストで動作し、公開プロフィールやソーシャルUIは表示されません。'
+                          : 'Off by default. While off, REPLAY stays 100% local-first with no public profiles, reviews, or social UI.'
+                    }
+                    control={
+                      <MacSwitch
+                        checked={communityPref.enabled}
+                        onChange={() =>
+                          onUpdateCommunityPref({
+                            enabled: !communityPref.enabled,
+                            handle:
+                              communityPref.handle ||
+                              sanitizeCommunityHandle(activeProfile.name),
+                          })
+                        }
+                        ariaLabel={
+                          isPt
+                            ? 'Ativar modo Comunidade'
+                            : isJa
+                              ? 'コミュニティを有効にする'
+                              : 'Enable Community mode'
+                        }
+                        testId="settings-community-enabled-switch"
+                      />
+                    }
+                  />
+                  {!communityPref.enabled && (
+                    <div className="flex items-start gap-2.5 px-4 py-3 text-[12px] text-[var(--text-secondary)]">
+                      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+                      <span>
+                        {isPt
+                          ? 'Modo Local-First ativo: nenhuma consulta ou perfil público da Comunidade é carregado.'
+                          : isJa
+                            ? 'ローカルファースト稼働中：コミュニティの通信や公開プロフィールは一切実行されません。'
+                            : 'Local-First Private mode is active: zero community queries or public profiles are loaded.'}
+                      </span>
+                    </div>
+                  )}
+                </SettingsGroup>
+
+                {communityPref.enabled && (
+                  <>
+                    <SettingsGroup
+                      title={
+                        isPt
+                          ? 'Seu perfil público (estilo MAL)'
+                          : isJa
+                            ? '公開プロフィール'
+                            : 'Your public profile'
+                      }
+                    >
+                      <SettingsRow
+                        label={
+                          isPt
+                            ? 'Identificador (@handle)'
+                            : isJa
+                              ? '公開ハンドル (@handle)'
+                              : 'Public handle (@handle)'
+                        }
+                        description={
+                          isPt
+                            ? 'Usado por amigos para encontrar seu perfil e enviar presentes de animes do Drive.'
+                            : isJa
+                              ? 'フレンドがあなたのプロフィールやギフト送信先を見つけるために使用されます。'
+                              : 'Used by others to find your profile and send you Drive anime gifts.'
+                        }
+                        control={
+                          <div className="flex items-center rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 h-8 focus-within:border-[var(--accent)]">
+                            <span className="text-[12.5px] text-[var(--text-tertiary)] mr-0.5">
+                              @
+                            </span>
+                            <input
+                              type="text"
+                              value={communityPref.handle}
+                              maxLength={32}
+                              data-testid="settings-community-handle-input"
+                              onChange={(e) =>
+                                onUpdateCommunityPref({
+                                  handle: e.target.value,
+                                })
+                              }
+                              placeholder={sanitizeCommunityHandle(activeProfile.name)}
+                              className="w-[140px] bg-transparent text-[12.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                            />
+                          </div>
+                        }
+                      />
+                      <div className="px-4 py-3 space-y-1.5">
+                        <label
+                          htmlFor="settings-community-bio"
+                          className="block text-[13px] font-medium text-[var(--text-primary)]"
+                        >
+                          {isPt ? 'Biografia curta' : isJa ? '自己紹介' : 'Short bio'}
+                        </label>
+                        <textarea
+                          id="settings-community-bio"
+                          rows={2}
+                          maxLength={240}
+                          value={communityPref.bio}
+                          onChange={(e) =>
+                            onUpdateCommunityPref({ bio: e.target.value })
+                          }
+                          placeholder={
+                            isPt
+                              ? 'Conte seus gêneros favoritos, estúdios ou o que está assistindo...'
+                              : isJa
+                                ? '好きな作品やジャンルを一言で...'
+                                : 'Share favorite studios, genres, or what you are watching...'
+                          }
+                          className="w-full resize-none rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    </SettingsGroup>
+
+                    <SettingsGroup
+                      title={
+                        isPt
+                          ? 'Atalhos da Comunidade e Presentes'
+                          : isJa
+                            ? 'コミュニティとギフト'
+                            : 'Community & Gifting'
+                      }
+                    >
+                      {onOpenCommunityHub && (
+                        <SettingsRow
+                          label={
+                            isPt
+                              ? 'Explorar perfis, reviews e presentes'
+                              : isJa
+                                ? 'プロフィール・レビュー・ギフトを開く'
+                                : 'Browse profiles, reviews & gifts'
+                          }
+                          description={
+                            isPt
+                              ? 'Veja outros membros, leia reviews de animes e gerencie bibliotecas presenteadas.'
+                              : isJa
+                                ? 'メンバーのプロフィール閲覧、レビュー投稿、ギフト管理を行います。'
+                                : 'Visit other members, read anime reviews, and manage Drive gifts.'
+                          }
+                          control={
+                            <button
+                              type="button"
+                              data-testid="settings-open-community-hub"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onOpenCommunityHub();
+                              }}
+                              className="replay-primary-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium cursor-pointer"
+                            >
+                              <Users className="h-3.5 w-3.5" />
+                              <span>
+                                {isPt ? 'Abrir Comunidade' : isJa ? '開く' : 'Open Community'}
+                              </span>
+                            </button>
+                          }
+                        />
+                      )}
+                      {onPreviewGiftReveal && (
+                        <SettingsRow
+                          label={
+                            isPt
+                              ? 'Animação de recebimento de presente'
+                              : isJa
+                                ? 'ギフト開封アニメーションを確認'
+                                : 'Gift reveal animation preview'
+                          }
+                          description={
+                            isPt
+                              ? 'Experimente como um amigo vê o presente quando você compartilha um anime do seu Drive.'
+                              : isJa
+                                ? 'Drive作品を贈られたときの開封演出をプレビューします。'
+                                : 'Preview the Apple-style unwrap ceremony when receiving a gifted anime.'
+                          }
+                          control={
+                            <button
+                              type="button"
+                              data-testid="settings-preview-gift-reveal"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onPreviewGiftReveal();
+                              }}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                            >
+                              <Gift className="h-3.5 w-3.5 text-[var(--accent)]" />
+                              <span>
+                                {isPt ? 'Pré-visualizar' : isJa ? 'プレビュー' : 'Preview'}
+                              </span>
+                            </button>
+                          }
+                        />
+                      )}
+                    </SettingsGroup>
+                  </>
+                )}
               </>
             )}
 

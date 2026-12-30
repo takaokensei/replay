@@ -60,7 +60,7 @@ interface ImportExportDialogProps {
     username: string
   ) => Promise<void> | void;
   onExportJson: () => Promise<void>;
-  onExportCsv: () => void;
+  onExportCsv: () => void | Promise<void>;
 }
 
 type ModalTab = 'import' | 'export';

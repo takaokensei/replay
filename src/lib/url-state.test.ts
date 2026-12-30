@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAppUrlSearch, parseAppUrlState } from './url-state';
+import {
+  buildAppUrlSearch,
+  decideHistoryWriteMode,
+  getPrimaryViewSignature,
+  parseAppUrlState,
+} from './url-state';
 import { shouldShowStartupProfileGate } from './profiles';
 
 test('parseAppUrlState parses media, collection, item, and profile safely', () => {
@@ -71,3 +76,59 @@ test('shouldShowStartupProfileGate opens directly for 1 profile and prompts for 
   assert.equal(shouldShowStartupProfileGate(2, '?autostart=1'), false);
   assert.equal(shouldShowStartupProfileGate(1, '?profiles=1'), true);
 });
+
+test('getPrimaryViewSignature and decideHistoryWriteMode distinguish primary view transitions from in-view filter updates', () => {
+
+  assert.equal(getPrimaryViewSignature({ profileOpen: false, itemId: null }), 'library');
+  assert.equal(getPrimaryViewSignature({ profileOpen: false, itemId: 12 }), 'item:12');
+  assert.equal(getPrimaryViewSignature({ profileOpen: true, itemId: 12 }), 'profile');
+
+  // Identical URL produces no history write
+  assert.equal(
+    decideHistoryWriteMode({
+      nextUrl: '/?media=anime',
+      currentUrl: '/?media=anime',
+      hasMounted: true,
+      prevViewSig: 'library',
+      nextViewSig: 'library',
+    }),
+    'none'
+  );
+
+  // Initial mount always replaces rather than polluting Back stack
+  assert.equal(
+    decideHistoryWriteMode({
+      nextUrl: '/?item=12',
+      currentUrl: '/',
+      hasMounted: false,
+      prevViewSig: 'library',
+      nextViewSig: 'item:12',
+    }),
+    'replace'
+  );
+
+  // Opening item detail or profile after mount pushes a Back-navigable entry
+  assert.equal(
+    decideHistoryWriteMode({
+      nextUrl: '/?item=12',
+      currentUrl: '/',
+      hasMounted: true,
+      prevViewSig: 'library',
+      nextViewSig: 'item:12',
+    }),
+    'push'
+  );
+
+  // Switching sidebar collection inside library replaces in place
+  assert.equal(
+    decideHistoryWriteMode({
+      nextUrl: '/?collection=favorites',
+      currentUrl: '/',
+      hasMounted: true,
+      prevViewSig: 'library',
+      nextViewSig: 'library',
+    }),
+    'replace'
+  );
+});
+

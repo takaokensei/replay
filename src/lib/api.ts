@@ -9,6 +9,8 @@
  *   via `VITE_API_BASE_URL`.
  */
 
+import { classifyLaunchTarget } from './game-launcher.ts';
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '10.0.2.2']);
 
 export function isTauriRuntime(
@@ -142,6 +144,84 @@ export async function openExternalUrl(url: string): Promise<void> {
   } catch {
     // Ignore invalid URLs
   }
+}
+
+export type GameLaunchOutcome =
+  | 'launched'
+  | 'copy-local-path'
+  | 'failed'
+  | 'invalid';
+
+/**
+ * Launches a validated game URI (steam://, heroic://, lutris:..., https://...)
+ * or desktop executable path across Tauri Desktop and Web browsers without
+ * widening `openExternalUrl` beyond HTTP(S).
+ */
+export async function openGameLaunchTarget(
+  rawTarget: string,
+  deps?: {
+    isTauri?: boolean;
+    openTauriUrl?: (url: string) => Promise<void>;
+    openTauriPath?: (path: string) => Promise<void>;
+    triggerWebUri?: (uri: string) => void;
+  }
+): Promise<GameLaunchOutcome> {
+  const classified = classifyLaunchTarget(rawTarget);
+  if (classified.kind === 'invalid') {
+    return 'invalid';
+  }
+
+  const runningTauri = deps?.isTauri ?? isTauriRuntime();
+
+  if (classified.kind === 'uri') {
+    if (runningTauri) {
+      try {
+        if (deps?.openTauriUrl) {
+          await deps.openTauriUrl(classified.target);
+        } else {
+          const { openUrl } = await import('@tauri-apps/plugin-opener');
+          await openUrl(classified.target);
+        }
+        return 'launched';
+      } catch {
+        return 'failed';
+      }
+    }
+
+    try {
+      if (deps?.triggerWebUri) {
+        deps.triggerWebUri(classified.target);
+      } else {
+        const anchor = document.createElement('a');
+        anchor.href = classified.target;
+        anchor.rel = 'noopener noreferrer';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      }
+      return 'launched';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  // classified.kind === 'local-path'
+  if (runningTauri) {
+    try {
+      if (deps?.openTauriPath) {
+        await deps.openTauriPath(classified.target);
+      } else {
+        const { openPath } = await import('@tauri-apps/plugin-opener');
+        await openPath(classified.target);
+      }
+      return 'launched';
+    } catch {
+      return 'copy-local-path';
+    }
+  }
+
+  return 'copy-local-path';
 }
 
 export type AppPlatform =

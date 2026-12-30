@@ -6,21 +6,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  GoogleAuthProvider,
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithCredential,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut as firebaseSignOut,
-  type User,
-} from '@firebase/auth';
+import type { User } from '@firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
-  auth,
-  createGoogleDriveAuthProvider,
-  googleAuthProvider,
+  getLoadedFirebaseAuth,
+  loadFirebaseAuth,
 } from '@/src/lib/firebase';
 import { isTauriRuntime } from '@/src/lib/api';
 import {
@@ -54,26 +44,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isSigningInRef = useRef(false);
 
   useEffect(() => {
-    void getRedirectResult(auth)
-      .then((result) => {
-        if (!result) return;
-        const credential = GoogleAuthProvider.credentialFromResult(result);
-        if (credential?.accessToken) {
-          setDriveAccessToken(credential.accessToken);
-        }
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+
+    void loadFirebaseAuth()
+      .then((fb) => {
+        if (cancelled) return;
+        void fb
+          .getRedirectResult(fb.auth)
+          .then((result) => {
+            if (cancelled || !result) return;
+            const credential = fb.GoogleAuthProvider.credentialFromResult(result);
+            if (credential?.accessToken) {
+              setDriveAccessToken(credential.accessToken);
+            }
+          })
+          .catch(() => {
+            // Ignore empty or cancelled redirect state on initial load
+          });
+
+        unsubscribe = fb.onAuthStateChanged(fb.auth, (nextUser) => {
+          if (cancelled) return;
+          setUser(nextUser);
+          setAuthLoading(false);
+          if (!nextUser && !isSigningInRef.current) {
+            setDriveAccessToken(null);
+          }
+        });
       })
       .catch(() => {
-        // Ignore empty or cancelled redirect state on initial load
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
       });
 
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthLoading(false);
-      if (!nextUser && !isSigningInRef.current) {
-        setDriveAccessToken(null);
-      }
-    });
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   const runDesktopSignIn = useCallback(
@@ -93,14 +101,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         { includeDrive, locale }
       );
-      const tokens = await invokeDesktopGoogleAuthHandoff(request);
+      const [fb, tokens] = await Promise.all([
+        loadFirebaseAuth(),
+        invokeDesktopGoogleAuthHandoff(request),
+      ]);
       const idToken = tokens.idToken?.trim() || null;
       const accessToken = tokens.accessToken?.trim() || null;
       if (!idToken && !accessToken) {
         throw new Error('Não foi possível obter as credenciais do Google.');
       }
-      const credential = GoogleAuthProvider.credential(idToken, accessToken);
-      await signInWithCredential(auth, credential);
+      const credential = fb.GoogleAuthProvider.credential(idToken, accessToken);
+      await fb.signInWithCredential(fb.auth, credential);
       if (accessToken) {
         setDriveAccessToken(accessToken);
       }
@@ -117,12 +128,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await runDesktopSignIn(true);
         return;
       }
+      const fb = await loadFirebaseAuth();
       if (isTauriRuntime()) {
-        await signInWithRedirect(auth, googleAuthProvider);
+        await fb.signInWithRedirect(fb.auth, fb.googleAuthProvider);
         return;
       }
-      const result = await signInWithPopup(auth, googleAuthProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const result = await fb.signInWithPopup(fb.auth, fb.googleAuthProvider);
+      const credential = fb.GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
         setDriveAccessToken(credential.accessToken);
       }
@@ -142,7 +154,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
         try {
-          await signInWithRedirect(auth, googleAuthProvider);
+          const fb = await loadFirebaseAuth();
+          await fb.signInWithRedirect(fb.auth, fb.googleAuthProvider);
           return;
         } catch {
           // Fall through to localized error message
@@ -179,13 +192,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (shouldUseDesktopGoogleHandoff()) {
         return await runDesktopSignIn(true);
       }
-      const provider = createGoogleDriveAuthProvider();
+      const fb = await loadFirebaseAuth();
+      const provider = fb.createGoogleDriveAuthProvider();
       if (isTauriRuntime()) {
-        await signInWithRedirect(auth, provider);
+        await fb.signInWithRedirect(fb.auth, provider);
         return null;
       }
-      const result = await signInWithPopup(auth, provider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const result = await fb.signInWithPopup(fb.auth, provider);
+      const credential = fb.GoogleAuthProvider.credentialFromResult(result);
       const token = credential?.accessToken ?? null;
       if (token) {
         setDriveAccessToken(token);
@@ -207,7 +221,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
         try {
-          await signInWithRedirect(auth, createGoogleDriveAuthProvider());
+          const fb = await loadFirebaseAuth();
+          await fb.signInWithRedirect(fb.auth, fb.createGoogleDriveAuthProvider());
           return null;
         } catch {
           // Fall through
@@ -226,7 +241,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     setAuthError(null);
     try {
-      await firebaseSignOut(auth);
+      const fb = await loadFirebaseAuth();
+      await fb.firebaseSignOut(fb.auth);
       setDriveAccessToken(null);
     } catch {
       setAuthError('Não foi possível encerrar a sessão.');
@@ -234,9 +250,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const getIdToken = useCallback(async () => {
-    if (!auth.currentUser) return null;
+    const currentAuth = getLoadedFirebaseAuth();
+    if (!currentAuth?.currentUser) return null;
     try {
-      return await auth.currentUser.getIdToken();
+      return await currentAuth.currentUser.getIdToken();
     } catch {
       return null;
     }

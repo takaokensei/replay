@@ -7,6 +7,7 @@ import {
   type GameStatus,
   type MediaType,
 } from '../src/lib/games-logic.ts';
+import { asPlainObject, readResponseTextWithLimit } from './apiSecurity.ts';
 
 const IMDB_GRAPHQL_ENDPOINT = 'https://caching.graphql.imdb.com/';
 const IMDB_ALLOWED_HOSTS = new Set(['www.imdb.com', 'imdb.com', 'm.imdb.com']);
@@ -354,7 +355,11 @@ async function queryImdbGraphQl(
     if (!response.ok) {
       throw new Error(`IMDb retornou HTTP ${response.status}.`);
     }
-    return (await response.json()) as ImdbListGraphResponse;
+    const rawJson = await readResponseTextWithLimit(response, 5 * 1024 * 1024);
+    if (!rawJson) {
+      throw new Error('Resposta do IMDb excedeu o limite permitido.');
+    }
+    return JSON.parse(rawJson) as ImdbListGraphResponse;
   } finally {
     clearTimeout(timeout);
   }
@@ -363,9 +368,16 @@ async function queryImdbGraphQl(
 export function registerImdbImportRoutes(app: Express): void {
   app.post('/api/import/imdb', async (req: Request, res: Response) => {
     try {
-      const rawSource = String(
-        req.body?.url ?? req.body?.input ?? req.body?.source ?? ''
-      ).trim();
+      const body = asPlainObject(req.body);
+      if (!body) {
+        res.status(400).json({ error: 'Corpo JSON inválido.' });
+        return;
+      }
+      const rawSourceCandidate = body.url ?? body.input ?? body.source;
+      const rawSource =
+        typeof rawSourceCandidate === 'string'
+          ? rawSourceCandidate.trim().slice(0, 512)
+          : '';
       const target = parseImdbTarget(rawSource);
 
       if (!target) {
@@ -376,11 +388,17 @@ export function registerImdbImportRoutes(app: Express): void {
         return;
       }
 
-      const rawMedia = String(req.body?.mediaType ?? 'auto').toLowerCase();
+      const rawMedia =
+        typeof body.mediaType === 'string'
+          ? body.mediaType.trim().toLowerCase()
+          : 'auto';
       const targetMedia: ImdbTargetMedia =
         rawMedia === 'anime' || rawMedia === 'game' ? rawMedia : 'auto';
 
-      const rawStatus = String(req.body?.defaultStatus ?? 'wishlist');
+      const rawStatus =
+        typeof body.defaultStatus === 'string'
+          ? body.defaultStatus.trim()
+          : 'wishlist';
       const allowedStatuses: GameStatus[] = [
         'playing',
         'completed',

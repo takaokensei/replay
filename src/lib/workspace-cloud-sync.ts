@@ -1,4 +1,4 @@
-import { auth } from './firebase.ts';
+import { getLoadedFirebaseAuth, loadFirebaseAuth } from './firebase.ts';
 import {
   getFirestoreDocument,
   SERVER_TIMESTAMP_SENTINEL,
@@ -30,7 +30,7 @@ import {
   sanitizeCuratorHistoryList,
   type ConciergeFeedbackItem,
   type CuratorHistoryEntry,
-} from './recommender-engine.ts';
+} from './curator-storage.ts';
 
 export enum OperationType {
   CREATE = 'create',
@@ -63,16 +63,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const currentUser = getLoadedFirebaseAuth()?.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -356,6 +357,7 @@ export async function loadUserWorkspaceFromCloud(
 ): Promise<{ exists: boolean; data: CloudWorkspaceData | null; offline?: boolean }> {
   const path = `users/${uid}`;
   try {
+    const auth = getLoadedFirebaseAuth() ?? (await loadFirebaseAuth()).auth;
     const idToken = await auth.currentUser?.getIdToken().catch(() => null);
     const snap = await getFirestoreDocument(['users', uid], idToken);
     if (!snap.exists || !snap.data) {
@@ -425,6 +427,7 @@ export async function saveUserWorkspaceToCloud(
   const prepared = prepareWorkspaceForCloudSync(workspace);
 
   try {
+    const auth = getLoadedFirebaseAuth() ?? (await loadFirebaseAuth()).auth;
     const idToken = await auth.currentUser?.getIdToken();
     if (!idToken) {
       return false;

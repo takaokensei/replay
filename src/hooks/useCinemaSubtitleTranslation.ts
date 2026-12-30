@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import {
+  fetchAnimeDetailsCached,
+  getCachedAnimeDetails,
+} from '@/src/lib/anime-details-cache';
 import { buildApiUrl } from '@/src/lib/api';
 import { tryTranslateBatchInBrowser } from '@/src/lib/browser-translator';
 import type { AppLocale } from '@/src/lib/i18n';
@@ -8,7 +12,10 @@ import {
   applyTranslatedBatchToCurrentCues,
   buildCueEquivalenceClasses,
   buildSourceKeyedTranslationCache,
+  buildSubtitleStoryContextFromDetails,
   buildSubtitleTranslationCacheKey,
+  computeRemainingRateLimitCooldownMs,
+  extractCastGlossaryNames,
   extractStatisticalAnimeGlossary,
   formatSubtitleTargetLabel,
   hydrateCachedTranslationsForCues,
@@ -20,15 +27,19 @@ import {
   saveCachedTranslatedCuesBySource,
   selectNextTranslationBatch,
   shouldAutoTranslateSubtitleTrack,
+  shouldCommitTranslationBatchResult,
+  type SubtitleStoryContext,
   type SubtitleTrackLike,
   type SubtitleTranslationEngine,
 } from '@/src/lib/subtitle-translator';
 
-const LIVE_TRANSLATE_FETCH_TIMEOUT_MS = 14_000;
+const LIVE_TRANSLATE_FETCH_TIMEOUT_MS = 19_000;
+const LIVE_TRANSLATE_AUDIO_FETCH_TIMEOUT_MS = 26_000;
 
 export interface UseCinemaSubtitleTranslationOptions {
   open: boolean;
   animeTitle: string;
+  malId?: number | null;
   episodeResumeKey: string;
   activeSubtitleId: string | null;
   activeSubtitleOption: SubtitleTrackLike | null;
@@ -38,11 +49,15 @@ export interface UseCinemaSubtitleTranslationOptions {
   loadingSubtitles: boolean;
   locale: AppLocale;
   profileId?: string;
+  driveStreamTicket?: string | null;
+  activeAudioStreamIndex?: number | null;
+  audioAssistedTranslation?: boolean;
 }
 
 export function useCinemaSubtitleTranslation({
   open,
   animeTitle,
+  malId = null,
   episodeResumeKey,
   activeSubtitleId,
   activeSubtitleOption,
@@ -52,6 +67,9 @@ export function useCinemaSubtitleTranslation({
   loadingSubtitles,
   locale,
   profileId,
+  driveStreamTicket = null,
+  activeAudioStreamIndex = null,
+  audioAssistedTranslation = false,
 }: UseCinemaSubtitleTranslationOptions) {
   const [liveTranslateEnabled, setLiveTranslateEnabled] = useState(false);
   const [liveTranslateManualOverride, setLiveTranslateManualOverride] = useState<boolean | null>(
@@ -62,6 +80,7 @@ export function useCinemaSubtitleTranslation({
   const [liveTranslateError, setLiveTranslateError] = useState<string | null>(null);
   const [liveTranslateEngine, setLiveTranslateEngine] =
     useState<SubtitleTranslationEngine | null>(null);
+  const [storyContext, setStoryContext] = useState<SubtitleStoryContext | null>(null);
 
   const liveTranslateInFlightRef = useRef(false);
   const liveTranslateCurrentTimeRef = useRef(0);
@@ -69,7 +88,50 @@ export function useCinemaSubtitleTranslation({
   const liveTranslateConsecutiveErrorsRef = useRef(0);
   const translatedCuesMapRef = useRef<Record<number, string>>({});
   const episodeSubtitleGlossaryRef = useRef<string[]>([]);
+  const storyContextRef = useRef<SubtitleStoryContext | null>(null);
+  const driveStreamTicketRef = useRef<string | null>(driveStreamTicket);
+  const activeAudioStreamIndexRef = useRef<number | null>(activeAudioStreamIndex);
+  const audioAssistedTranslationRef = useRef<boolean>(audioAssistedTranslation);
+  const activeSubtitleIdRef = useRef<string | null>(activeSubtitleId);
+  const episodeResumeKeyRef = useRef<string>(episodeResumeKey);
+  const liveTranslateRateLimitUntilRef = useRef<number>(0);
   const liveTranslateWakeFnRef = useRef<(() => void) | null>(null);
+
+  storyContextRef.current = storyContext;
+  driveStreamTicketRef.current = driveStreamTicket;
+  activeAudioStreamIndexRef.current = activeAudioStreamIndex;
+  audioAssistedTranslationRef.current = audioAssistedTranslation;
+  activeSubtitleIdRef.current = activeSubtitleId;
+  episodeResumeKeyRef.current = episodeResumeKey;
+
+  // Stage 2: Hydrate anime synopsis & cast gender roster from local details cache (or lazy fetch)
+  useEffect(() => {
+    const malIdKey =
+      typeof malId === 'number' && Number.isInteger(malId) && malId > 0
+        ? String(malId)
+        : null;
+    if (!open || !malIdKey) {
+      setStoryContext(null);
+      return;
+    }
+
+    const cached = getCachedAnimeDetails(malIdKey);
+    if (cached) {
+      setStoryContext(buildSubtitleStoryContextFromDetails(cached));
+      return;
+    }
+
+    let cancelled = false;
+    setStoryContext(null);
+    void fetchAnimeDetailsCached(malIdKey).then((details) => {
+      if (cancelled || !details) return;
+      setStoryContext(buildSubtitleStoryContextFromDetails(details));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, malId]);
 
   const liveTranslateTargetLang = useMemo(() => {
     const prefs = loadPlayerPreferences(undefined, profileId);
@@ -94,10 +156,22 @@ export function useCinemaSubtitleTranslation({
     [activeSubtitleCues, liveTranslateEnabled, translatedCuesMap]
   );
 
-  const episodeSubtitleGlossary = useMemo(
-    () => extractStatisticalAnimeGlossary(activeSubtitleCues, animeTitle),
-    [activeSubtitleCues, animeTitle]
-  );
+  const episodeSubtitleGlossary = useMemo(() => {
+    const statistical = extractStatisticalAnimeGlossary(activeSubtitleCues, animeTitle);
+    const castNames = extractCastGlossaryNames(storyContext?.cast);
+    if (castNames.length === 0) return statistical;
+    const seen = new Set(statistical.map((t) => t.toLowerCase()));
+    const merged = [...statistical];
+    for (const name of castNames) {
+      const lower = name.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        merged.push(name);
+      }
+      if (merged.length >= 44) break;
+    }
+    return merged;
+  }, [activeSubtitleCues, animeTitle, storyContext?.cast]);
 
   const subtitleEquivalence = useMemo(
     () => buildCueEquivalenceClasses(activeSubtitleCues),
@@ -124,7 +198,8 @@ export function useCinemaSubtitleTranslation({
               buildSubtitleTranslationCacheKey(
                 episodeResumeKey,
                 activeSubtitleOption.id,
-                liveTranslateTargetLang
+                liveTranslateTargetLang,
+                { audioAssisted: audioAssistedTranslation }
               )
             )
           : undefined;
@@ -151,6 +226,7 @@ export function useCinemaSubtitleTranslation({
     },
     [
       activeSubtitleOption,
+      audioAssistedTranslation,
       episodeResumeKey,
       liveTranslateEnabled,
       liveTranslateSourceCode,
@@ -206,7 +282,8 @@ export function useCinemaSubtitleTranslation({
       const cacheKey = buildSubtitleTranslationCacheKey(
         episodeResumeKey,
         activeSubtitleOption.id,
-        liveTranslateTargetLang
+        liveTranslateTargetLang,
+        { audioAssisted: audioAssistedTranslation }
       );
       const cachedBySource = loadCachedTranslatedCuesBySource(cacheKey);
       const hydrated = hydrateCachedTranslationsForCues(
@@ -224,9 +301,13 @@ export function useCinemaSubtitleTranslation({
       translatedCuesMapRef.current = {};
       setTranslatedCuesMap({});
     }
+    if (nextEnabled) {
+      liveTranslateWakeFnRef.current?.();
+    }
   }, [
     activeSubtitleCuesRef,
     activeSubtitleOption,
+    audioAssistedTranslation,
     episodeResumeKey,
     liveTranslateManualOverride,
     liveTranslateSourceCode,
@@ -290,6 +371,18 @@ export function useCinemaSubtitleTranslation({
     };
     liveTranslateWakeFnRef.current = triggerWake;
 
+    const onWindowOnline = () => {
+      if (cancelled) return;
+      if (pausedOnError || liveTranslateConsecutiveErrorsRef.current > 0) {
+        liveTranslateConsecutiveErrorsRef.current = 0;
+        setLiveTranslateError(null);
+        triggerWake();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onWindowOnline);
+    }
+
     const waitUntilWoken = (ms: number): Promise<void> =>
       new Promise((resolve) => {
         if (cancelled) {
@@ -308,12 +401,40 @@ export function useCinemaSubtitleTranslation({
         const timer = window.setTimeout(finish, ms);
       });
 
+    const sleepUninterruptible = (ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        if (cancelled || ms <= 0) {
+          resolve();
+          return;
+        }
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(() => {
+          sessionController.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        sessionController.signal.addEventListener('abort', onAbort, { once: true });
+      });
+
     void (async () => {
       const sourceCode = inferSourceTrackCode(activeSubtitleOption);
+      const sessionTrackId = activeSubtitleOption.id;
+      const sessionEpisodeKey = episodeResumeKey;
+      const sessionAudioAssisted = audioAssistedTranslation;
 
       while (!cancelled) {
         if (pausedOnError) {
           await waitUntilWoken(60_000);
+          continue;
+        }
+
+        const remainingRateLimitMs = computeRemainingRateLimitCooldownMs(
+          liveTranslateRateLimitUntilRef.current
+        );
+        if (remainingRateLimitMs > 0) {
+          await sleepUninterruptible(remainingRateLimitMs);
           continue;
         }
 
@@ -336,13 +457,14 @@ export function useCinemaSubtitleTranslation({
         );
         const initialBatchSize = needsImmediateBootstrap ? 6 : 20;
 
+        const activeCast = storyContextRef.current?.cast;
         let plan = selectNextTranslationBatch(
           cues,
           currentMap,
           playheadNow,
           initialBatchSize,
-          4,
-          { deduplicate: true, horizonSeconds: 210 }
+          6,
+          { deduplicate: true, horizonSeconds: 210, cast: activeCast }
         );
         if (!plan) {
           await waitUntilWoken(3500);
@@ -350,9 +472,10 @@ export function useCinemaSubtitleTranslation({
         }
         if (!plan.inPlayheadHorizon) {
           plan =
-            selectNextTranslationBatch(cues, currentMap, playheadNow, 28, 4, {
+            selectNextTranslationBatch(cues, currentMap, playheadNow, 28, 6, {
               deduplicate: true,
               horizonSeconds: 210,
+              cast: activeCast,
             }) ?? plan;
         }
 
@@ -371,8 +494,8 @@ export function useCinemaSubtitleTranslation({
           translatedCuesMapRef.current,
           liveTranslateCurrentTimeRef.current,
           needsImmediateBootstrap ? 6 : plan.inPlayheadHorizon ? 20 : 28,
-          4,
-          { deduplicate: true, horizonSeconds: 210 }
+          6,
+          { deduplicate: true, horizonSeconds: 210, cast: storyContextRef.current?.cast }
         );
         if (!freshPlan) continue;
 
@@ -380,13 +503,23 @@ export function useCinemaSubtitleTranslation({
         setLiveTranslateBusy(true);
 
         const prefs = loadPlayerPreferences(undefined, profileId);
-        const requestedMode = prefs.subtitleTranslationMode === 'smart' ? 'smart' : 'fast';
+        const requestedMode =
+          prefs.subtitleTranslationMode === 'smart' || sessionAudioAssisted
+            ? 'smart'
+            : 'fast';
+        const useAudioAssistNow = Boolean(
+          requestedMode === 'smart' &&
+            sessionAudioAssisted &&
+            driveStreamTicketRef.current
+        );
         const requestController = new AbortController();
         const onSessionAbort = () => requestController.abort();
         sessionController.signal.addEventListener('abort', onSessionAbort, { once: true });
         const timeoutId = window.setTimeout(
           () => requestController.abort(),
-          LIVE_TRANSLATE_FETCH_TIMEOUT_MS
+          useAudioAssistNow
+            ? LIVE_TRANSLATE_AUDIO_FETCH_TIMEOUT_MS
+            : LIVE_TRANSLATE_FETCH_TIMEOUT_MS
         );
 
         let retryBackoffMs = 0;
@@ -410,7 +543,7 @@ export function useCinemaSubtitleTranslation({
             }
           }
 
-          // Tier 2 / 3: Context-aware Server Neural MT + Gemini Helium smart mode
+          // Tier 2 / 3: Context-aware Server Neural MT + Gemini Helium smart/audio mode
           if (incoming.length === 0 && !requestController.signal.aborted && !cancelled) {
             const res = await fetch(buildApiUrl('/api/subtitles/translate'), {
               method: 'POST',
@@ -421,6 +554,13 @@ export function useCinemaSubtitleTranslation({
                 animeTitle,
                 mode: requestedMode,
                 glossary: episodeSubtitleGlossaryRef.current,
+                storyContext: storyContextRef.current ?? undefined,
+                audioAssist: useAudioAssistNow
+                  ? {
+                      driveTicket: driveStreamTicketRef.current,
+                      audioStreamIndex: activeAudioStreamIndexRef.current,
+                    }
+                  : undefined,
                 previousContext: freshPlan.previousContext,
                 previousContextSource: freshPlan.previousContextSource,
                 nextContext: freshPlan.nextContext,
@@ -445,6 +585,7 @@ export function useCinemaSubtitleTranslation({
                     ? data.retryAfterSeconds
                     : 6;
               retryBackoffMs = Math.min(18_000, Math.max(2500, waitSec * 1000));
+              liveTranslateRateLimitUntilRef.current = Date.now() + retryBackoffMs;
             } else if (!res.ok) {
               throw new Error(
                 data.error ||
@@ -465,7 +606,19 @@ export function useCinemaSubtitleTranslation({
             }
           }
 
-          if (!cancelled && incoming.length > 0) {
+          const canCommitBatch =
+            !cancelled &&
+            incoming.length > 0 &&
+            shouldCommitTranslationBatchResult({
+              requestEpisodeKey: sessionEpisodeKey,
+              currentEpisodeKey: episodeResumeKeyRef.current,
+              requestTrackId: sessionTrackId,
+              currentTrackId: activeSubtitleIdRef.current,
+              requestAudioAssisted: sessionAudioAssisted,
+              currentAudioAssisted: audioAssistedTranslationRef.current,
+            });
+
+          if (canCommitBatch) {
             liveTranslateConsecutiveErrorsRef.current = 0;
             setLiveTranslateEngine(resolvedEngine);
             setLiveTranslateError(null);
@@ -480,11 +633,17 @@ export function useCinemaSubtitleTranslation({
                 { targetLang: liveTranslateTargetLang }
               );
               translatedCuesMapRef.current = next;
-              if (episodeResumeKey && latestCues.length > 0) {
+              const canPersistAudioCache =
+                !sessionAudioAssisted ||
+                resolvedEngine === 'gemini-audio' ||
+                resolvedEngine === 'gemini-ai' ||
+                resolvedEngine === 'cache';
+              if (sessionEpisodeKey && latestCues.length > 0 && canPersistAudioCache) {
                 const cacheKey = buildSubtitleTranslationCacheKey(
-                  episodeResumeKey,
-                  activeSubtitleOption.id,
-                  liveTranslateTargetLang
+                  sessionEpisodeKey,
+                  sessionTrackId,
+                  liveTranslateTargetLang,
+                  { audioAssisted: sessionAudioAssisted }
                 );
                 const existingBySource = loadCachedTranslatedCuesBySource(cacheKey);
                 const mergedBySource = buildSourceKeyedTranslationCache(
@@ -549,6 +708,9 @@ export function useCinemaSubtitleTranslation({
     return () => {
       cancelled = true;
       sessionController.abort();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onWindowOnline);
+      }
       liveTranslateWakeFnRef.current = null;
       liveTranslateInFlightRef.current = false;
       if (wakeResolve) {
@@ -561,6 +723,7 @@ export function useCinemaSubtitleTranslation({
     activeSubtitleCuesRef,
     activeSubtitleOption,
     animeTitle,
+    audioAssistedTranslation,
     episodeResumeKey,
     liveTranslateEnabled,
     liveTranslateTargetLang,
@@ -591,11 +754,19 @@ export function useCinemaSubtitleTranslation({
       const engineTag =
         liveTranslateEngine === 'browser-local'
           ? ' · Local'
-          : liveTranslateEngine === 'gemini-ai'
-            ? ' · IA'
-            : liveTranslateEngine === 'neural-free' || liveTranslateEngine === 'mymemory-free'
-              ? ' · Neural'
-              : '';
+          : liveTranslateEngine === 'gemini-audio'
+            ? locale === 'en'
+              ? ' · AI + Audio'
+              : locale === 'ja'
+                ? ' · AI+音声'
+                : ' · IA + Áudio'
+            : liveTranslateEngine === 'gemini-ai'
+              ? locale === 'en'
+                ? ' · AI'
+                : ' · IA'
+              : liveTranslateEngine === 'neural-free' || liveTranslateEngine === 'mymemory-free'
+                ? ' · Neural'
+                : '';
       return `${liveTranslatePairLabel}${engineTag} · ${Object.keys(translatedCuesMap).length}/${activeSubtitleCues.length}${liveTranslateBusy ? '…' : ''}`;
     }
     if (loadingSubtitles) {

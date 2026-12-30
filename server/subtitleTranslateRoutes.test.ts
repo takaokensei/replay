@@ -11,12 +11,14 @@ import {
   resolveWithTimeout,
 } from './subtitleTranslateRoutes.ts';
 import {
+  buildDriveAudioClipFfmpegArgs,
   buildDriveAutoSyncFfmpegArgs,
   buildDriveSubtitleFfmpegArgs,
   buildDriveTranscodeFfmpegArgs,
   parseFramecrcInitialOffsetSeconds,
 } from './driveStreamRoutes.ts';
 import { buildTranscodeStreamUrl } from '../src/lib/player-utils.ts';
+import { stripLeadingStutterForMt } from '../src/lib/subtitle-translator.ts';
 
 test('packClustersForDelimiterBatch encodes multi-speaker line breaks and respects chunk limits', () => {
   const chunks = packClustersForDelimiterBatch([
@@ -330,5 +332,131 @@ test('buildGeminiSubtitleTranslationPrompt includes previousContextSource, nextC
   assert.match(prompt.input, /Yeah, like normal classmates\./);
 });
 
+test('Stage 1 assignClusterTranslationsToCues localizes stripped leading stutter and repairs B-Mas mismatches', () => {
+  const src = 'B-But then it says that he was taken in by this "master,"';
+  const stripped = stripLeadingStutterForMt(src);
+  const out = assignClusterTranslationsToCues(
+    [
+      {
+        id: 0,
+        cluster: {
+          items: [{ index: 5, text: src }],
+          mergedText: src,
+          weights: [src.length],
+        },
+        tokens: [],
+        leadingStutter: stripped.stutter,
+      },
+    ],
+    new Map([[0, 'Mas aí diz que ele foi acolhido por esse "mestre",']]),
+    'pt-BR'
+  );
+  assert.equal(out.get(5), 'M-Mas aí diz que ele foi acolhido por esse "mestre",');
+});
 
+test('Stage 2+3 buildSubtitleTmKey scopes by speaker, speakerGender, and audioAssisted mode', () => {
+  const femaleKey = buildSubtitleTmKey({
+    normSourceLang: 'en',
+    targetLang: 'pt-BR',
+    mode: 'smart',
+    cueText: 'Thank you.',
+    previousSourceText: 'Here is your umbrella.',
+    speaker: 'Senjougahara',
+    speakerGender: 'female',
+  });
+  const maleKey = buildSubtitleTmKey({
+    normSourceLang: 'en',
+    targetLang: 'pt-BR',
+    mode: 'smart',
+    cueText: 'Thank you.',
+    previousSourceText: 'Here is your umbrella.',
+    speaker: 'Araragi',
+    speakerGender: 'male',
+  });
+  const audioFemaleKey = buildSubtitleTmKey({
+    normSourceLang: 'en',
+    targetLang: 'pt-BR',
+    mode: 'smart',
+    cueText: 'Thank you.',
+    previousSourceText: 'Here is your umbrella.',
+    speaker: 'Senjougahara',
+    speakerGender: 'female',
+    audioAssisted: true,
+  });
 
+  assert.ok(femaleKey && maleKey && audioFemaleKey);
+  assert.notEqual(femaleKey, maleKey);
+  assert.notEqual(femaleKey, audioFemaleKey);
+});
+
+test('Stage 2+3 buildGeminiSubtitleTranslationPrompt injects storyContext cast genders, stutter rules, and relative audio clip offsets', () => {
+  const prompt = buildGeminiSubtitleTranslationPrompt({
+    items: [
+      {
+        index: 0,
+        text: 'Thank you.',
+        startSeconds: 61.5,
+        endSeconds: 63.0,
+        speaker: 'Senjougahara',
+        speakerGender: 'female',
+      },
+    ],
+    sourceLang: 'EN',
+    targetLang: 'pt-BR',
+    animeTitle: 'Bakemonogatari',
+    previousContext: ['[Araragi (M)]: Aqui está.'],
+    previousContextSource: ['Here you go.'],
+    glossary: ['Senjougahara'],
+    storyContext: {
+      synopsis: 'Koyomi Araragi helps classmates afflicted by oddities.',
+      cast: [
+        { name: 'Hitagi Senjougahara', gender: 'female', role: 'main', aliases: ['Senjougahara'] },
+        { name: 'Koyomi Araragi', gender: 'male', role: 'main', aliases: ['Araragi'] },
+      ],
+    },
+    audioClip: { startSeconds: 60.0, durationSeconds: 12.0 },
+  });
+
+  assert.match(prompt.systemInstruction, /Obrigada/);
+  assert.match(prompt.systemInstruction, /você está perdida/);
+  assert.match(prompt.systemInstruction, /`spk`/);
+  assert.match(prompt.systemInstruction, /`to`/);
+  assert.match(prompt.systemInstruction, /cafonice/);
+  assert.match(prompt.systemInstruction, /M-Mas/);
+  assert.match(prompt.systemInstruction, /clipStart\/clipEnd/);
+  assert.match(prompt.input, /Hitagi Senjougahara/);
+  assert.match(prompt.input, /"speakerGender":"female"/);
+  assert.match(prompt.input, /"clipStart":1\.5/);
+  assert.match(prompt.input, /"clipEnd":3/);
+});
+
+test('Stage 3 buildDriveAudioClipFfmpegArgs enforces 16kHz mono 32kbps MP3 and clamps duration & indices safely', () => {
+  const args = buildDriveAudioClipFfmpegArgs({
+    driveUrl: 'https://www.googleapis.com/drive/v3/files/abc12345?alt=media',
+    accessToken: 'tok_xyz',
+    startSeconds: 61.24,
+    durationSeconds: 999,
+    audioStreamIndex: 1,
+  });
+
+  assert.equal(args[args.indexOf('-ss') + 1], '61.2');
+  assert.equal(args[args.indexOf('-t') + 1], '34');
+  assert.equal(args[args.indexOf('-map') + 1], '0:1');
+  assert.equal(args[args.indexOf('-c:a') + 1], 'libmp3lame');
+  assert.equal(args[args.indexOf('-ac') + 1], '1');
+  assert.equal(args[args.indexOf('-ar') + 1], '16000');
+  assert.equal(args[args.indexOf('-b:a') + 1], '32k');
+  assert.equal(args[args.indexOf('-f') + 1], 'mp3');
+
+  // Out-of-range audioStreamIndex falls back to default audio stream 0:a:0? and minimum duration 4s
+  const fallbackArgs = buildDriveAudioClipFfmpegArgs({
+    driveUrl: 'https://www.googleapis.com/drive/v3/files/abc12345?alt=media',
+    accessToken: 'tok_xyz',
+    startSeconds: -10,
+    durationSeconds: 1,
+    audioStreamIndex: 999,
+  });
+  assert.equal(fallbackArgs.includes('-ss'), false);
+  assert.equal(fallbackArgs[fallbackArgs.indexOf('-t') + 1], '4');
+  assert.equal(fallbackArgs[fallbackArgs.indexOf('-map') + 1], '0:a:0?');
+});

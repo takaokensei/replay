@@ -10,8 +10,11 @@ import {
   buildDriveIndexSnapshot,
   computeDiceSimilarity,
   extractSeasonNumber,
+  loadAllLinkedDriveSourcesMap,
+  loadDriveIndexSnapshot,
   matchAnimeToIndexedDriveFolderDetailed,
   resolveDriveMatchesForLibrary,
+  saveDriveIndexSnapshot,
 } from './drive-indexer';
 import {
   computeCollectionCounts,
@@ -272,3 +275,63 @@ test('filterAndSortGames and computeCollectionCounts support In Drive streaming 
     [1]
   );
 });
+
+test('loadAllLinkedDriveSourcesMap isolates corrupted JSON entries and saveDriveIndexSnapshot(null) removes stale keys', () => {
+  const backing = new Map<string, string>();
+  let removeCalls = 0;
+  const store = {
+    get length() {
+      return backing.size;
+    },
+    key(index: number) {
+      return Array.from(backing.keys())[index] ?? null;
+    },
+    getItem(key: string) {
+      return backing.has(key) ? backing.get(key)! : null;
+    },
+    setItem(key: string, value: string) {
+      backing.set(key, value);
+    },
+    removeItem(key: string) {
+      removeCalls += 1;
+      backing.delete(key);
+    },
+  };
+
+  store.setItem(
+    'replay:anime-drive:mal-1',
+    JSON.stringify({
+      id: 'folder-1',
+      name: 'Cowboy Bebop',
+      kind: 'folder',
+      mimeType: 'application/vnd.google-apps.folder',
+      linkedAt: '2026-12-24T00:00:00.000Z',
+    })
+  );
+  // Corrupt middle entry must NOT abort loading subsequent valid links
+  store.setItem('replay:anime-drive:mal-999', '{broken-json');
+  store.setItem(
+    'replay:anime-drive:mal-2',
+    JSON.stringify({
+      id: 'folder-2',
+      name: 'Sousou no Frieren',
+      kind: 'folder',
+      mimeType: 'application/vnd.google-apps.folder',
+      linkedAt: '2026-12-24T00:00:00.000Z',
+    })
+  );
+
+  const loaded = loadAllLinkedDriveSourcesMap(store);
+  assert.equal(loaded.size, 2);
+  assert.equal(loaded.get('mal-1')?.id, 'folder-1');
+  assert.equal(loaded.get('mal-2')?.id, 'folder-2');
+  assert.equal(loaded.has('mal-999'), false);
+
+  const snap = buildDriveIndexSnapshot('root-1', 'Animes', []);
+  saveDriveIndexSnapshot(snap, 'profile-test', store);
+  assert.ok(loadDriveIndexSnapshot('profile-test', store));
+  saveDriveIndexSnapshot(null, 'profile-test', store);
+  assert.equal(removeCalls, 1);
+  assert.equal(loadDriveIndexSnapshot('profile-test', store), null);
+});
+

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildUnifiedSearchResults,
   filterSpotlightCommands,
+  formatUnifiedSearchLiveStatus,
+  getUnifiedSearchOptionId,
+  resolveUnifiedSearchActiveDescendant,
+  stepUnifiedSearchIndex,
   type SpotlightCommandItem,
 } from './unified-search.ts';
 import {
@@ -405,5 +409,57 @@ test('prepareWorkspaceForCloudSync and mergeCloudWorkspaceWithLocal bound and me
   assert.equal(mergedHist[1].id, 'cur-local-1');
 });
 
+test('unified search combobox helpers sanitize option ids and avoid dangling aria-activedescendant', () => {
+  assert.equal(
+    getUnifiedSearchOptionId('title-42'),
+    'replay-unified-search-opt-title-42'
+  );
+  assert.equal(
+    getUnifiedSearchOptionId('drive-abc/123:x'),
+    'replay-unified-search-opt-drive-abc_123_x'
+  );
 
+  const hits = [{ id: 'title-1' }, { id: 'char-2' }, { id: 'drive-3' }];
+  // Closed popover MUST yield undefined so aria-activedescendant is never dangling
+  assert.equal(resolveUnifiedSearchActiveDescendant(hits, 0, false), undefined);
+  assert.equal(resolveUnifiedSearchActiveDescendant([], 0, true), undefined);
+  // Open popover resolves valid index and clamps out-of-range indices safely
+  assert.equal(
+    resolveUnifiedSearchActiveDescendant(hits, 1, true),
+    'replay-unified-search-opt-char-2'
+  );
+  assert.equal(
+    resolveUnifiedSearchActiveDescendant(hits, 99, true),
+    'replay-unified-search-opt-drive-3'
+  );
+  assert.equal(
+    resolveUnifiedSearchActiveDescendant(hits, -5, true),
+    'replay-unified-search-opt-title-1'
+  );
+});
 
+test('stepUnifiedSearchIndex wraps ArrowUp/ArrowDown and jumps to Home/End boundaries', () => {
+  assert.equal(stepUnifiedSearchIndex(0, 3, 'ArrowDown'), 1);
+  assert.equal(stepUnifiedSearchIndex(2, 3, 'ArrowDown'), 0);
+  assert.equal(stepUnifiedSearchIndex(0, 3, 'ArrowUp'), 2);
+  assert.equal(stepUnifiedSearchIndex(2, 3, 'ArrowUp'), 1);
+  assert.equal(stepUnifiedSearchIndex(2, 3, 'Home'), 0);
+  assert.equal(stepUnifiedSearchIndex(0, 3, 'End'), 2);
+  assert.equal(stepUnifiedSearchIndex(0, 0, 'ArrowDown'), 0);
+});
+
+test('formatUnifiedSearchLiveStatus returns polite PT/EN result summaries for >=2 char queries', () => {
+  assert.equal(formatUnifiedSearchLiveStatus(0, 'e', true), '');
+  assert.equal(
+    formatUnifiedSearchLiveStatus(0, 'xyz', false),
+    'No quick results for "xyz".'
+  );
+  assert.equal(
+    formatUnifiedSearchLiveStatus(1, 'Elden', false),
+    '1 quick result available for "Elden".'
+  );
+  assert.equal(
+    formatUnifiedSearchLiveStatus(4, 'Elden', true),
+    '4 resultados rápidos disponíveis para "Elden".'
+  );
+});

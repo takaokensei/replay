@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownCircle,
@@ -37,7 +37,7 @@ import type { User } from '@firebase/auth';
 import { FavoriteToggleButton } from '@/src/components/FavoriteToggleButton';
 import { PgSyncStatusBadge } from '@/src/components/PgSyncStatusBadge';
 import { ReplayLogo, SidebarToggleIcon } from '@/src/components/ReplayLogo';
-import { ProfileAvatarBadge } from '@/src/components/ProfileSwitcherModal';
+import { ProfileAvatarBadge } from '@/src/components/ProfileAvatarBadge';
 import { PWAInstallMenuItem } from '@/src/components/PWAInstallButton';
 import { formatPlatformShortcut } from '@/src/lib/api';
 import type { PgSyncSnapshot } from '@/src/lib/pg-offline-queue';
@@ -60,9 +60,14 @@ import type {
   SidebarCollection,
 } from '@/src/lib/games-logic';
 import type { AppLocale } from '@/src/lib/i18n';
-import type {
-  UnifiedSearchHit,
-  UnifiedSearchResults,
+import {
+  UNIFIED_SEARCH_LISTBOX_ID,
+  formatUnifiedSearchLiveStatus,
+  getUnifiedSearchOptionId,
+  resolveUnifiedSearchActiveDescendant,
+  stepUnifiedSearchIndex,
+  type UnifiedSearchHit,
+  type UnifiedSearchResults,
 } from '@/src/lib/unified-search';
 import { useI18n } from '@/src/hooks/useI18n';
 import {
@@ -125,7 +130,7 @@ interface ToolbarProps {
   onClearPgQueue?: () => void;
 }
 
-export function Toolbar({
+export const Toolbar = memo(function Toolbar({
   sidebarCollapsed,
   onToggleSidebar,
   activeMediaType,
@@ -189,9 +194,33 @@ export function Toolbar({
     Boolean(onSelectSearchHit) &&
     flatHits.length > 0;
 
+  const flatIndexById = useMemo(
+    () => new Map(flatHits.map((hit, idx) => [hit.id, idx])),
+    [flatHits]
+  );
+
+  const activeOptionId = resolveUnifiedSearchActiveDescendant(
+    flatHits,
+    activeHitIndex,
+    showSearchPopover
+  );
+
+  const searchLiveStatus = formatUnifiedSearchLiveStatus(
+    flatHits.length,
+    searchQuery,
+    isPt
+  );
+
   useEffect(() => {
     setActiveHitIndex(0);
   }, [searchQuery]);
+
+  useEffect(() => {
+    if (!showSearchPopover || !activeOptionId) return;
+    document
+      .getElementById(activeOptionId)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [showSearchPopover, activeOptionId]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -275,6 +304,12 @@ export function Toolbar({
   });
   const settingsShortcut = formatPlatformShortcut({ key: ',', mod: true });
 
+  const skipAccountMenuCloseFocusRef = useRef(false);
+  const selectModalAction = (action: () => void) => () => {
+    skipAccountMenuCloseFocusRef.current = true;
+    action();
+  };
+
   const renderAccountMenu = () => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -296,7 +331,16 @@ export function Toolbar({
           </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[260px]">
+      <DropdownMenuContent
+        align="end"
+        className="min-w-[260px]"
+        onCloseAutoFocus={(event) => {
+          if (skipAccountMenuCloseFocusRef.current) {
+            skipAccountMenuCloseFocusRef.current = false;
+            event.preventDefault();
+          }
+        }}
+      >
         <div className="flex items-center gap-2.5 px-2.5 py-2">
           <ProfileAvatarBadge profile={activeProfile} size="sm" />
           <div className="min-w-0 flex-1">
@@ -367,7 +411,7 @@ export function Toolbar({
 
         <DropdownMenuItem
           data-testid="menu-switch-profile"
-          onSelect={onOpenProfileSwitcher}
+          onSelect={selectModalAction(onOpenProfileSwitcher)}
         >
           <Users className="h-4 w-4 text-[var(--accent)]" />
           <span className="flex-1">
@@ -381,7 +425,7 @@ export function Toolbar({
         {onOpenSettings && (
           <DropdownMenuItem
             data-testid="menu-open-settings"
-            onSelect={onOpenSettings}
+            onSelect={selectModalAction(onOpenSettings)}
           >
             <Settings className="h-4 w-4 text-[var(--accent)]" />
             <span className="flex-1">
@@ -399,7 +443,7 @@ export function Toolbar({
 
         <DropdownMenuItem
           data-testid="menu-profile-preferences"
-          onSelect={onOpenProfilePreferences}
+          onSelect={selectModalAction(onOpenProfilePreferences)}
         >
           <SlidersHorizontal className="h-4 w-4" />
           <span>
@@ -410,7 +454,7 @@ export function Toolbar({
         {onOpenOnboarding && (
           <DropdownMenuItem
             data-testid="menu-open-onboarding"
-            onSelect={onOpenOnboarding}
+            onSelect={selectModalAction(onOpenOnboarding)}
           >
             <Compass className="h-4 w-4" />
             <span>
@@ -961,7 +1005,10 @@ export function Toolbar({
               type="search"
               role="combobox"
               aria-expanded={showSearchPopover}
-              aria-controls="replay-unified-search-listbox"
+              aria-controls={
+                showSearchPopover ? UNIFIED_SEARCH_LISTBOX_ID : undefined
+              }
+              aria-activedescendant={activeOptionId}
               aria-autocomplete="list"
               value={searchQuery}
               onFocus={() => setSearchOpen(true)}
@@ -977,17 +1024,16 @@ export function Toolbar({
                   }
                   return;
                 }
-                if (e.key === 'ArrowDown') {
+                if (
+                  e.key === 'ArrowDown' ||
+                  e.key === 'ArrowUp' ||
+                  e.key === 'Home' ||
+                  e.key === 'End'
+                ) {
                   e.preventDefault();
+                  const navKey = e.key;
                   setActiveHitIndex((prev) =>
-                    flatHits.length > 0 ? (prev + 1) % flatHits.length : 0
-                  );
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  setActiveHitIndex((prev) =>
-                    flatHits.length > 0
-                      ? (prev - 1 + flatHits.length) % flatHits.length
-                      : 0
+                    stepUnifiedSearchIndex(prev, flatHits.length, navKey)
                   );
                 } else if (e.key === 'Enter') {
                   const hit = flatHits[activeHitIndex];
@@ -1009,6 +1055,14 @@ export function Toolbar({
               aria-label={t.toolbar.searchAria}
               className="replay-glass-pill h-[38px] lg:h-[36px] w-full rounded-full pl-9 pr-[60px] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] transition-[border-color,box-shadow,background-color] duration-150 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus-visible:outline-none"
             />
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="sr-only"
+            >
+              {searchOpen ? searchLiveStatus : ''}
+            </div>
             {searchQuery ? (
               <button
                 type="button"
@@ -1052,8 +1106,13 @@ export function Toolbar({
             <AnimatePresence>
               {showSearchPopover && unifiedSearchResults && onSelectSearchHit && (
                 <motion.div
-                  id="replay-unified-search-listbox"
+                  id={UNIFIED_SEARCH_LISTBOX_ID}
                   role="listbox"
+                  aria-label={
+                    isPt
+                      ? 'Resultados rápidos da busca'
+                      : 'Quick search results'
+                  }
                   data-testid="unified-search-popover"
                   initial={{ opacity: 0, y: -4, scale: 0.985 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1067,11 +1126,12 @@ export function Toolbar({
                         {isPt ? 'Biblioteca' : 'Library'}
                       </div>
                       {unifiedSearchResults.titles.map((hit) => {
-                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const flatIdx = flatIndexById.get(hit.id) ?? -1;
                         const active = flatIdx === activeHitIndex;
                         return (
                           <button
                             key={hit.id}
+                            id={getUnifiedSearchOptionId(hit.id)}
                             type="button"
                             role="option"
                             aria-selected={active}
@@ -1135,11 +1195,12 @@ export function Toolbar({
                         {isPt ? 'Personagens favoritos' : 'Favorite Characters'}
                       </div>
                       {unifiedSearchResults.characters.map((hit) => {
-                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const flatIdx = flatIndexById.get(hit.id) ?? -1;
                         const active = flatIdx === activeHitIndex;
                         return (
                           <button
                             key={hit.id}
+                            id={getUnifiedSearchOptionId(hit.id)}
                             type="button"
                             role="option"
                             aria-selected={active}
@@ -1200,11 +1261,12 @@ export function Toolbar({
                         {isPt ? 'Pastas do Google Drive' : 'Google Drive Folders'}
                       </div>
                       {unifiedSearchResults.driveFolders.map((hit) => {
-                        const flatIdx = flatHits.findIndex((h) => h.id === hit.id);
+                        const flatIdx = flatIndexById.get(hit.id) ?? -1;
                         const active = flatIdx === activeHitIndex;
                         return (
                           <button
                             key={hit.id}
+                            id={getUnifiedSearchOptionId(hit.id)}
                             type="button"
                             role="option"
                             aria-selected={active}
@@ -1282,4 +1344,4 @@ export function Toolbar({
       </div>
     </header>
   );
-}
+});
