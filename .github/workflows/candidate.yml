@@ -1,0 +1,101 @@
+name: REPLAY candidate
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_USER: replay
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: replay_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U replay -d replay_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Only the initial integration PR needs sibling PRs that are not in main yet.
+      # No release, manual run or other PR can enter this path.
+      - name: Assemble integration test for PR 22 only (not a release candidate)
+        if: github.event_name == 'pull_request' && github.event.number == 22
+        run: |
+          set -eu
+          supplement() {
+            local sha=$1
+            shift
+            for file in "$@"; do
+              if [[ ! -e $file ]]; then
+                echo "Integration dependency $file @ $sha"
+                git show "$sha:$file" > "$file"
+              fi
+            done
+          }
+          if git diff --quiet f3dc0471a9340516b7ccc24fcd055bf70a5cdf84 HEAD -- bun.lock; then
+            echo "Integration lockfile from #8 @ 3d9a1fee59fb170f171d3bcf28e7481aec524945"
+            git show 3d9a1fee59fb170f171d3bcf28e7481aec524945:bun.lock > bun.lock
+          fi
+          supplement cd6af14c673592ec3ffdd26cc349ccbf9fbffad9 scripts/route-cost.py scripts/route-budgets.json
+          supplement c281a359dde5458a9a647816d3ae2e16a9058476 scripts/candidate-browser.py
+          supplement 869c4adb3f8c5c89e19b010322f1bdeb9e834798 scripts/candidate-evidence.py scripts/test-candidate-evidence.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Install browser and media tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 -m pip install playwright==1.62.0 pillow==13.0.0
+          python3 -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/bin"
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import os
+          with sync_playwright() as p:
+              (Path(os.environ['RUNNER_TEMP'])/'bin/chromium').symlink_to(p.chromium.executable_path)
+          PY
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund axe-core@4.11.1 web-vitals@5.1.0
+      - name: Run candidate checks
+        env:
+          REPLAY_VISUAL_APPROVED: ${{ vars.REPLAY_VISUAL_APPROVED }}
+          SQL_HOST: 127.0.0.1
+          SQL_USER: replay
+          SQL_PASSWORD: disposable
+          SQL_DB_NAME: replay_ci
+          TOOLS: ${{ runner.temp }}/tools/node_modules
+          EVIDENCE: ${{ runner.temp }}/candidate
+        run: bash scripts/check-candidate.sh
+      - name: Only synthetic diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/report.json
+            ${{ runner.temp }}/candidate/failure.png
+          retention-days: 5
+          if-no-files-found: ignore
