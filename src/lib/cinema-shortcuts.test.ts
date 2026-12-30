@@ -228,3 +228,11 @@ test('maps playback, chapter, bookmark, frame-step, speed, and percentage seek s
     { type: 'toggleShortcuts' }
   );
 });
+
+test('Space activates a focused Cinema button without toggling playback', () => {
+  const button = makeState({ isButtonTarget: true });
+  assert.equal(resolveCinemaShortcutAction(makeKey(' '), button), null);
+  for (const key of ['k', 'MediaPlayPause']) {
+    assert.deepEqual(resolveCinemaShortcutAction(makeKey(key), button), { type: 'togglePlay' });
+  }
+});
