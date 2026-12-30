@@ -35,6 +35,7 @@ const importMessages = {
   json: ['Invalid JSON. Check the file formatting.', 'JSON 形式を確認してください。', 'Arquivo JSON inválido. Verifique a formatação do arquivo.'],
   structure: ['Choose a REPLAY, Playnite or Heroic backup, or a list of titles.', 'バックアップまたはタイトル一覧を選択してください。', 'Estrutura JSON não reconhecida. Envie um backup REPLAY, Playnite, Heroic/Epic ou lista de títulos.'],
   titles: ['No valid titles found.', '有効なタイトルがありません。', 'Nenhum título válido encontrado.'],
+  quotes: ['Line {line} — Check the opening and closing quotes.', '{line} 行目の引用符の対応を確認してください。', 'Linha {line} — Confira as aspas de abertura e fechamento.'],
   header: ['No records found. Include a Title or Name column.', 'Title または Name 列を追加してください。', 'Nenhum registro encontrado. Inclua uma coluna Title, Name ou Nome.'],
   paste: ['Paste JSON or CSV to continue.', 'JSON または CSV を貼り付けてください。', 'Cole ou digite conteúdo JSON ou CSV antes de importar.'],
   spreadsheet: ['Spreadsheet / Playnite (CSV)', '表計算 / Playnite (CSV)', 'Planilha / Playnite (CSV)'],
@@ -812,15 +813,21 @@ function detectCsvDelimiter(normalized: string): '\t' | ';' | ',' {
   return ',';
 }
 
-export function parseCsvText(csvText: string): Array<Record<string, string>> {
+export function parseCsvText(csvText: string, options?: ParseImportOptions): Array<Record<string, string>> {
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentField = '';
   let inQuotes = false;
   let scannedRows = 0;
+  let line = 1;
+  let quoteLine = 0;
+  let afterQuote = false;
+
+  const quoteError = () =>
+    new Error(importMessage('quotes', options).replace('{line}', String(quoteLine)));
 
   const normalized = csvText.replace(/^\uFEFF/, '');
-  const delimiter = detectCsvDelimiter(normalized);
+  const delimiter = detectCsvDelimiter(normalized.trimStart());
 
   const pushCompletedRow = (): boolean => {
     currentRow.push(currentField);
@@ -836,6 +843,14 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
   for (let i = 0; i < normalized.length; i += 1) {
     const ch = normalized[i];
     const next = normalized[i + 1];
+    // Physical lines include blank lines and line breaks inside quoted fields.
+    if (ch === '\r' || (ch === '\n' && normalized[i - 1] !== '\r')) line += 1;
+
+    if (afterQuote) {
+      if (ch === ' ' || (ch === '\t' && delimiter !== '\t')) continue;
+      if (ch !== delimiter && ch !== '\r' && ch !== '\n') throw quoteError();
+      afterQuote = false;
+    }
 
     if (inQuotes) {
       if (ch === '"' && next === '"') {
@@ -843,11 +858,15 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
         i += 1;
       } else if (ch === '"') {
         inQuotes = false;
+        afterQuote = true;
       } else {
         currentField += ch;
       }
+    } else if (ch === ' ' && currentField.length === 0) {
+      continue;
     } else if (ch === '"' && currentField.length === 0) {
       inQuotes = true;
+      quoteLine = line;
     } else if (ch === delimiter) {
       currentRow.push(currentField);
       currentField = '';
@@ -860,6 +879,8 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
       currentField += ch;
     }
   }
+
+  if (inQuotes) throw quoteError();
 
   if (
     rows.length < MAX_CSV_PARSED_ROWS &&
@@ -986,7 +1007,7 @@ export function parseImportFileContent(
   }
 
   // CSV / TSV path (supports IMDb CSV, REPLAY CSV, Playnite CSV/TSV, or generic spreadsheet)
-  const records = parseCsvText(trimmed);
+  const records = parseCsvText(content, options);
   if (records.length === 0) {
     throw new Error(importMessage('header', options));
   }
@@ -1092,7 +1113,7 @@ export function parseRawImportText(
       : preferredFormat;
 
   return parseImportFileContent(
-    trimmed,
+    rawText,
     resolvedFormat === 'json' ? 'editor-input.json' : 'editor-input.csv',
     options
   );

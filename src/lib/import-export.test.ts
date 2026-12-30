@@ -430,3 +430,29 @@ test('import errors respect the active language', () => {
     assert.equal(parseImportFileContent('Title,Platform\nTest,PC', 'test.csv', { locale }).games.length, 1);
   }
 });
+
+test('CSV errors identify the opening line even after blank and multiline rows', () => {
+  const csv = '\r\n  "Title";Notes\r\nOne;"first\r\nsecond"\r\nTwo;"oops\r\nThree;ok';
+  for (const [locale, message] of [
+    ['en', /Line 5.*quote/],
+    ['pt-BR', /Linha 5.*aspas/],
+    ['ja', /5 行目.*引用符/],
+  ] as const) {
+    assert.throws(() => parseImportFileContent(csv, 'list.csv', { locale }), message);
+    assert.throws(() => parseRawImportText(csv, 'auto', { locale }), message);
+  }
+});
+
+test('a later quoted title cannot silently close a malformed CSV field', () => {
+  assert.throws(
+    () => parseRawImportText('Title,Notes\nOne,"oops\n"Two",ok', 'csv', { locale: 'en' }),
+    /Line 2.*quote/
+  );
+});
+
+test('correcting a quoted TSV field restores both titles and preserves escapes', () => {
+  const text = 'Title\tNotes\rOne\t"first\rsecond ""part"""\r"Two"\tok';
+  const parsed = parseRawImportText(text, 'csv');
+  assert.deepEqual(parsed.games.map(game => game.title), ['One', 'Two']);
+  assert.equal(parsed.games[0].notes, 'first second "part"');
+});
