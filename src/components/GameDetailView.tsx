@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { GameCover } from '@/src/components/GameCover';
 import { GameAchievementsSection } from '@/src/components/GameAchievementsSection';
 import { AnimeDetailInsights } from '@/src/components/AnimeDetailInsights';
@@ -214,6 +214,8 @@ export function GameDetailView({
   onDeleteCommunityReview,
   onOpenGiftAnime,
 }: GameDetailViewProps) {
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
   const { locale, t } = useI18n();
   const isAnime = getItemMediaType(game) === 'anime';
   const statusLabels = isAnime ? t.animeStatuses : t.statuses;
@@ -939,10 +941,11 @@ export function GameDetailView({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      inert={!isPresent}
+      initial={reduceMotion ? false : { opacity: 0.8 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16, ease: APPLE_EASE }}
+      exit={{ opacity: 0, transition: { duration: reduceMotion ? 0 : 0.1 } }}
+      transition={{ duration: reduceMotion ? 0 : 0.14, ease: APPLE_EASE }}
       className="relative w-full pb-28 lg:pb-20"
     >
       {/* Full-bleed Apple TV+ Atmospheric Hero Stage with multi-stage seamless optical dissolve */}
