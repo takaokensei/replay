@@ -72,6 +72,7 @@ export function QuickEpisodeControl({
   const [isScrubbing, setIsScrubbing] = useState(false);
 
   const confirmTimerRef = useRef<number | null>(null);
+  const openedByKeyboard = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const pendingInputTextRef = useRef<string>(String(meta.watched));
 
@@ -156,6 +157,7 @@ export function QuickEpisodeControl({
   const handlePrimaryMarkClick = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (!meta.canIncrement) {
+      openedByKeyboard.current = e.detail === 0;
       setOpen(true);
       return;
     }
@@ -361,6 +363,9 @@ export function QuickEpisodeControl({
                 type="button"
                 data-testid={`${testIdPrefix}-ep-popover-trigger-${anime.id}`}
                 aria-label={adjustLabel}
+                onClick={(event) => {
+                  openedByKeyboard.current = event.detail === 0;
+                }}
                 aria-expanded={open}
                 className={cn(
                   'inline-flex items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.92] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
@@ -400,11 +405,15 @@ export function QuickEpisodeControl({
         align={align}
         side={side}
         data-testid="episode-progress-popover"
+        aria-label={adjustLabel}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         onOpenAutoFocus={(e) => {
-          // Keep keyboard focus clean without abruptly selecting text on pointer click
           e.preventDefault();
+          if (openedByKeyboard.current) {
+            inputRef.current?.focus({ preventScroll: true });
+            inputRef.current?.select();
+          }
         }}
       >
         {/* Header: Title + Determinate Tabular Readout */}
@@ -507,6 +516,10 @@ export function QuickEpisodeControl({
                   if (
                     e.key === 'ArrowLeft' ||
                     e.key === 'ArrowRight' ||
+                    e.key === 'ArrowUp' ||
+                    e.key === 'ArrowDown' ||
+                    e.key === 'PageUp' ||
+                    e.key === 'PageDown' ||
                     e.key === 'Home' ||
                     e.key === 'End'
                   ) {
@@ -645,7 +658,7 @@ export function QuickEpisodeControl({
                   commitTarget(meta.total!, true);
                   setOpen(false);
                 }}
-                className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-[8px] bg-[var(--bg-active)] px-2.5 text-[12px] font-medium text-[var(--accent)] dark:text-[#66b2ff] hover:bg-[var(--accent)] hover:text-white dark:hover:text-white active:scale-[0.96] transition-[background-color,color,transform] duration-150 cursor-pointer"
+                className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-[8px] bg-[var(--bg-active)] px-2.5 text-[12px] font-medium text-[var(--accent-solid-hover)] dark:text-[#66b2ff] hover:bg-[var(--accent-solid)] hover:text-white dark:hover:text-white active:scale-[0.96] transition-[background-color,color,transform] duration-150 cursor-pointer"
               >
                 <CheckCheck className="h-3.5 w-3.5" strokeWidth={2} />
                 <span>
