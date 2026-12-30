@@ -120,10 +120,12 @@ export async function readResponseTextWithLimit(
 export function redactSensitiveLogText(raw: string): string {
   if (!raw) return '';
   return raw
+    .replace(/(\/api\/drive\/[\w-]+\/)[^/?#\s"']+/gi, '$1[REDACTED]')
+    .replace(/(\/drive\/v\d+\/files\/)[^/?#\s"']+/gi, '$1[REDACTED]')
     .replace(/(Authorization\s*:\s*Bearer\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
     .replace(/\b(Bearer\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
     .replace(
-      /([?&](?:access_token|token|api_key|key|signature|sig|auth)=)[^&\s\r\n"']+/gi,
+      /([?&](?:access_token|token|api_key|key|signature|sig|auth|id|ticket|x-goog-signature|x-goog-credential)=)[^&\s\r\n"']+/gi,
       '$1[REDACTED]'
     );
 }
@@ -153,6 +155,7 @@ export function apiErrorHandler(
     return;
   }
 
-  console.error(`Unhandled error on ${req.method} ${req.path}:`, err);
+  // Paths may contain stream tickets and child errors can include OAuth headers.
+  console.error('Unhandled API error', { method: req.method, status: 500 });
   res.status(500).json({ error: 'Erro interno inesperado no servidor.' });
 }

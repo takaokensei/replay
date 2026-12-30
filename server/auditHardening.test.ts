@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { classifyApiRateLimitTier } from './rateLimiter.ts';
 import {
   asPlainObject,
+  apiErrorHandler,
   readResponseTextWithLimit,
   redactSensitiveLogText,
 } from './apiSecurity.ts';
@@ -507,3 +508,24 @@ describe('Audit hardening — Streaming log redaction & shared probe admission c
 
 
 
+
+it('keeps Drive paths, signed parameters and spawn arguments out of diagnostics', t => {
+  const ticket = 'a'.repeat(48);
+  const path = `/api/drive/hls/${ticket}/seg_3.ts`;
+  const source = 'https://www.googleapis.com/drive/v3/files/PRIVATE_ID?alt=media&X-Goog-Signature=PRIVATE_SIG';
+  const text = redactSensitiveLogText(`HTTP 403 ${source} ${path} codec=h264`);
+  assert.doesNotMatch(text, /PRIVATE_|a{48}/);
+  assert.match(text, /HTTP 403/);
+  assert.match(text, /codec=h264/);
+
+  const log = t.mock.method(console, 'error', () => {});
+  const err = Object.assign(new Error(source), { spawnargs: ['Bearer PRIVATE_TOKEN'] });
+  const response = { status: (status: number) => {
+    assert.equal(status, 500);
+    return { json: () => {} };
+  } };
+  apiErrorHandler(err, { method: 'GET', path } as Parameters<typeof apiErrorHandler>[1],
+    response as unknown as Parameters<typeof apiErrorHandler>[2], () => assert.fail());
+  assert.equal(log.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /PRIVATE_|a{48}/);
+});
