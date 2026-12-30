@@ -294,7 +294,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    environment: desktop
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require approved candidate and independent reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-guard.py desktop
       - name: Validate release version
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}

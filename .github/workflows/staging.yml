@@ -1,0 +1,66 @@
+name: Protected staging and traffic
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Existing zero-traffic revision tagged candidate (blank for staging only)
+        type: string
+        required: false
+      compatible:
+        description: Both revisions can read and write the current schema and data
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: replay-cloud-run
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/release-guard.py staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+          STAGING_TOKEN: ${{ secrets.STAGING_TOKEN }}
+  promote:
+    needs: staging
+    if: inputs.revision != '' && inputs.compatible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check approval before cloud authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-guard.py approval
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.ROLLOUT_ACCOUNT }}
+          project_id: ${{ vars.PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: python3 scripts/release-guard.py production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          REGION: ${{ vars.CLOUD_RUN_REGION }}
+          REVISION: ${{ inputs.revision }}
+          DATA_COMPATIBLE: ${{ inputs.compatible }}
