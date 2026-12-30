@@ -434,6 +434,7 @@ interface HlsSessionState {
  */
 export class DriveHlsSessionManager {
   private readonly queue = new AdmissionQueue(HLS_MAX_CONCURRENT_WORKERS);
+  private readonly pending = new Map<AbortController, string>();
   private readonly outstanding = new Map<HlsSessionState, number>();
   private readonly sessions = new Map<string, HlsSessionState>();
   private cleanupRegistered = false;
@@ -551,7 +552,7 @@ export class DriveHlsSessionManager {
   private enforceSessionCap(excludeKey: string): void {
     if (this.sessions.size < HLS_MAX_SESSIONS) return;
     const candidates = Array.from(this.sessions.values())
-      .filter((s) => s.key !== excludeKey && !s.worker?.alive)
+      .filter((s) => s.key !== excludeKey && !s.worker?.alive && !this.outstanding.has(s))
       .sort((a, b) => a.lastActivityAt - b.lastActivityAt);
 
     while (this.sessions.size >= HLS_MAX_SESSIONS && candidates.length > 0) {
@@ -822,7 +823,6 @@ export class DriveHlsSessionManager {
       localInputPath = null,
       audioStreamIndex,
       compatMode,
-      canCopyAudio,
       totalSegments,
       segIndex,
       signal,
@@ -833,40 +833,57 @@ export class DriveHlsSessionManager {
       return { status: 'failed' };
     }
 
-    const session = this.getOrCreateSession({
-      ticket,
-      fileId,
-      audioStreamIndex,
-      compatMode,
-      canCopyAudio,
-      totalSegments,
-    });
-    session.activeRequestedSegment = segIndex;
+    if (signal?.aborted) return { status: 'aborted' };
 
-    const targetPath = this.segmentPath(session.dir, segIndex);
-    try {
-      if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 0) {
-        return { status: 'ready', filePath: targetPath, fromCache: true };
+    // Cache hits bypass admission. A miss must not allocate a directory, evict
+    // another episode or switch variants until it actually has a worker slot.
+    const key = this.buildSessionKey(fileId?.trim() || ticket, audioStreamIndex, compatMode);
+    const existing = this.sessions.get(key);
+    if (existing) {
+      const filePath = this.segmentPath(existing.dir, segIndex);
+      if (this.hasSegment(filePath)) {
+        this.getOrCreateSession(options).activeRequestedSegment = segIndex;
+        return { status: 'ready', filePath, fromCache: true };
       }
-    } catch {
-      // File may have been pruned concurrently; fall through to worker check
     }
 
     const deadline = Date.now() + timeoutMs;
-    const release = await this.queue.acquire(signal, Math.min(18000, timeoutMs));
-    if (!release) return { status: signal?.aborted ? 'aborted' : 'timeout' };
-    if (signal?.aborted || this.sessions.get(session.key) !== session) {
-      release();
-      return { status: signal?.aborted ? 'aborted' : 'superseded' };
-    }
-    this.outstanding.set(session, (this.outstanding.get(session) ?? 0) + 1);
+    const pending = new AbortController();
+    this.pending.set(pending, ticket);
+    const admissionSignal = signal ? AbortSignal.any([signal, pending.signal]) : pending.signal;
+    const release = await this.queue.acquire(admissionSignal, Math.min(18000, timeoutMs));
+    this.pending.delete(pending);
     try {
-      return await this.produce(session, driveUrl, accessToken, segIndex, targetPath, deadline, signal, localInputPath);
+      if (signal?.aborted) return { status: 'aborted' };
+      if (pending.signal.aborted) return { status: 'superseded' };
+      if (!release || Date.now() >= deadline) return { status: 'timeout' };
+
+      const session = this.getOrCreateSession(options);
+      session.activeRequestedSegment = segIndex;
+      const targetPath = this.segmentPath(session.dir, segIndex);
+      // A parallel request may have populated the cache while we waited.
+      if (this.hasSegment(targetPath)) {
+        return { status: 'ready', filePath: targetPath, fromCache: true };
+      }
+
+      this.outstanding.set(session, (this.outstanding.get(session) ?? 0) + 1);
+      try {
+        return await this.produce(session, driveUrl, accessToken, segIndex, targetPath, deadline, signal, localInputPath);
+      } finally {
+        const remaining = (this.outstanding.get(session) ?? 1) - 1;
+        if (remaining) this.outstanding.set(session, remaining);
+        else this.outstanding.delete(session);
+      }
     } finally {
-      const remaining = (this.outstanding.get(session) ?? 1) - 1;
-      if (remaining) this.outstanding.set(session, remaining);
-      else this.outstanding.delete(session);
-      release();
+      release?.();
+    }
+  }
+
+  private hasSegment(filePath: string): boolean {
+    try {
+      return (fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? 0) > 0;
+    } catch {
+      return false;
     }
   }
 
@@ -1069,6 +1086,9 @@ export class DriveHlsSessionManager {
   }
 
   destroyTicket(ticket: string): void {
+    for (const [controller, owner] of this.pending) {
+      if (owner === ticket) controller.abort();
+    }
     for (const [key, session] of Array.from(this.sessions.entries())) {
       if (!session.tickets.has(ticket)) continue;
       session.tickets.delete(ticket);
@@ -1111,6 +1131,7 @@ export class DriveHlsSessionManager {
   }
 
   destroyAll(): void {
+    for (const controller of this.pending.keys()) controller.abort();
     for (const [key, session] of Array.from(this.sessions.entries())) {
       this.destroySession(key, session);
     }

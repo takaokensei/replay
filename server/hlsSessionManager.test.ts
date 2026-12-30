@@ -6,6 +6,9 @@ import os from 'os';
 import path from 'path';
 import {
   buildDriveHlsFfmpegArgs,
+  DriveHlsSessionManager,
+  HLS_MAX_SESSIONS,
+  HLS_MAX_CONCURRENT_WORKERS,
   buildHlsVodPlaylist,
   canCopyHlsAudioTrack,
   canWaiterReattachToWorker,
@@ -397,4 +400,61 @@ test('selectHlsSegmentsToPrune keeps segments around active backward-seek anchor
   const pruned = selectHlsSegmentsToPrune(cached, 10, 5);
   assert.deepEqual(pruned.sort((a, b) => a - b), [98, 99, 100]);
   assert.deepEqual(selectHlsSegmentsToPrune(cached, 10, 10), []);
+});
+
+test('a cold burst larger than the session cache preserves queued episodes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-burst-'));
+  const manager = new DriveHlsSessionManager();
+  try {
+    const localInputPath = path.join(dir, 'sample.mkv');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=12:duration=4',
+      '-f', 'lavfi', '-i', 'sine=duration=4', '-c:v', 'libx264', '-preset', 'ultrafast',
+      '-c:a', 'aac', localInputPath,
+    ]);
+    const requests = Array.from({ length: HLS_MAX_SESSIONS + 2 }, (_, i) =>
+      manager.ensureSegmentReadyDetailed({
+        ticket: `episode-${i}`, driveUrl: '', accessToken: '', localInputPath,
+        audioStreamIndex: null, compatMode: false, totalSegments: 2, segIndex: 0,
+      })
+    );
+    const results = await Promise.all(requests);
+    assert.deepEqual(results.map(result => result.status), requests.map(() => 'ready'));
+  } finally {
+    manager.destroyAll();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('overflow, disconnect and ticket teardown settle before any queued worker starts', async () => {
+  const manager = new DriveHlsSessionManager();
+  const client = new AbortController();
+  const request = (ticket: string, signal?: AbortSignal) =>
+    manager.ensureSegmentReadyDetailed({
+      ticket, signal, driveUrl: '', accessToken: '',
+      audioStreamIndex: null, compatMode: false, totalSegments: 2, segIndex: 0,
+    });
+
+  // Hold all slots without starting FFmpeg so cancellation is deterministic.
+  const slots = await Promise.all(Array.from(
+    { length: HLS_MAX_CONCURRENT_WORKERS }, () => manager['queue'].acquire()
+  ));
+  try {
+    const disconnected = request('disconnect', client.signal);
+    const revoked = request('revoked');
+    const queued = Array.from({ length: 22 }, (_, i) => request(`queued-${i}`));
+    assert.equal((await request('overflow')).status, 'timeout');
+    client.abort();
+    manager.destroyTicket('revoked');
+    assert.equal((await disconnected).status, 'aborted');
+    assert.equal((await revoked).status, 'superseded');
+    queued.push(request('replacement'));
+    manager.destroyAll();
+    for (const result of await Promise.all(queued)) {
+      assert.equal(result.status, 'superseded');
+    }
+  } finally {
+    manager.destroyAll();
+    for (const release of slots) release?.();
+  }
 });
