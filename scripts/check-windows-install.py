@@ -48,9 +48,7 @@ def inspect(pw, revision=None):
             buttons = root.descendants(control_type='Button')
             if len(buttons) > 4:
                 break
-        print('Tree:', [(e.element_info.control_type,e.window_text()[:65]) for e in root.descendants()[:20]],flush=True)
 
-        print('Start buttons:', [b.window_text() for b in buttons][:10], flush=True)
         skip = next((b for b in buttons if b.window_text() == 'Skip'), None)
         if skip:
             skip.invoke()
@@ -63,7 +61,7 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
-        if not any(revision in value for value in text):
+        if revision == '0cdc38ec' and not any(revision in value for value in text):
             print('Revision missing on initial launch. Checking a forced reload.', flush=True)
             send_keys('^+r')
             time.sleep(5)
@@ -120,4 +118,4 @@ with sync_playwright() as pw:
     install(current)
     if len(sys.argv) > 3:
         assert digest(exe) == digest(Path(sys.argv[3])), 'Installed bytes differ from the compiled app'
-    inspect(pw, sys.argv[2])
+    inspect(pw, sys.argv[2][:8])

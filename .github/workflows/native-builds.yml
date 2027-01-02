@@ -6,7 +6,7 @@ on:
       windows_check:
         description: Windows installer verification only
         type: choice
-        options: [all, reported, candidate]
+        options: [all, reported, candidate, regression]
         default: all
       release_version:
         description: "App version to publish (for example 1.3.0, without v; must match project manifests)"
@@ -18,8 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  reproduce:
-    if: inputs.windows_check == 'reported'
+  verify-upgrade:
+    needs: windows
+    if: always() && !cancelled() && (needs.windows.result == 'success' || inputs.windows_check == 'reported' || inputs.windows_check == 'regression')
     runs-on: windows-latest
     permissions:
       contents: read
@@ -30,11 +31,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          run-id: 53273455139
+          run-id: ${{ inputs.windows_check == 'reported' && '53273455139' || inputs.windows_check == 'regression' && '53275336353' || github.run_id }}
           github-token: ${{ github.token }}
-          name: replay-windows-x64-1.4.1-installers
+          pattern: replay-windows-x64-*-installers
           path: reported
-      - name: Exercise the reported installer over the public version
+      - name: Upgrade the public installer and exercise desktop Google sign-in
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -45,7 +46,7 @@ jobs:
             Start-Process .\webview.exe -ArgumentList '/silent','/install' -Wait
           }
           python -m pip install playwright==1.55.0 pywinauto==0.6.9
-          python scripts/check-windows-install.py reported 0cdc38ec
+          python scripts/check-windows-install.py reported "${{ inputs.windows_check == 'reported' && '0cdc38ec' || inputs.windows_check == 'regression' && 'a6f8d693' || github.sha }}"
 
   linux:
     if: inputs.windows_check == 'all'
@@ -167,7 +168,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: inputs.windows_check != 'reported'
+    if: inputs.windows_check == 'all' || inputs.windows_check == 'candidate'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -361,7 +362,7 @@ jobs:
 
   publish:
     if: ${{ inputs.release_version != '' }}
-    needs: [linux, macos, windows, android]
+    needs: [linux, macos, windows, android, verify-upgrade]
     runs-on: ubuntu-latest
     permissions:
       contents: write
