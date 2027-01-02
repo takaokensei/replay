@@ -78,7 +78,8 @@ def inspect(pw, revision=None):
         time.sleep(1)
         next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
         time.sleep(1)
-        print('Legacy error visible:', any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text')), flush=True)
+        legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
+        assert not legacy, 'Legacy Google error after upgrade'
         client = pw.request.new_context()
         for _ in range(12):
             ports = subprocess.check_output(['powershell','-NoProfile','-Command',
