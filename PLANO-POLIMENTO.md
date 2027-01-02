@@ -81,7 +81,7 @@ Cada decisão parte de uma fonte ou de uma medida. As fontes estão no [fim](#8-
 4. **Menos coisa na tela.** Um controle só fica no OSD se for usado durante um episódio. O resto vai para um menu.
 5. **Resposta imediata.** Até 0,1 s parece instantâneo. Depois de 1 s é preciso mostrar que algo acontece [4].
 6. **Movimento curto.** 100 ms para retorno, 200 a 300 ms para painéis, saída mais rápida que entrada. Nada de 500 ms em uso comum [5]. Ação frequente não ganha animação extra [6].
-7. **Azul só para ação principal, seleção e foco**, como diz o AGENTS.md. Uma ação principal por tela. No Cinema, o azul fica para foco e estado ligado.
+7. **Azul só para ação principal, seleção e foco**, como diz o AGENTS.md. Uma ação principal por tela. No Cinema, o azul fica só para o foco.
 8. **Previsível.** Controles não trocam de lugar conforme o contexto. Esta é uma das críticas do NN/g ao vidro da Apple [2].
 
 ### Escalas
@@ -98,15 +98,35 @@ Nomes em `src/index.css`. Arredonde para o valor mais próximo. Não crie degrau
 
 O corpo de 13 px e o mínimo de 10 px são os do macOS [7]. O REPLAY usa 11 px como mínimo. Filme, cartão do Recap e medalhas podem ter movimento e números próprios, porque são peças de exibição.
 
+### Referências visuais da Apple
+
+Abra estas imagens antes de desenhar. São telas oficiais. **Não copie os arquivos para o repositório**: elas pertencem à Apple. Extraia a estrutura, não o desenho.
+
+| Imagem | O que levar para o REPLAY | O que não levar |
+|---|---|---|
+| [Player do Apple TV no Mac](https://support.apple.com/guide/tvapp-mac/atv31d6caa7/mac) | Título embaixo, à esquerda, logo acima da linha do tempo. Tempos nas duas pontas da linha. **Só legendas e áudio** no canto direito. Três controles no centro. Volume no alto, à direita | Compartilhar |
+| [Controles da Apple TV](https://support.apple.com/guide/tv/atvb7944597f/tvos) | Episódio pequeno em cima e nome da série grande embaixo. Ícones redondos neutros. Nenhum azul | Abas "Info" e "InSight" |
+| [Anatomia do player e botão Skip](https://developer.apple.com/documentation/avkit/customizing-the-tvos-playback-experience) | **Skip aparece sozinho**, com o resto do OSD escondido, em botão claro e opaco. No menu, a linha escolhida é clara, não azul. A base da imagem escurece até o título | As proporções de TV no desktop |
+| [Vidro claro, regular sobre claro e sobre escuro](https://developer.apple.com/design/human-interface-guidelines/materials) | O vidro regular borra e acompanha a luz do fundo. Serve para menu com texto. O claro só serve sobre imagem rica | Vidro claro atrás de texto pequeno |
+| [Apple Music no macOS Tahoe](https://www.apple.com/newsroom/2025/06/macos-tahoe-26-makes-the-mac-more-capable-productive-and-intelligent-than-ever/) | Barra lateral flutuante com seleção cinza. Capas grandes dominam. A conta é só a foto. As faixas vão até a borda e a última capa aparece cortada, o que mostra que há mais | O vermelho da marca |
+| [Ajustes do Sistema no Tahoe](https://support.apple.com/guide/mac-help/mh15217/mac) | Sem subtítulo no topo. Linhas em grupos, com nome à esquerda e controle à direita. Explicação só onde faz falta | Ícones coloridos: o AGENTS.md pede neutros |
+| [Central de Controle do Tahoe](https://www.apple.com/newsroom/2025/06/macos-tahoe-26-makes-the-mac-more-capable-productive-and-intelligent-than-ever/) | Ligado é branco cheio. Desligado é vidro. Dá para ver o estado sem ler | A densidade de blocos |
+
+O REPLAY já segue boa parte disso: barra lateral, grupo central e volume estão no mesmo lugar. A diferença é a quantidade. No canto de baixo, a Apple tem dois botões, e o REPLAY tem cinco, mais um sexto logo acima.
+
 ### OSD alvo
 
-- **Em cima, à esquerda:** fechar. Ao lado, o nome do anime e o episódio, em uma linha cada.
-- **Em cima, à direita:** volume, imagem flutuante e tela cheia.
+- **Em cima, à esquerda:** fechar, imagem flutuante e tela cheia, em uma cápsula.
+- **Em cima, à direita:** volume.
 - **No centro:** voltar, tocar e avançar. Só aparecem com o OSD visível ou ao carregar.
-- **Embaixo:** linha do tempo inteira, com tempo atual e restante nas pontas. Abaixo dela, episódios, capítulos, legendas e ajustes.
-- **Nos ajustes:** preencher a tela, atalhos, "termina às" e intervalo.
-- **Marcar como visto:** botão neutro na lista de episódios. Continua automático no fim do episódio, se já for assim. Não mude essa regra.
-- **Um só lugar para convites:** pular abertura, próximo episódio e retomar usam a mesma posição, um de cada vez. Prioridade: erro, próximo episódio, pular, retomar.
+- **Embaixo, à esquerda:** episódio em texto pequeno e nome do anime em destaque, uma linha cada, logo acima da linha do tempo. Hoje a ordem é a contrária.
+- **Embaixo, à direita:** episódios, legendas e um menu com o resto. Três itens, sem texto.
+- **Linha do tempo:** tempo atual e restante nas pontas, na mesma linha.
+- **No menu:** áudio, velocidade, capítulos, preencher a tela, intervalo, atalhos e "termina às".
+- **Seleção nos menus do player:** linha clara com texto escuro, no lugar do azul. Ligado é branco cheio.
+- **Marcar como visto:** botão neutro na lista de episódios. Se já marca sozinho no fim, continua igual.
+- **Um só lugar para convites:** pular abertura, próximo episódio e retomar usam o canto de baixo, à direita, um de cada vez. Pular é um botão claro e opaco, que aparece mesmo com o OSD escondido. Prioridade: erro, próximo episódio, pular, retomar.
+- **Fundo:** o escurecimento de baixo sobe até cobrir o título inteiro. É isso que resolve o C1.
 - **Legenda:** sobe só o necessário para não tocar no OSD e volta sem salto. No máximo duas linhas [8].
 - **Tempo para sumir:** manter 2,8 s com o vídeo tocando. Video.js usa 2 s [9]. Continua visível em pausa, com menu aberto ou com foco no controle.
 - **Espera:** indicador só depois de 400 ms. Depois de 10 s, dizer o que houve e oferecer uma saída.
@@ -167,15 +187,17 @@ Agentes GPT no Codex devem gerar mockups com o **GPT Image 2.5 Sunburst** antes 
 
 1. Rode o app e capture a tela atual em 1440 × 900, clara e escura. Use só capas e nomes sintéticos.
 2. Envie a captura como imagem 1. Diga qual é o papel dela: "imagem 1 é a tela atual e define layout e escala".
-3. Peça **três direções** que mudem a hierarquia, não só a cor. Descreva como um produto que já existe, com textos exatos entre aspas [10].
-4. Escolha uma e escreva no PR, em duas linhas, por que ela vence e o que foi descartado.
-5. Refine a escolhida no outro tema e no estado mais difícil: cena branca, título longo ou lista vazia.
-6. Programe com os componentes e tokens do projeto. Capture de novo e compare lado a lado com o mockup.
-7. Salve só o mockup escolhido em `design/mockups/<tarefa>.jpg`, com até 300 kB.
+3. Como imagem 2, envie a [referência da Apple](#referências-visuais-da-apple) da mesma região. Diga: "imagem 2 só mostra hierarquia e densidade, não copie marca, ícones nem conteúdo".
+4. Peça **três direções** que mudem a hierarquia, não só a cor. Descreva como um produto que já existe, com textos exatos entre aspas [10].
+5. Escolha uma e escreva no PR, em duas linhas, por que ela vence e o que foi descartado.
+6. Refine a escolhida no outro tema e no estado mais difícil: cena branca, título longo ou lista vazia.
+7. Programe com os componentes e tokens do projeto. Capture de novo e compare lado a lado com o mockup.
+8. Salve só o mockup escolhido em `design/mockups/<tarefa>.jpg`, com até 300 kB.
 
 ```text
 $imagegen
 Image 1 is the current screen of REPLAY, a shipped desktop library for games and anime. It defines layout, scale and content.
+Image 2 is an official Apple screen. Use it only for hierarchy and density. Do not copy its brand, icons or content.
 Redesign only: [region]. Goal: [what gets easier for the person].
 Keep unchanged: window size, sidebar, cover art, text content, system font, neutral grays, one blue for primary action, selection and focus.
 Exact text: "[...]".
@@ -213,4 +235,4 @@ Do not add: new features, extra text, gradients, neon, glow, glass on content, d
 9. Video.js, [Show and hide controls](https://videojs.org/docs/framework/html/how-to/show-and-hide-controls)
 10. OpenAI, [Image prompting](https://developers.openai.com/api/docs/guides/image-prompting)
 
-Também serviu de base: Apple, [Playing video](https://developer.apple.com/design/human-interface-guidelines/playing-video). As escalas de texto, raio, ícone e opacidade, a espera de 400 ms e a composição do OSD são escolhas deste plano, não regras dessas fontes.
+Também serviu de base: Apple, [Playing video](https://developer.apple.com/design/human-interface-guidelines/playing-video). As escalas de texto, raio, ícone e opacidade, a espera de 400 ms e os itens de cada menu são escolhas deste plano, não regras dessas fontes.
