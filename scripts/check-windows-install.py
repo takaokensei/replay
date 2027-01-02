@@ -62,7 +62,7 @@ def inspect(pw, revision=None):
         send_keys('^,')
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
-        print('Settings:', [v for v in text if 'REPLAY' in v][:6], flush=True)
+        print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
         if not any(revision in value for value in text):
             print('Revision missing on initial launch. Checking a forced reload.', flush=True)
             send_keys('^+r')
@@ -72,13 +72,13 @@ def inspect(pw, revision=None):
             send_keys('^,')
             time.sleep(2)
             text = [n.window_text() for n in root.descendants(control_type='Text')]
-            print('After reload:', [v for v in text if 'REPLAY' in v][:6], flush=True)
+            print('After reload:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
         version_found = any(revision in value for value in text)
         send_keys('{ESC}')
         time.sleep(1)
-        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).invoke()
+        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).click_input()
         time.sleep(1)
-        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).invoke()
+        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
         time.sleep(1)
         print('Legacy error visible:', any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text')), flush=True)
         client = pw.request.new_context()
