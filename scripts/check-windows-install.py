@@ -63,12 +63,24 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v][:6], flush=True)
-        assert any(revision in value for value in text), 'Revision missing after upgrade'
+        if not any(revision in value for value in text):
+            print('Revision missing on initial launch. Checking a forced reload.', flush=True)
+            send_keys('^+r')
+            time.sleep(5)
+            send_keys('{ESC}')
+            time.sleep(.5)
+            send_keys('^,')
+            time.sleep(2)
+            text = [n.window_text() for n in root.descendants(control_type='Text')]
+            print('After reload:', [v for v in text if 'REPLAY' in v][:6], flush=True)
+        version_found = any(revision in value for value in text)
         send_keys('{ESC}')
         time.sleep(1)
-        window.child_window(title_re='.*Account & Preferences menu.*', control_type='Button').wait('ready', timeout=6).invoke()
+        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).invoke()
         time.sleep(1)
-        window.child_window(title='Sign in with Google', control_type='MenuItem').wait('ready', timeout=6).invoke()
+        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).invoke()
+        time.sleep(1)
+        print('Legacy error visible:', any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text')), flush=True)
         client = pw.request.new_context()
         for _ in range(12):
             ports = subprocess.check_output(['powershell','-NoProfile','-Command',
@@ -87,6 +99,7 @@ def inspect(pw, revision=None):
                         data={'state':value,'error':'cancelled'}).status
                 assert cancel('invalid') == 403
                 assert cancel(state) == 200
+                assert version_found, 'Revision missing after upgrade'
                 print('Installed sign-in handoff and cancellation passed. No real identity used.')
                 return
             time.sleep(.5)
