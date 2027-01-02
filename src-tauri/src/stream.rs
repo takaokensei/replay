@@ -27,7 +27,16 @@ impl Source for Online {
         self.0.size
     }
     fn block(&self, offset: u64, stop: &AtomicBool) -> Result<Vec<u8>> {
-        self.1.load(offset, || self.0.block(offset, stop))
+        let result = self.1.load(offset, || self.0.block(offset, stop));
+        match result {
+            Err("permission" | "unavailable") => {
+                stop.store(true, Ordering::Release);
+                self.1.revoke();
+            }
+            Err("expired") => stop.store(true, Ordering::Release),
+            _ => {}
+        }
+        result
     }
 }
 
@@ -95,12 +104,34 @@ fn serve(req: Request, path: &str, source: Arc<dyn Source>, stop: Arc<AtomicBool
         } else {
             (200, 0, size - 1)
         };
+    // tiny_http commits headers before reading Body. Fetch the first block
+    // before sending 206 so Cinema can recover from an upstream failure.
+    let bytes = if req.method() == &Method::Head {
+        Vec::new()
+    } else {
+        match source.block(start - start % BLOCK, &stop) {
+            Ok(data) if !stop.load(Ordering::Acquire) => data,
+            result => {
+                let status = match result {
+                    Err("expired" | "permission") => 403,
+                    Err("unavailable") => 404,
+                    Err("defer" | "network") => 503,
+                    _ => 502,
+                };
+                let _ = req.respond(
+                    Response::empty(status)
+                        .with_header(header("Cache-Control", "private, no-store")),
+                );
+                return;
+            }
+        }
+    };
     let body = Body {
         source,
         stop,
         position: start,
         end,
-        bytes: vec![],
+        bytes,
     };
     let _ = req.respond(
         Response::new(
@@ -152,6 +183,14 @@ pub fn start(sessions: &Sessions, source: Arc<dyn Source>) -> Result<String> {
     }
     Ok(url)
 }
+fn cache_budget(setting: Option<&str>) -> u64 {
+    setting
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(512)
+        .min(8192)
+        * BLOCK
+}
+
 #[tauri::command]
 pub async fn open_media(
     app: tauri::AppHandle,
@@ -176,7 +215,7 @@ pub async fn open_media(
         let cache = Cache::new(
             root,
             &[&account, &profile, &id, &drive.version],
-            512 * BLOCK,
+            cache_budget(std::env::var("REPLAY_CACHE_MIB").ok().as_deref()),
         );
         start(&app.state::<Sessions>(), Arc::new(Online(drive, cache)))
     })
@@ -210,6 +249,47 @@ mod tests {
             })
         }
     }
+    #[test]
+    fn budgets() {
+        assert_eq!(cache_budget(None), 512 * BLOCK);
+        assert_eq!(cache_budget(Some("invalid")), 512 * BLOCK);
+        assert_eq!(cache_budget(Some("0")), 0);
+        assert_eq!(cache_budget(Some("128")), 128 * BLOCK);
+        assert_eq!(cache_budget(Some("99999")), 8192 * BLOCK);
+    }
+
+    #[test]
+    fn first_read_failure_does_not_advertise_success() {
+        struct Broken;
+        impl Source for Broken {
+            fn size(&self) -> u64 {
+                5
+            }
+            fn block(&self, _: u64, _: &AtomicBool) -> Result<Vec<u8>> {
+                Err("defer")
+            }
+        }
+        let sessions = Sessions::default();
+        let url = start(&sessions, Arc::new(Broken)).unwrap();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .no_proxy()
+            .build()
+            .unwrap();
+        assert_eq!(client.head(&url).send().unwrap().status(), 200);
+        let response = client.get(&url).header("Range", "bytes=0-").send().unwrap();
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .1
+            .store(true, Ordering::Release);
+        assert_eq!(response.status(), 503);
+        assert!(response.bytes().unwrap().is_empty());
+    }
+
     #[test]
     fn private_http() {
         let sessions = Sessions::default();
