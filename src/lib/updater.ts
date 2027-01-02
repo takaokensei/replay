@@ -119,7 +119,7 @@ export function mapUpdaterErrorToPt(error: unknown): string {
   const lower = message.toLowerCase();
 
   if (lower.includes('pubkey') || lower.includes('signature') || lower.includes('base64')) {
-    return 'A chave pública de assinatura ainda não foi configurada no tauri.conf.json (veja TAURI_MOBILE_GUIDE.md).';
+    return 'A chave pública de assinatura ainda não foi configurada no tauri.conf.json.';
   }
   if (lower.includes('404') || lower.includes('not found') || lower.includes('valid release json')) {
     return 'Nenhuma release publicada com latest.json foi encontrada no repositório GitHub ainda.';
@@ -137,6 +137,7 @@ export type UpdaterStatus =
   | 'available'
   | 'downloading'
   | 'ready'
+  | 'installing'
   | 'error';
 
 export type UpdaterAction = 'check' | 'install';
@@ -156,3 +157,28 @@ export function canStartUpdaterAction(
   return hasPendingUpdate && (status === 'available' || status === 'error');
 }
 
+
+export function updatePreferences(value: unknown) {
+  const prefs = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    preview: prefs.preview === true,
+    automatic: prefs.automatic !== false,
+    background: prefs.background !== false,
+  };
+}
+
+export type Connection = { saveData?: boolean; type?: string; effectiveType?: string; metered?: boolean };
+export function mayDownload(connection?: Connection) {
+  return !connection?.saveData && !connection?.metered && connection?.type !== 'cellular'
+    && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '');
+}
+
+export function updaterIssue(error: unknown) {
+  const text = String(error).toLowerCase();
+  if (/pubkey|installation/.test(text)) return 'unsupported';
+  if (/signature|signed version|minisign|base64/.test(text)) return 'signature';
+  if (/space|disk full|os error (112|28)/.test(text)) return 'disk';
+  if (/manifest|json|404|release|target/.test(text)) return 'manifest';
+  if (/network|request|connect|timeout|timed out|dns|offline|body|stream/.test(text)) return 'network';
+  return 'installFailed';
+}

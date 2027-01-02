@@ -1,3 +1,5 @@
+import { UpdateSettings } from './UpdateSettings';
+import type { useAppUpdater } from '@/src/hooks/useAppUpdater';
 import { resolveRovingTabIndex } from '@/src/lib/a11y-focus';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'motion/react';
@@ -83,6 +85,7 @@ export type SettingsTabId =
   | 'shortcuts';
 
 interface SystemSettingsDialogProps {
+  updater: ReturnType<typeof useAppUpdater>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTab?: SettingsTabId;
@@ -199,6 +202,7 @@ function SettingsRow({
 }
 
 export function SystemSettingsDialog({
+  updater,
   open,
   onOpenChange,
   initialTab = 'general',
@@ -225,7 +229,7 @@ export function SystemSettingsDialog({
   onOpenOnboarding,
   onOpenKeyboardShortcuts,
 }: SystemSettingsDialogProps) {
-  const { locale, setLocale, supportedLocales } = useI18n();
+  const { t, locale, setLocale, supportedLocales } = useI18n();
   const isPt = locale === 'pt-BR';
   const isJa = locale === 'ja';
 
@@ -827,6 +831,11 @@ export function SystemSettingsDialog({
                   />
                 </SettingsGroup>
 
+                {updater.isDesktopTauri && (
+                  <SettingsGroup title={t.updater.settings}>
+                    <UpdateSettings updater={updater} />
+                  </SettingsGroup>
+                )}
                 <SettingsGroup title={copy.general.profileGroup}>
                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                     <div className="flex items-center gap-3 min-w-0">

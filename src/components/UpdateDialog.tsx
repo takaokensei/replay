@@ -34,6 +34,10 @@ interface UpdateDialogProps {
   downloadProgress: UpdateDownloadProgress;
   errorMessage: string | null;
   onCheckAgain: () => void;
+  onDownload: () => void;
+  onExit: boolean;
+  setOnExit: (value: boolean) => void;
+  blocked: boolean;
   onInstallUpdate: () => void;
 }
 
@@ -51,22 +55,22 @@ export function UpdateDialog({
   downloadProgress,
   errorMessage,
   onCheckAgain,
-  onInstallUpdate,
+  onDownload, onExit, setOnExit, blocked, onInstallUpdate,
 }: UpdateDialogProps) {
   const { t, format, formatDate } = useI18n();
   const notes = parseReleaseNotes(availableUpdate?.body);
   const releaseDate = formatDate(availableUpdate?.date, 'long');
-  const isDownloading = status === 'downloading' || status === 'ready';
+  const isDownloading = status === 'downloading' || status === 'installing';
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (isDownloading) return;
+        if (status === 'installing') return;
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-w-[440px]">
+      <DialogContent className="max-w-[440px] max-h-[85dvh] overflow-y-auto break-words">
         <div className="flex flex-col items-center text-center pt-1">
           <div className="mb-3.5 rounded-[18px] p-1 shadow-[0_8px_24px_rgba(0,122,255,0.18)]">
             <ReplayLogo size={54} />
@@ -84,7 +88,7 @@ export function UpdateDialog({
                     })
                   : status === 'ready'
                     ? t.updater.titleReady
-                    : status === 'checking'
+                    : status === 'installing' ? t.updater.restarting : status === 'checking'
                       ? t.updater.titleChecking
                       : status === 'error'
                         ? t.updater.titleError
@@ -136,7 +140,7 @@ export function UpdateDialog({
             </div>
           )}
 
-          {(status === 'available' || status === 'downloading' || status === 'ready') && (
+          {(status === 'available' || status === 'downloading' || status === 'ready' || status === 'installing') && (
             <div className="space-y-4">
               {(notes.summary || notes.highlights.length > 0) && (
                 <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 px-4 py-3.5 text-left space-y-2">
@@ -168,7 +172,7 @@ export function UpdateDialog({
                 <div className="space-y-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-4 py-3.5">
                   <div className="flex items-center justify-between text-[12px]">
                     <span className="font-medium text-[var(--text-primary)]">
-                      {status === 'ready'
+                      {status === 'installing'
                         ? t.updater.restarting
                         : format(t.titlebar.downloadingPercent, {
                             percent: downloadProgress.percent,
@@ -200,9 +204,18 @@ export function UpdateDialog({
           )}
         </div>
 
+        {status === 'ready' && (
+          <div className="space-y-2 text-[13px]">
+            {blocked && <p role="status">{t.updater.busy}</p>}
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={onExit} onChange={e => setOnExit(e.target.checked)} />
+              {t.updater.onExit}
+            </label>
+          </div>
+        )}
         {/* Actions */}
         <div className="mt-6 flex items-center justify-end gap-2">
-          {status === 'available' ? (
+          {status === 'available' || status === 'ready' ? (
             <>
               <Button
                 type="button"
@@ -214,13 +227,16 @@ export function UpdateDialog({
               <Button
                 type="button"
                 variant="primary"
-                onClick={onInstallUpdate}
+                disabled={status === 'ready' && blocked}
+                onClick={status === 'ready' ? onInstallUpdate : onDownload}
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>{t.updater.updateAndRestart}</span>
+                <span>{status === 'ready' ? t.updater.updateAndRestart : t.updater.download}</span>
               </Button>
             </>
-          ) : isDownloading ? (
+          ) : status === 'downloading' ? (
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t.updater.close}</Button>
+          ) : status === 'installing' ? (
             <Button type="button" variant="secondary" disabled>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>{t.updater.restarting}</span>

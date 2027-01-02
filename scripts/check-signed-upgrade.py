@@ -1,0 +1,140 @@
+"""Disposable Windows CI only. No publish, GitHub release, or permanent signing key."""
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if sys.platform != 'win32' or os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+    raise SystemExit('Disposable Windows runners only')
+
+from pywinauto import Desktop
+from pywinauto.keyboard import send_keys
+
+def run(*args, **kwargs):
+    subprocess.run([shutil.which(args[0]) or args[0], *args[1:]], check=True, **kwargs)
+
+def change(path, old, new):
+    file = Path(path)
+    data = file.read_text(encoding='utf8')
+    assert old in data
+    file.write_text(data.replace(old, new, 1), encoding='utf8')
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def wait_for(check, timeout=60):
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        value = check()
+        if value:
+            return value
+        time.sleep(1)
+    raise TimeoutError(check.__name__)
+
+def build(version, revision):
+    root = Path('src-tauri/target/release')
+    env = dict(os.environ, GITHUB_SHA=revision)
+    run('tauri', 'build', '--bundles', 'nsis', '--config', '.github/tauri.native-build.conf.json', env=env)
+    run('node', 'scripts/stage-windows-payload.mjs')
+    run('cargo', 'build', '--release', '--manifest-path', 'src-installer/Cargo.toml', env=env)
+    custom = Path('REPLAY_' + version + '_x64-installer.exe').resolve()
+    shutil.copyfile('src-installer/target/release/replay-installer.exe', custom)
+    nsis, = (root / 'bundle/nsis').glob('*' + version + '*-setup.exe')
+    return custom, nsis.resolve(), digest(root / 'replay.exe')
+
+def exercise(package, exe, expected, first):
+    run(str(package), '/S', timeout=120)
+    assert digest(exe) == a[2]
+    app = subprocess.Popen([exe])
+    def window(pid):
+        w = Desktop(backend='uia').window(title='REPLAY', process=pid)
+        w.wait('ready', timeout=30)
+        w.set_focus()
+        send_keys('{TAB}')
+        return w.wrapper_object()
+    root = window(app.pid)
+    def button(name):
+        return next((b for b in root.descendants(control_type='Button') if b.window_text() == name), None)
+    if first:
+        wait_for(lambda: button('Skip')).invoke()
+    wait_for(lambda: button('View update'), 90).click_input()
+    action = wait_for(lambda: button('Update & Restart'))
+    assert digest(exe) == a[2], 'Applied without consent'
+    action.click_input()
+    app.wait(timeout=30)
+    wait_for(lambda: exe.is_file() and digest(exe) == expected)
+    import psutil
+    def restarted():
+        return next((p for p in psutil.process_iter(['exe']) if p.info['exe'] and Path(p.info['exe']) == exe), None)
+    proc = wait_for(restarted)
+    root = window(proc.pid)
+    time.sleep(6)
+    assert not button('Skip'), 'Lost onboarding preference'
+    send_keys('^,')
+    wait_for(lambda: any(revision[:8] in text.window_text() and '1.4.2' in text.window_text()
+                         for text in root.descendants(control_type='Text')))
+    print('Signed upgrade passed', package.name, a[2], expected, flush=True)
+    proc.terminate()
+    proc.wait(timeout=15)
+    time.sleep(3)
+
+class Feed(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/latest.json':
+            body = json.dumps(manifest).encode()
+        elif self.path in assets:
+            body = assets[self.path].read_bytes()
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+with tempfile.TemporaryDirectory() as tmp:
+    key = Path(tmp) / 'test.key'
+    run('tauri', 'signer', 'generate', '--ci', '-w', key, stdout=subprocess.DEVNULL)
+    origin = 'https://127.0.0.1:39489'
+    config = Path('src-tauri/tauri.conf.json')
+    data = json.loads(config.read_text(encoding='utf8'))
+    data['plugins']['updater'].update(pubkey=Path(str(key)+'.pub').read_text().strip(), endpoints=[origin+'/latest.json'])
+    config.write_text(json.dumps(data), encoding='utf8')
+    change('src-tauri/src/updates.rs', 'https://github.com/takaokensei/replay/releases/download/', origin+'/')
+    os.environ.update(WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility',
+                      CARGO_PROFILE_RELEASE_LTO='false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16')
+    run('npm', 'run', 'build:installer')
+    revision = os.environ['GITHUB_SHA']
+    a = build('1.4.1', 'aaaaaaaa' + revision[8:])
+    for path in ['package.json', config, 'src-tauri/Cargo.toml', 'src-installer/Cargo.toml', 'src-installer/tauri.conf.json']:
+        change(path, '1.4.1', '1.4.2')
+    b = build('1.4.2', revision)
+    assets = {}
+    manifest = dict(channel='stable', version='1.4.2', platforms={})
+    for target, package in zip(['windows-x86_64-custom', 'windows-x86_64'], b):
+        run('tauri','signer','sign',package,'--app-version','1.4.2',
+            env=dict(os.environ, TAURI_SIGNING_PRIVATE_KEY_PATH=str(key), TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''),
+            stdout=subprocess.DEVNULL)
+        path = '/v1.4.2/' + package.name
+        assets[path] = package
+        manifest['platforms'][target] = dict(url=origin+path, signature=Path(str(package)+'.sig').read_text().strip())
+    cert, priv = Path(tmp)/'test.crt', Path(tmp)/'test.pem'
+    run('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+        '-addext','subjectAltName=IP:127.0.0.1','-keyout',priv,'-out',cert,stderr=subprocess.DEVNULL)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, priv)
+    run('certutil','-user','-addstore','Root',cert)
+    with ThreadingHTTPServer(('127.0.0.1',39489),Feed) as server:
+        server.socket = context.wrap_socket(server.socket,server_side=True)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        local = Path(os.environ['LOCALAPPDATA'])
+        exercise(a[0],local/'Programs/REPLAY/REPLAY.exe',b[2],True)
+        exercise(a[1],local/'REPLAY/replay.exe',b[2],False)

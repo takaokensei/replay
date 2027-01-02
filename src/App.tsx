@@ -2437,6 +2437,12 @@ function ReplayShell() {
     void updater.checkForUpdates({ manual: true });
   }, [updater.checkForUpdates]);
 
+  updater.blocked.current = Boolean(
+    liveSession || cinemaPreviewOpen || quickDriveTarget || formOpen || smartListDialogOpen ||
+    quickSyncOpen || importExportOpen || visualStudioOpen || profileHubOpen || giftDialogState.open ||
+    pgSync.phase === 'syncing' || pgSync.pendingCount || loading || authLoading
+  );
+
   const handleSaveForm = async (input: GameFormInput) => {
     if (editingGame) {
       await updateGame(editingGame.id, input);
@@ -2527,7 +2533,7 @@ function ReplayShell() {
           subtitle={selectedGame?.title ?? null}
           updateAvailableVersion={updater.availableUpdate?.version ?? null}
           updateDownloading={
-            updater.status === 'downloading' || updater.status === 'ready'
+            updater.status === 'downloading'
           }
           updateDownloadPercent={updater.downloadProgress.percent}
           onOpenUpdateDialog={() => updater.setDialogOpen(true)}
@@ -3768,7 +3774,7 @@ function ReplayShell() {
 
         {/* Subtle Apple-style floating update pill on macOS Desktop (Linux/Windows show it in WindowTitlebar) */}
         <AnimatePresence>
-          {updater.platform === 'tauri-macos' &&
+          {updater.status === 'ready' && !hasBlockingOverlay && !updater.blocked.current &&
             updater.availableUpdate &&
             !updater.bannerDismissed &&
             !updater.dialogOpen && (
@@ -3795,7 +3801,7 @@ function ReplayShell() {
                   variant="primary"
                   onClick={() => updater.setDialogOpen(true)}
                 >
-                  {t.updater.updateAndRestart}
+                  {t.updater.details}
                 </Button>
                 <button
                   type="button"
@@ -3821,6 +3827,10 @@ function ReplayShell() {
               downloadProgress={updater.downloadProgress}
               errorMessage={updater.errorMessage}
               onCheckAgain={() => void updater.checkForUpdates({ manual: true })}
+              onDownload={() => void updater.downloadUpdate()}
+              onExit={updater.onExit}
+              setOnExit={updater.setOnExit}
+              blocked={updater.blocked.current}
               onInstallUpdate={() => void updater.installUpdate()}
             />
           )}
@@ -4075,6 +4085,7 @@ function ReplayShell() {
           {/* macOS System Settings Window (⌘,) */}
           {settingsOpen && (
             <SystemSettingsDialog
+              updater={updater}
               open={settingsOpen}
               onOpenChange={setSettingsOpen}
               activeProfile={activeProfile}

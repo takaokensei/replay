@@ -522,6 +522,25 @@ export interface TranslationDictionary {
 
   // Update Dialog
   updater: {
+    settings: string;
+    channel: string;
+    stable: string;
+    preview: string;
+    automatic: string;
+    background: string;
+    last: string;
+    never: string;
+    check: string;
+    details: string;
+    download: string;
+    onExit: string;
+    busy: string;
+    unsupported: string;
+    signature: string;
+    disk: string;
+    manifest: string;
+    network: string;
+    installFailed: string;
     titleChecking: string;
     titleAvailable: string;
     titleDownloading: string;
