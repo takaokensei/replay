@@ -33,7 +33,7 @@ def install(package):
 def inspect(pw, revision=None):
     from pywinauto import Desktop
     from pywinauto.keyboard import send_keys
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility --remote-debugging-port=39487')
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility')
     app = subprocess.Popen([str(exe)], cwd=base, env=env)
     try:
         window = Desktop(backend='uia').window(title='REPLAY', process=app.pid)
@@ -53,6 +53,11 @@ def inspect(pw, revision=None):
         if skip:
             skip.invoke()
             time.sleep(1)
+        for doc in root.descendants(control_type='Document'):
+            try:
+                print('Document:', doc.iface_value.CurrentValue.split('?')[0][:100], flush=True)
+            except Exception:
+                print('No document value')
         if not revision:
             assert skip, 'Expected welcome screen on first launch'
             return
@@ -61,20 +66,19 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
-        for doc in root.descendants(control_type='Document'):
-            print('Revision in document path:', revision in str(doc.element_info.name), flush=True)
-        try:
-            browser = pw.chromium.connect_over_cdp('http://127.0.0.1:39487', timeout=4000)
-            page = browser.contexts[0].pages[0]
-            print('Shell diagnostics:', page.evaluate('''revision => ({
-                versionedPath: location.pathname.includes(revision),
-                controlled: !!navigator.serviceWorker?.controller,
-                settings: document.body.innerText.includes("Customize REPLAY"),
-                revision: document.body.innerText.includes(revision),
-                entry: document.querySelector('script[type=module][src]')?.getAttribute('src')
-            })''', revision), flush=True)
-        except Exception as error:
-            print('WebView diagnostics unavailable:', str(error).splitlines()[0][:135], flush=True)
+        print('Settings fragments:', text[:15], flush=True)
+        print('Dialogs:', [d.window_text()[:120] for d in root.descendants(control_type='Window')], flush=True)
+        if not any(revision in value for value in text):
+            send_keys('^a^c')
+            time.sleep(1)
+            clip = subprocess.check_output(['powershell','-NoProfile','-Command','Get-Clipboard'],text=True,errors='replace')
+            print('Copied settings and revision:', 'Customize REPLAY' in clip, revision in clip, flush=True)
+            send_keys('{ESC}')
+            time.sleep(2)
+            send_keys('^,')
+            time.sleep(3)
+            text = [n.window_text() for n in root.descendants(control_type='Text')]
+            print('Reopened settings:', text[:15], flush=True)
         if not any(revision in value for value in text):
             # Only this synthetic, signed-out settings window. Never capture the auth browser.
             root.capture_as_image().save("settings.png")
@@ -94,7 +98,9 @@ def inspect(pw, revision=None):
         time.sleep(1)
         next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).click_input()
         time.sleep(1)
-        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
+        sign_in = next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text())
+        sign_in.set_focus()
+        send_keys('{ENTER}')
         time.sleep(1)
         legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
         print('Legacy error:', legacy, 'Account menu still open:', bool(root.descendants(control_type='MenuItem')), flush=True)
@@ -134,13 +140,6 @@ with sync_playwright() as pw:
     assert digest(previous) == '862f007236e99c9b8a29b4410c6f188d7e932d8912709d7d527c237cfab2e140'
     install(previous)
     inspect(pw)
-    profile = Path(os.environ['LOCALAPPDATA']) / 'com.replay.library' / 'EBWebView' / 'Default'
-    print('Synthetic profile exists:', profile.exists(), flush=True)
-    for name in ['Cache', 'Code Cache']:
-        cache = profile / name
-        if cache.exists():
-            print('Isolating', name, flush=True)
-            cache.rename(profile / ('old-' + name))
     current, = Path(sys.argv[1]).rglob('*_x64-installer.exe')
     install(current)
     if len(sys.argv) > 3:
