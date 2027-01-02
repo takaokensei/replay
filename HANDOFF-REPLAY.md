@@ -1,52 +1,46 @@
-# REPLAY · Prompt de continuidade para o próximo agente
+# REPLAY · Continuidade do desktop
 
-Continue o trabalho no repositório takaokensei/replay. Responda em português brasileiro. Priorize o login Google no app Windows instalado e preserve a biblioteca do usuário. A cota é limitada. Não refaça a auditoria inteira.
+Trabalhe em português brasileiro. Leia AGENTS.md, a seção 7 de [PLANO-REPLAY.md](PLANO-REPLAY.md) e as reservas nos drafts antes de editar. Confira o estado local e as pontas remotas. A main sozinha não contém os candidatos. Preserve as PRs e os arquivos locais. Não faça force-push, merge, tag ou release.
 
-## Onde retomar
+## Dependências e limites
 
-1. Leia AGENTS.md, PLANO-REPLAY.md seção 7, as skills de depuração e verificação em .agents/skills e os corpos dos PRs. Inspecione git status e preserve alterações locais. O checkout anterior era /workspace/finalmain. Use git fetch origin e verifique a branch remota fix/windows-installer-verification, PR [#44](https://github.com/takaokensei/replay/pull/44). O código da CI antes deste handoff está em 58e604f. A main sozinha não contém os candidatos.
-2. Há nove drafts encadeados. Ordem de dependência #36 login → #37 versões → #38 leitor Rust e prova libmpv → #39 cache → #40 Cinema → #41 offline → #42 pacotes e testes → #43 correção de tema no Linux → #44 atualização Windows. Preserve esses PRs, nomes em inglês e convenção de commits. Para trabalho independente reserve caminhos conforme AGENTS.md. Sem force-push, merge ou publicação sem aprovação. Não commite segredos, credenciais, dados do perfil, dumps privados ou binários.
-3. O último pedido foi salvar o trabalho no GitHub e preparar a continuidade. O usuário já forneceu captura e hash. Não peça para reinstalar ou apagar o perfil para rediagnosticar.
+A pilha #36 → #37 → #38 → #39 → #40 → #41 → #42 → #43 → [#44](https://github.com/takaokensei/replay/pull/44) chega ao upgrade Windows. #45, #46, #47, #48 e #50 partem da #44. #52 parte da #47. Cada branch tem seu próprio conjunto de mudanças. Verifique as revisões do pacote antes de combinar resultados de branches irmãs.
 
-## Primeiro bloqueio atual · Firebase
+O job `candidate` cobre TypeScript, testes, build, mídia sintética, Chromium, acessibilidade, rotas e imagem de servidor. A validação de WebView2, instaladores e atualização assinada usa workflows separados. Não há referência visual aprovada.
 
-Na captura mais recente o navegador externo já mostra “Connect Google Account to REPLAY”. O console Firebase informa “The current domain is not authorized for OAuth operations” e identifica localhost. A página exibe uma mensagem genérica de conexão. O erro anterior com TAURI_MOBILE_GUIDE.md pertence à interface antiga. O proxy do Cloud também recusou CONNECT para accounts.google.com com 403, uma limitação distinta.
+## Windows · primeira abertura
 
-- Confirme em src/hooks/useAuth.tsx e firebase-applet-config.json qual projeto o binário usa. O valor no checkout é asymmetric-rookery-p7jcg. Confira no [Firebase Authentication](https://console.firebase.google.com/project/asymmetric-rookery-p7jcg/authentication/settings) em Settings → Authorized domains se falta localhost. Verifique o provedor Google. Com autorização do dono e acesso administrativo, adicione apenas localhost, sem protocolo, porta ou caminho, preservando todos os domínios existentes. Se faltar acesso, sinalize esse passo específico. Não altere o domínio do app, não use curingas, não desabilite validações. Avalie a política para clientes distribuídos antes de publicar. A alteração de configuração ainda não foi feita.
-- Trate auth/unauthorized-domain explicitamente no catch de src/lib/desktop-auth-browser.ts em inglês, pt-BR e japonês. Teste separadamente rede, popup bloqueado, recusa, cancelamento, repetição e timeout. O SDK é empacotado por scripts/build-desktop-auth.mjs. O loopback em src-tauri/src/lib.rs usa http://localhost com porta dinâmica, estado de uso único e verificação de origem. Preserve esses controles. Não grave tokens, state, códigos de autorização ou cookies nos logs.
-- Com o titular presente, faça o login real pelo app instalado, retorno ao Firebase, conexão separada ao Drive com drive.readonly, listagem de pasta e reprodução. Reabra, saia e troque de conta. O titular realiza consentimento e MFA no navegador. Abertura, callback sintético ou CI verde não certificam login real.
+- O [caso original](https://github.com/takaokensei/replay/actions/runs/53275795157) usou o instalador personalizado público 1.4.0 e o candidato 0cdc38ec. Atalho e SHA-256 do executável estavam corretos. Ctrl+Shift+R recuperava a revisão e o fluxo de cancelamento. Não pedir nova instalação nem exclusão do perfil para rediagnosticar.
+- A [regressão](https://github.com/takaokensei/replay/actions/runs/53278448781) persistiu com f4d3adb0. [Isolar Cache e Code Cache](https://github.com/takaokensei/replay/actions/runs/53280328909) no runner descartável não resolveu. [A URL já tinha a revisão](https://github.com/takaokensei/replay/actions/runs/53280521377), mas o texto de Ajustes ainda era antigo.
+- Em 210441e, `vite.config.ts` gerava o worker via VitePWA. O Workbox usava `/index.html` para navegações, exceto `/api/` e `/installer.html*`. A ausência de um sw.js versionado no Git ocultou essa causa. Em 5ca411f9, o Windows abre `/api/replay-<revisão>.html`. Esse caminho local cai no index embarcado do Tauri, fora do fallback antigo. A origem continua `http://tauri.localhost`. O novo frontend nativo cancela o registro do worker.
+- Em Chromium com Workbox 7.4.1 e a regra da 1.4.0, a rota anterior reproduziu o documento antigo. A nova exibiu Ajustes com a revisão correta na primeira navegação. Cookies, localStorage, IndexedDB e Cache Storage sintéticos foram preservados. Foram inspecionados os temas claro e escuro em 1440×900 e 1024×768.
+- O [Windows instalado](https://github.com/takaokensei/replay/actions/runs/53280755580) passou em 5ca411f9. Abertura NSIS e upgrade silencioso personalizado 1.4.0 → 1.4.1, atalho, preferência de boas-vindas e revisão na primeira abertura sem recarga. SHA-256 instalado 9f716f191dac536e92cfb83be8eb697c86a822826acc571cc801bedbad75ba38. O listener recusou estado inválido (403) e aceitou cancelamento (200), sem autenticar uma conta.
 
-## Segundo bloqueio · WebView2 antiga após upgrade
+Para repetir, use `gh workflow run native-builds.yml --ref fix/windows-installer-verification -f windows_check=candidate`. Deixe `release_version` vazio. O modo `reported` admite recarga apenas no artefato histórico. O modo [regression](https://github.com/takaokensei/replay/actions/runs/53282074753) repetiu o teste com o artefato de 5ca411f9 e verificou também a URL. O artefato está sujeito a expiração. Teste também a instalação gráfica e a persistência de uma biblioteca e sessão autorizadas antes de distribuir.
 
-- [Build reportado](https://github.com/takaokensei/replay/actions/runs/53273455139) no commit 0cdc38ec. O usuário usou o instalador personalizado de src-installer. O SHA-256 do REPLAY.exe em execução é 8CD32A676243A86E73D2052A75CF7A79740C77CB5313667F537794E6F11C926C. É exatamente o hash obtido na CI. Atalho correto. A CI original exercitava apenas NSIS no Windows.
-- [Reprodução Windows comprovada](https://github.com/takaokensei/replay/actions/runs/53275795157) com instalação silenciosa do instalador público 1.4.0 e upgrade pelo customizado 1.4.1. Ajustes não mostrava revisão. Ctrl+Shift+R na biblioteca e Ctrl+, recuperaram 1.4.1 · test · 0cdc38ec. O teste clicou em Sign in with Google, verificou ausência do erro legado, rejeição de state inválido e cancelamento aceito. Este é o contorno imediato. A camada exata de cache não foi isolada. A release antiga não registrava o service worker atual.
-- No #44, o commit a6f8d693 muda a URL inicial do Windows por revisão sem mudar a origem, evita registrar o service worker web no Tauri, verifica SHA-256 do executável extraído antes de substituir a instalação, atualiza o atalho e propaga falhas de instalação silenciosa e abertura. A CI verifica o executável e o atalho. Os commits seguintes ajustam apenas a automação.
-- Consulte o [build candidato](https://github.com/takaokensei/replay/actions/runs/53275336353) e as execuções posteriores na branch. Ao salvar o handoff o Windows ainda compilava. Um processo local tentará disparar automaticamente o modo regression se o build passar. Confirme o resultado com gh run list --workflow native-builds.yml --branch fix/windows-installer-verification antes de iniciar outro. Se o artefato já estiver disponível e o teste ainda não tiver sido iniciado, execute o comando abaixo.
+## Atualizador · #48
 
-```sh
-gh workflow run native-builds.yml --ref fix/windows-installer-verification -f windows_check=regression
-```
+Use `gh workflow run release-updater.yml --ref feat/desktop-update-channels` exclusivamente na branch. Confira que só `windows-lab` está ativo. A chave privada temporária, a confiança TLS local e os pacotes de teste ficam no runner descartável. Nunca copie material do laboratório para a configuração de produção.
 
-- regression baixa o candidato a6f8d693. reported usa o artefato antigo e permite recarga manual só nele. candidate recompila o Windows da branch e testa o upgrade. all compila as plataformas. Deixe release_version vazio. Os artefatos históricos expiram. O teste scripts/check-windows-install.py roda exclusivamente em runner Windows descartável. Usa pywinauto por acessibilidade, pois CDP não conectou. Se gh run view --log retornar 403, use o conector GitHub fetch_workflow_job_logs com o job_id.
-- Aceite do candidato exige revisão nova logo na primeira abertura, sem recarga, perfil preservado, botão Google, listener, callback inválido e cancelamento. Conferir também o instalador gráfico no Windows do usuário. Caso falhe, investigar o cache de documento WebView2 mantendo origem e armazenamento. Nunca apagar dados de usuário. Anexe resultados sanitizados ao PR.
+O [laboratório Windows x64](https://github.com/takaokensei/replay/actions/runs/53284741810) passou nos dois formatos no canal estável. A versão A (1.4.1, revisão sintética aaaaaaaa) baixou B (1.4.2, e19154e0) por HTTPS local com assinatura Tauri vinculada à versão. A continuou instalada até a confirmação em Ajustes. A primeira abertura após o reinício mostrou B sem recarga e manteve a preferência de boas-vindas. O certificado TLS é confiável apenas para o cliente de teste. Os jobs de versão, empacotamento de distribuição e staging foram ignorados.
 
-## Próxima tarefa solicitada pelo dono · Atualização automática
+| SHA-256 do executável instalado | A | B |
+|---|---|---|
+| Personalizado | `b00706ab93434c484f086f2653e4ecd2f259b15ffeb7156bde9232e7e011eace` | `c99fbc1def7ec9bad68c21b8064d4d9ea951c711422c68e604f3cfe4626788a4` |
+| NSIS | `2f35b6b3981121dcf2382ff1bad608e8c0dd7c7ff9cdd7d4622f18b34703afd2` | `a7c4b7b7a5a399194abbd1443ea0db7a95408bba435c8f83d5563498d08f28bf` |
 
-Implemente o Nativo P0.2a da seção 7 de [PLANO-REPLAY.md](PLANO-REPLAY.md) após validar o login e a correção da WebView2, antes de retomar o streaming. Se o login depender de acesso externo, avance na parte independente do atualizador. Abra um draft próprio sobre a ponta atual da pilha.
+O Tauri substitui o marcador de formato ao gerar NSIS e restaura o executável usado no personalizado. Por isso os hashes diferem. A rejeição de dados adulterados foi testada localmente com a CLI. Interrupção, repetição e ausência de atualização foram simuladas em Chromium. Ainda falta exercitar essas falhas no aplicativo instalado.
 
-O dono quer receber versões estáveis e, se optar pelo canal de testes, candidatos aprovados sem baixar ZIPs do GitHub. Reaproveite o updater do Tauri. Comece pelo Windows instalado pelo src-installer e valide também NSIS. Verifique assinatura, versão, canal e compatibilidade do diretório de instalação. Baixe em segundo plano e permita adiar o reinício sem interromper o Cinema. Comprove a passagem entre duas versões assinadas de teste, inclusive a revisão na primeira abertura e a preservação do perfil. Documente a instalação inicial necessária para migrar cópias com a chave provisória. Não publique releases nem distribua chaves privadas. A autorização atual cobre registrar a tarefa no plano e no prompt.
+A configuração da #48 mantém a chave pública vazia. A migração de versões sem chave confiável exigirá uma instalação manual inicial de um pacote aprovado que incorpore a chave definitiva. Antes de publicar, verificar assinatura de código das plataformas, rotação, recuperação de falhas, adiamento durante o Cinema, atualização no macOS e Linux e aprovação explícita. Não usar chaves de teste para distribuir pacotes.
 
-## Estado dos demais testes
+## Login e biblioteca
 
-545 testes TS passaram localmente e o build Vite e typecheck passaram. Quatro testes Rust e os jobs instalados Linux/macOS e NSIS passaram no lote anterior. O #43 evitou falha em troca de tema no WebKitGTK e foi testado em Linux instalado nos dois temas e tamanhos. Não há baseline visual aprovada. Veja os PRs para os limites de cada etapa.
+O proprietário já autorizou `localhost` no Firebase. O SDK empacotado chegou à tela Google sem credenciais. A #46 separa login e autorização do Drive, com mensagens de recuperação em três idiomas. Preserve origem, porta dinâmica e estado de uso único. Não registrar tokens, cookies, códigos, estado ou dados privados.
 
-```sh
-node scripts/check-version.mjs v1.4.1
-npm run lint
-npm run build
-node_modules/.bin/tsx --test --test-concurrency=3 $(find src server -name '*.test.ts' | sort)
-node scripts/build-desktop-auth.mjs
-cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
-```
+A captura de biblioteca vazia veio do build com `VITE_API_BASE_URL` vazio. A #50 seleciona a API HTTPS oficial em builds nativos elegíveis e valida JSON antes de substituir a biblioteca em cache. A consulta anterior encontrou 699 animes no perfil informado pelo titular. Conferir o I maiúsculo final no identificador. Não apagar dados nem presumir que a correção já está no pacote da #44.
 
-Mantenha VITE_NATIVE_MEDIA=1 restrito a builds de teste. libmpv permanece uma prova sem renderização integrada. MP4 via servidor local ainda depende de ticket para metadados e recuperação. Cache e offline foram avaliados com dados sintéticos. Falta Drive real, renovação, busca e fallback, sincronismo, limites de disco e inicialização em modo avião. Não declare resolvido o travamento de streaming. Não avance sobre isso antes do login. Não publique uma release reutilizando a versão candidata sem revisar a identificação dos pacotes.
+Com o titular presente e consentimento explícito, validar no aplicativo instalado o retorno ao Firebase, a biblioteca, a reabertura e a troca de conta. Solicitar separadamente leitura do Drive, listar uma pasta de teste e reproduzir um episódio. O titular realiza login e MFA no navegador.
+
+## Cinema, cache e offline
+
+Mantenha `VITE_NATIVE_MEDIA=1` restrito a testes. As PRs #45, #47 e #52 têm evidência sintética. Cloud Run informou FFmpeg e FFprobe indisponíveis. Conferir novamente a prontidão antes de avaliar remux e transcodificação. Ainda faltam Drive real, revogação, pressão de disco, inicialização instalada em modo avião, codecs, tempo até o primeiro quadro e posição após recuperação. libmpv segue experimental. Consulte a tabela da seção 7 para os limites por PR.
