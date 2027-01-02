@@ -252,3 +252,18 @@ test('isAndroidTvDevice identifies Android TV, Shield, Bravia, Fire TV, Google T
   );
 });
 
+
+test('only official installed builds use the hosted service without an override', async () => {
+  const { resolveApiBaseUrl } = await import('./api');
+  const origin = 'https://replay-it-1054476492339.us-west1.run.app';
+  for (const url of ['http://tauri.localhost/', 'https://tauri.localhost/', 'tauri://localhost/']) {
+    assert.equal(resolveApiBaseUrl('', true, true, url), origin);
+    assert.equal(resolveApiBaseUrl('', false, true, url), '');
+    assert.equal(resolveApiBaseUrl('', true, false, url), '');
+    assert.equal(resolveApiBaseUrl('https://custom.example/', true, true, url), 'https://custom.example');
+    assert.equal(resolveApiBaseUrl('http://unsafe.example/', true, true, url), '');
+  }
+  for (const url of ['http://localhost:3000/', 'https://example.com/', 'https://tauri.localhost.evil/']) {
+    assert.equal(resolveApiBaseUrl('', true, true, url), '');
+  }
+});
