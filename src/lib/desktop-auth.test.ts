@@ -52,6 +52,8 @@ test('isDesktopAuthCancelledError identifies string and Error cancellations', ()
   assert.equal(isDesktopAuthCancelledError('cancelled'), true);
   assert.equal(isDesktopAuthCancelledError(new Error('User cancelled login')), true);
   assert.equal(isDesktopAuthCancelledError(new Error('timeout')), false);
+  const denied = Object.assign(new Error('Firebase: auth/user-cancelled'), { code: 'auth/user-cancelled' });
+  assert.equal(isDesktopAuthCancelledError(denied), false);
 });
 
 test('src-installer config embeds frontendDist with custom-protocol and no localhost devUrl', () => {

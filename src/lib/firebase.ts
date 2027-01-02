@@ -12,6 +12,9 @@ export interface LoadedFirebaseAuthModule {
   GoogleAuthProvider: typeof import('@firebase/auth').GoogleAuthProvider;
   getRedirectResult: typeof import('@firebase/auth').getRedirectResult;
   onAuthStateChanged: typeof import('@firebase/auth').onAuthStateChanged;
+  reauthenticateWithPopup: typeof import('@firebase/auth').reauthenticateWithPopup;
+  reauthenticateWithRedirect: typeof import('@firebase/auth').reauthenticateWithRedirect;
+  reauthenticateWithCredential: typeof import('@firebase/auth').reauthenticateWithCredential;
   signInWithCredential: typeof import('@firebase/auth').signInWithCredential;
   signInWithPopup: typeof import('@firebase/auth').signInWithPopup;
   signInWithRedirect: typeof import('@firebase/auth').signInWithRedirect;
@@ -65,6 +68,9 @@ const firebaseAuthLoader = createRetryableLazyLoader<LoadedFirebaseAuthModule>(
       getRedirectResult,
       onAuthStateChanged,
       signInWithCredential,
+      reauthenticateWithPopup,
+      reauthenticateWithRedirect,
+      reauthenticateWithCredential,
       signInWithPopup,
       signInWithRedirect,
       signOut: firebaseSignOut,
@@ -82,7 +88,8 @@ const firebaseAuthLoader = createRetryableLazyLoader<LoadedFirebaseAuthModule>(
       return provider;
     };
 
-    const googleAuthProvider = createGoogleDriveAuthProvider();
+    const googleAuthProvider = new GoogleAuthProvider();
+    googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
     return {
       auth,
@@ -92,6 +99,9 @@ const firebaseAuthLoader = createRetryableLazyLoader<LoadedFirebaseAuthModule>(
       getRedirectResult,
       onAuthStateChanged,
       signInWithCredential,
+      reauthenticateWithPopup,
+      reauthenticateWithRedirect,
+      reauthenticateWithCredential,
       signInWithPopup,
       signInWithRedirect,
       firebaseSignOut,
