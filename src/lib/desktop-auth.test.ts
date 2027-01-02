@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   buildDesktopGoogleAuthRequest,
   generateDesktopAuthNonce,
+  describeSignInError,
   isDesktopAuthCancelledError,
   shouldUseDesktopGoogleHandoff,
 } from './desktop-auth';
@@ -69,4 +70,18 @@ test('src-installer config embeds frontendDist with custom-protocol and no local
   assert.match(installerCargo, /custom-protocol\s*=\s*\["tauri\/custom-protocol"\]/);
   assert.equal(installerConf.build?.devUrl, undefined);
   assert.equal(installerConf.build?.frontendDist, '../dist-installer');
+});
+
+test('desktop login keeps Drive opt-in and uses localized recovery without developer instructions', () => {
+  const request = buildDesktopGoogleAuthRequest(
+    { apiKey: 'key', authDomain: 'test.local', projectId: 'test', appId: 'test' },
+    { includeDrive: false, locale: 'en' }
+  );
+  assert.equal(request.includeDrive, false);
+  assert.match(describeSignInError('pt-BR', true, false), /expirou/);
+  assert.match(describeSignInError('en', false, false), /connection/);
+  assert.match(describeSignInError('ja', false, false), /接続/);
+  for (const locale of ['en', 'pt-BR', 'ja']) {
+    assert.doesNotMatch(describeSignInError(locale, false, true), /TAURI|[.]md/);
+  }
 });

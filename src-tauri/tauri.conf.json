@@ -4,9 +4,9 @@
   "version": "1.4.0",
   "identifier": "com.replay.library",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/build-desktop-auth.mjs && npm run dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/build-desktop-auth.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {

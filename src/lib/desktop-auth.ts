@@ -95,3 +95,18 @@ export async function invokeDesktopGoogleAuthHandoff(
     request,
   });
 }
+
+export function describeSignInError(locale: string, expired: boolean, mobile: boolean): string {
+  const messages = mobile
+    ? ['Use REPLAY in your browser to sign in with Google, or continue offline.',
+       'Para entrar com o Google, abra o REPLAY no navegador ou continue offline.',
+       'ブラウザで REPLAY にログインするか、オフラインで続けてください。']
+    : expired
+      ? ['Sign-in timed out. Start again and finish in your browser.',
+         'O login expirou. Tente novamente e conclua no navegador.',
+         'ログインがタイムアウトしました。ブラウザで再度お試しください。']
+      : ['Google sign-in failed. Check your connection and try again.',
+         'Não foi possível entrar com o Google. Confira a conexão e tente novamente.',
+         'Google にログインできませんでした。接続を確認して再試行してください。'];
+  return messages[locale.startsWith('pt') ? 1 : locale.startsWith('ja') ? 2 : 0];
+}

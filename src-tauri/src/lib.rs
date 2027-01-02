@@ -46,7 +46,7 @@ mod desktop_auth {
         let is_pt = req.locale.starts_with("pt");
         let is_ja = req.locale.starts_with("ja");
 
-        let (title, heading, subtitle, button_label, cancel_label, success_title, success_body, signing_label, popup_hint) =
+        let (title, heading, subtitle, button_label, cancel_label, signing_label) =
             if is_pt {
                 (
                     "Entrar no REPLAY",
@@ -54,10 +54,7 @@ mod desktop_auth {
                     "Use sua conta Google para sincronizar sua biblioteca, perfis e Google Drive no aplicativo desktop.",
                     "Continuar com Google",
                     "Cancelar",
-                    "Conectado ao REPLAY",
-                    "Sua conta foi autenticada com segurança. Você já pode fechar esta aba e voltar ao aplicativo.",
                     "Autenticando com o Google…",
-                    "Se a janela do Google não abriu, clique novamente no botão acima.",
                 )
             } else if is_ja {
                 (
@@ -66,10 +63,7 @@ mod desktop_auth {
                     "Google アカウントでライブラリ・プロフィール・Google ドライブをデスクトップアプリと同期します。",
                     "Google で続行",
                     "キャンセル",
-                    "REPLAY に接続しました",
-                    "認証が完了しました。このタブを閉じてアプリに戻ることができます。",
                     "Google で認証中…",
-                    "認証ウィンドウが開かない場合は、もう一度上のボタンをクリックしてください。",
                 )
             } else {
                 (
@@ -78,13 +72,15 @@ mod desktop_auth {
                     "Sign in with Google to sync your library, profiles, and Google Drive with the REPLAY desktop app.",
                     "Continue with Google",
                     "Cancel",
-                    "Connected to REPLAY",
-                    "Your account is signed in securely. You can close this tab and return to the desktop app.",
                     "Signing in with Google…",
-                    "If the Google window did not appear, click the button above again.",
                 )
             };
 
+        let subtitle = if !req.include_drive {
+            if is_pt { "Entre para sincronizar sua biblioteca e seus perfis." }
+            else if is_ja { "ログインしてライブラリとプロフィールを同期してください。" }
+            else { "Sign in to sync your library and profiles." }
+        } else { subtitle };
         let cfg_json = serde_json::json!({
             "firebaseConfig": {
                 "apiKey": req.api_key,
@@ -96,10 +92,6 @@ mod desktop_auth {
             "includeDrive": req.include_drive,
             "copy": {
                 "signing": signing_label,
-                "successTitle": success_title,
-                "successBody": success_body,
-                "popupHint": popup_hint,
-                "button": button_label,
             }
         })
         .to_string()
@@ -238,114 +230,13 @@ mod desktop_auth {
     <h1 id="title">{heading}</h1>
     <p id="subtitle">{subtitle}</p>
     <div class="actions" id="actions">
-      <button type="button" class="primary" id="signin-btn">{button_label}</button>
+      <button type="button" class="primary" id="signin-btn" disabled>{button_label}</button>
       <button type="button" class="secondary" id="cancel-btn">{cancel_label}</button>
     </div>
     <p class="status" id="status" role="status"></p>
   </main>
   <script type="application/json" id="replay-auth-cfg">{cfg_json}</script>
-  <script type="module">
-    import {{ initializeApp }} from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
-    import {{
-      getAuth,
-      GoogleAuthProvider,
-      signInWithPopup,
-      signInWithRedirect,
-      getRedirectResult
-    }} from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
-
-    const cfg = JSON.parse(document.getElementById('replay-auth-cfg').textContent || '{{}}');
-    const app = initializeApp(cfg.firebaseConfig);
-    const auth = getAuth(app);
-    const provider = new GoogleAuthProvider();
-    if (cfg.includeDrive) {{
-      provider.addScope('https://www.googleapis.com/auth/drive.readonly');
-    }}
-    provider.setCustomParameters({{ prompt: 'select_account' }});
-
-    const titleEl = document.getElementById('title');
-    const subtitleEl = document.getElementById('subtitle');
-    const actionsEl = document.getElementById('actions');
-    const signInBtn = document.getElementById('signin-btn');
-    const cancelBtn = document.getElementById('cancel-btn');
-    const statusEl = document.getElementById('status');
-
-    let completed = false;
-
-    async function finishWithResult(result) {{
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      const idToken = cred?.idToken || null;
-      const accessToken = cred?.accessToken || null;
-      if (!idToken && !accessToken) {{
-        throw new Error('Google credential tokens were not returned.');
-      }}
-      completed = true;
-      const res = await fetch('/callback', {{
-        method: 'POST',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{
-          state: cfg.state,
-          idToken,
-          accessToken,
-        }}),
-      }});
-      if (!res.ok) {{
-        throw new Error('Failed to hand off session to REPLAY.');
-      }}
-      titleEl.textContent = cfg.copy.successTitle;
-      subtitleEl.textContent = cfg.copy.successBody;
-      actionsEl.style.display = 'none';
-      statusEl.textContent = '';
-      statusEl.className = 'status';
-      window.setTimeout(() => window.close(), 700);
-    }}
-
-    async function startSignIn() {{
-      if (completed) return;
-      signInBtn.disabled = true;
-      statusEl.className = 'status';
-      statusEl.textContent = cfg.copy.signing;
-      try {{
-        const result = await signInWithPopup(auth, provider);
-        await finishWithResult(result);
-      }} catch (err) {{
-        const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
-        if (code === 'auth/popup-blocked') {{
-          statusEl.textContent = cfg.copy.popupHint;
-          await signInWithRedirect(auth, provider);
-          return;
-        }}
-        if (code === 'auth/popup-closed-by-user') {{
-          signInBtn.disabled = false;
-          statusEl.textContent = '';
-          return;
-        }}
-        signInBtn.disabled = false;
-        statusEl.className = 'status error';
-        statusEl.textContent = err instanceof Error && err.message ? err.message : 'Authentication failed.';
-      }}
-    }}
-
-    signInBtn.addEventListener('click', () => void startSignIn());
-    cancelBtn.addEventListener('click', async () => {{
-      if (completed) return;
-      completed = true;
-      try {{
-        await fetch('/callback', {{
-          method: 'POST',
-          headers: {{ 'Content-Type': 'application/json' }},
-          body: JSON.stringify({{ state: cfg.state, error: 'cancelled' }}),
-        }});
-      }} catch {{}}
-      window.close();
-    }});
-
-    void getRedirectResult(auth)
-      .then((res) => {{
-        if (res) return finishWithResult(res);
-      }})
-      .catch(() => {{}});
-  </script>
+  <script type="module" src="/auth.js"></script>
 </body>
 </html>"#,
             lang = if is_pt { "pt-BR" } else if is_ja { "ja" } else { "en" },
@@ -358,7 +249,7 @@ mod desktop_auth {
         )
     }
 
-    fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+    fn read_http_request(stream: &mut TcpStream, port: u16) -> Option<(String, String, Vec<u8>)> {
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -388,9 +279,18 @@ mod desktop_auth {
         let method = parts.next()?.to_string();
         let path = parts.next()?.to_string();
 
+        let expected_host = format!("localhost:{port}");
+        let mut valid_host = false;
+        let mut valid_origin = false;
         let mut content_length: usize = 0;
         for line in lines {
             if let Some((k, v)) = line.split_once(':') {
+                if k.eq_ignore_ascii_case("host") {
+                    valid_host = v.trim() == expected_host;
+                }
+                if k.eq_ignore_ascii_case("origin") {
+                    valid_origin = v.trim() == format!("http://{expected_host}");
+                }
                 if k.eq_ignore_ascii_case("content-length") {
                     if let Ok(len) = v.trim().parse::<usize>() {
                         content_length = len.min(64 * 1024);
@@ -399,6 +299,10 @@ mod desktop_auth {
             }
         }
 
+        if !valid_host || (method == "POST" && !valid_origin) {
+            write_response(stream, "403 Forbidden", "text/plain", b"");
+            return None;
+        }
         let mut body = buf[header_end..].to_vec();
         while body.len() < content_length {
             let remaining = content_length - body.len();
@@ -416,7 +320,7 @@ mod desktop_auth {
 
     fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
         let header = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let _ = stream.write_all(header.as_bytes());
@@ -470,7 +374,7 @@ mod desktop_auth {
                 continue;
             };
 
-            let Some((method, path, body)) = read_http_request(&mut stream) else {
+            let Some((method, path, body)) = read_http_request(&mut stream, port) else {
                 continue;
             };
 
@@ -486,8 +390,10 @@ mod desktop_auth {
                 continue;
             }
 
-            if method == "OPTIONS" && route == "/callback" {
-                write_response(&mut stream, "204 No Content", "text/plain", b"");
+            if method == "GET" && route == "/auth.js" {
+                write_response(&mut stream, "200 OK", "text/javascript; charset=utf-8",
+                    include_bytes!("../target/desktop-auth/auth.js"));
+
                 continue;
             }
 
@@ -495,6 +401,13 @@ mod desktop_auth {
                 let parsed: Result<CallbackPayload, _> = serde_json::from_slice(&body);
                 match parsed {
                     Ok(payload) if payload.state == req.state => {
+                        if payload.error.is_none()
+                            && payload.id_token.as_deref().unwrap_or("").trim().is_empty()
+                            && payload.access_token.as_deref().unwrap_or("").trim().is_empty()
+                        {
+                            write_response(&mut stream, "400 Bad Request", "text/plain", b"");
+                            continue;
+                        }
                         write_response(
                             &mut stream,
                             "200 OK",
@@ -505,21 +418,6 @@ mod desktop_auth {
 
                         if let Some(err_code) = payload.error {
                             return Err(err_code);
-                        }
-
-                        let has_id = payload
-                            .id_token
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false);
-                        let has_access = payload
-                            .access_token
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false);
-
-                        if !has_id && !has_access {
-                            return Err("Credenciais do Google não foram recebidas.".to_string());
                         }
 
                         return Ok(DesktopGoogleAuthResult {

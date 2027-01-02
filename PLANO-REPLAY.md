@@ -266,3 +266,63 @@ Para cada execução, registrar SHA, ambiente, navegador e versão, arquivo sint
 Medir primeiro quadro desde a intenção de reproduzir, tempo de busca até quadro no alvo, erro absoluto da retomada, tempo em espera dividido pelo tempo assistido, taxa de erro por início e conversões por tipo de mídia. Separar pausas voluntárias e espera de busca do buffering involuntário. Registrar tamanho da amostra, mediana e p95 por cenário com repetições suficientes e carga comparável. Definir limites de publicação com a equipe após a primeira série controlada.
 
 **Condição para encerrar o plano.** Vincular cada caixa a uma execução do SHA candidato, guardar evidências sanitizadas no PR ou no CI e registrar qualquer risco aceito, responsável e decisão. Não declarar paridade de produção com base apenas na origem simulada. Manter o PR em rascunho até concluir a revisão dos P0.
+
+## 7. Plano aprovado para o aplicativo nativo
+
+Esta fila tem numeração própria. Use o prefixo **Nativo** ao atribuir missões para evitar confusão com os itens web das seções 1–6. A referência inicial é a main bafe20c. A release pública v1.4.0 (210441e) e builds posteriores exibiam o mesmo número. A captura da mensagem de configuração corresponde ao texto da release. Registrar o SHA do pacote antes de concluir que o usuário está executando uma determinada revisão.
+
+### Objetivo e arquitetura
+
+Hoje o Tauri exibe o Cinema em WebView. Para arquivos do Drive, o elemento de vídeo usa o serviço do REPLAY com tickets, Range e, quando necessário, remux ou transcodificação. O sucesso da compilação não comprova login, acesso ao Drive ou reprodução. O objetivo é reduzir o caminho entre a origem e o primeiro quadro, mantendo a interface React e o player web disponível.
+
+O caminho proposto para desktop é Drive → leitor local em Rust com acesso parcial autenticado → cache em SSD → libmpv com aceleração de hardware quando disponível → superfície de vídeo integrada ao Cinema. Avaliar libmpv em uma prova de conceito antes de assumir dependência, distribuição ou desempenho. Manter o caminho atual como alternativa recuperável. O backend permanece disponível para sincronização e funções online. Android e iOS exigem autenticação e integração específicas.
+
+### Nativo P0.1 · Login Google no aplicativo instalado
+
+**Falha e causa.** O pacote público tentava autenticar dentro da WebView e indicava um guia de desenvolvimento ao usuário. O desktop atual já tem um comando Rust que abre o navegador do sistema e recebe credenciais por loopback. A página dependia de módulos remotos do Firebase inclusive para habilitar o cancelamento. Verificar cada fronteira separadamente.
+
+- [ ] Instalar a release e o candidato em perfis limpos. Registrar sistema, arquitetura, versão, SHA, origem do pacote e idioma. Reproduzir primeiro em Linux e validar também o Mac da captura e Windows.
+- [ ] Usar o navegador padrão e o SDK empacotado, validar origem e estado de uma única tentativa e concluir a sessão no Firebase dentro do aplicativo. Separar o login da concessão de leitura do Drive. Nunca armazenar o token do Drive em logs, URLs ou arquivos de evidência.
+- [ ] Confirmar domínio autorizado, provedor Google habilitado, conectividade e configuração do backend do pacote. Tratar navegador indisponível, popup bloqueado, rede ausente, recusa, cancelamento, repetição e expiração. Oferecer nova tentativa, mensagem localizada e biblioteca local.
+- [ ] Com consentimento do titular, entrar com conta real no navegador, retornar ao aplicativo, conferir perfil, conectar o Drive, listar uma pasta de teste e reproduzir um episódio. Reabrir, verificar sessão e renovação de autorização quando necessária, sair e confirmar isolamento ao trocar de conta. Testar callback inválido e ausência de vazamento em logs.
+
+**Aceite.** Anexar evidência sanitizada do percurso completo com o executável instalado. Testes simulados, abertura do navegador ou build verde cobrem apenas etapas. Registrar bloqueios externos explicitamente. Este item tem prioridade sobre mudanças de versão e reprodução.
+
+### Nativo P0.2 · Versão, instaladores e atualização
+
+- [ ] Unificar versão em package.json, Cargo, Tauri, instalador e metadados. Mostrar versão e revisão na tela Sobre e identificar builds de teste separadamente. Impedir publicação de conteúdo diferente com o mesmo número.
+- [ ] Produzir pacotes para macOS, Windows e Linux com arquitetura, SHA e digest rastreáveis. Separar artefatos de CI das releases assinadas. Verificar assinatura, atualização e retorno à versão anterior, preservando perfis, biblioteca e progresso.
+- [ ] Instalar do zero e atualizar a partir da release pública. Repetir P0.1 nos pacotes distribuíveis e comprovar que todos exibem a revisão correta. Publicação depende de aprovação própria.
+
+### Nativo P0.3 · Prova de reprodução direta
+
+- [ ] Após P0.1, comparar a mesma mídia pelo caminho web e por um protótipo Rust/libmpv isolado. Avaliar licença das compilações e codecs, empacotamento, APIs de renderização e aceleração por sistema. Documentar decisão e custo de manutenção antes da adoção.
+- [ ] Ler o Drive com autorização mínima, Range, cancelamento e renovação limitada. Validar 206, 416, expiração, 429/503 e Retry-After. Evitar credenciais em argumentos de processo. Impedir que comandos do frontend leiam URLs ou arquivos arbitrários.
+- [ ] Cobrir MP4, MKV, H.264, HEVC, 10 bits, áudio múltiplo, ASS/SSA e SRT. Registrar decodificador real, CPU, GPU, RAM, bytes do servidor, falhas e consumo de rede. Confirmar ausência de transcodificação no servidor nos casos compatíveis.
+- [ ] Comparar partidas e buscas frias e quentes com condições repetíveis, incluindo banda variável. Registrar amostra, mediana e p95 até o quadro exibido e proporção de buffering. Adotar o motor apenas com ganho demonstrável, compatibilidade e sincronia preservadas. Caso contrário, manter o caminho anterior e registrar a decisão.
+
+### Nativo P0.4 · Cache local e buffering
+
+- [ ] Implementar leitura por intervalos, priorizar o ponto solicitado, consolidar pedidos iguais e cancelar leituras obsoletas. Ajustar leitura adiantada à banda, RAM e espaço em disco. Evitar baixar o episódio inteiro para iniciar.
+- [ ] Separar conta, arquivo e revisão. Validar integridade e escritas atômicas. Definir limite ajustável, descarte LRU, limpeza manual e tratamento de revogação, logout, disco cheio e interrupção do processo.
+- [ ] Verificar com rede limitada, busca repetida e pouca memória. Exigir reutilização dos bytes válidos, zero exposição entre contas, respeito ao limite e retomada sem perda de progresso. Comparar com a medição de P0.3.
+
+### Nativo P0.5 · Integração com Cinema
+
+- [ ] Usar uma interface comum de reprodução com eventos de duração, posição, buffer, erro e fim. Integrar vídeo, escala, tela cheia, áudio, velocidade, legendas, capítulos, atalhos, próximo episódio, acessibilidade e retomada. Preservar o player web.
+- [ ] Ao falhar a inicialização do motor, oferecer recuperação no caminho existente mantendo a posição e sem áudio duplicado. Liberar decodificador, arquivos, rede e bloqueio de tela ao fechar.
+- [ ] Executar a matriz da seção 6 em desktop e web. Verificar foco, redimensionamento, monitores com escalas diferentes, movimento reduzido e erro absoluto de retomada de até 1 s. Anexar comparação de desempenho e capturas reais.
+
+### Nativo P1.1 · Offline e preparação do episódio seguinte
+
+- [ ] Após P0.4 e P0.5, oferecer download explícito com progresso, pausa, cancelamento, retomada e remoção. Mostrar uso de disco e respeitar permissões do Drive e preferências de rede.
+- [ ] Preparar o próximo episódio apenas com folga de banda e espaço, sem disputar recursos com a reprodução atual. Cancelar ao trocar de série, perfil ou rede.
+- [ ] Validar reprodução em modo avião após reinício, arquivo parcial, espaço insuficiente, alteração de origem e acesso por outro perfil. Medir tempo entre episódios e impacto no buffer atual.
+
+### Nativo P1.2 · Automação do aplicativo instalado
+
+- [ ] Começar com o roteiro manual de P0.1. Criar jobs por plataforma que instalem os pacotes gerados em perfil limpo, abram o aplicativo e exercitem login, cancelamento, troca de perfil, reprodução, busca e saída. Validar também atualização sobre a versão pública.
+- [ ] Usar origem e identidade sintéticas em PRs. Manter verificação com provedor real em ambiente protegido e consentimento interativo do titular. Não contornar MFA ou publicar credenciais, dados de conta e mídia privada.
+- [ ] Associar resultados a sistema, pacote, digest e SHA. Demonstrar que uma regressão no retorno do navegador bloqueia a verificação. Separar build, execução instalada, login real e publicação no relatório.
+
+**Regra de avanço.** Cada etapa tem PR próprio, evidências reproduzíveis e critérios acima. Registrar o que passou e o que falta antes de iniciar a próxima dependência. Não contabilizar autenticação real ou plataforma ausente como aprovada.

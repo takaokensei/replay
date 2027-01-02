@@ -12,9 +12,11 @@ import {
   getLoadedFirebaseAuth,
   loadFirebaseAuth,
 } from '@/src/lib/firebase';
+import { useI18n } from '@/src/hooks/useI18n';
 import { isTauriRuntime } from '@/src/lib/api';
 import {
   buildDesktopGoogleAuthRequest,
+  describeSignInError,
   invokeDesktopGoogleAuthHandoff,
   isDesktopAuthCancelledError,
   shouldUseDesktopGoogleHandoff,
@@ -37,6 +39,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { locale } = useI18n();
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -86,12 +89,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const runDesktopSignIn = useCallback(
     async (includeDrive: boolean): Promise<string | null> => {
-      const locale =
-        typeof document !== 'undefined' && document.documentElement.lang
-          ? document.documentElement.lang
-          : typeof navigator !== 'undefined' && navigator.language
-            ? navigator.language
-            : 'pt-BR';
       const request = buildDesktopGoogleAuthRequest(
         {
           apiKey: firebaseConfig.apiKey,
@@ -112,20 +109,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const credential = fb.GoogleAuthProvider.credential(idToken, accessToken);
       await fb.signInWithCredential(fb.auth, credential);
-      if (accessToken) {
-        setDriveAccessToken(accessToken);
-      }
-      return accessToken;
+      if (includeDrive) setDriveAccessToken(accessToken);
+      else setDriveAccessToken(null);
+      return includeDrive ? accessToken : null;
     },
-    []
+    [locale]
   );
 
   const signInWithGoogle = useCallback(async () => {
+    if (isSigningInRef.current) return;
     setAuthError(null);
     isSigningInRef.current = true;
     try {
       if (shouldUseDesktopGoogleHandoff()) {
-        await runDesktopSignIn(true);
+        await runDesktopSignIn(false);
         return;
       }
       const fb = await loadFirebaseAuth();
@@ -150,8 +147,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        !shouldUseDesktopGoogleHandoff() &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
           const fb = await loadFirebaseAuth();
@@ -161,31 +158,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // Fall through to localized error message
         }
       }
-      const rawMsg =
-        typeof error === 'string'
-          ? error
-          : error instanceof Error
-            ? error.message
-            : '';
-      if (rawMsg.toLowerCase().includes('timeout')) {
-        setAuthError(
-          'O tempo limite de login no navegador expirou. Tente novamente.'
-        );
-        return;
-      }
-      setAuthError(
-        shouldUseDesktopGoogleHandoff()
-          ? 'Não foi possível concluir o login Google pelo navegador do sistema. Tente novamente.'
-          : isTauriRuntime()
-            ? 'No app mobile nativo, configure o login Google nativo (consulte TAURI_MOBILE_GUIDE.md) ou use a biblioteca local offline.'
-            : 'Não foi possível entrar com sua conta Google agora.'
-      );
+      const expired = String(error).toLowerCase().includes('timeout');
+      setAuthError(describeSignInError(locale, expired, isTauriRuntime() && !shouldUseDesktopGoogleHandoff()));
     } finally {
       isSigningInRef.current = false;
     }
-  }, [runDesktopSignIn]);
+  }, [runDesktopSignIn, locale]);
 
   const connectGoogleDrive = useCallback(async (): Promise<string | null> => {
+    if (isSigningInRef.current) return null;
     setAuthError(null);
     isSigningInRef.current = true;
     try {
@@ -217,8 +198,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        !shouldUseDesktopGoogleHandoff() &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
           const fb = await loadFirebaseAuth();
