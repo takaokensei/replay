@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+mod stream;
+#[cfg(desktop)]
 mod cache;
 #[cfg(desktop)]
 mod media;
@@ -471,11 +473,14 @@ async fn desktop_google_auth_handoff(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![desktop_google_auth_handoff]);
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(not(desktop))]
+    let builder=builder.invoke_handler(tauri::generate_handler![desktop_google_auth_handoff]);
 
     #[cfg(desktop)]
     let builder = builder
+        .manage(stream::Sessions::default())
+        .invoke_handler(tauri::generate_handler![desktop_google_auth_handoff, stream::open_media, stream::close_media])
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
