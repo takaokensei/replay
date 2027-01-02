@@ -49,7 +49,6 @@ def inspect(pw, revision=None):
             if len(buttons) > 4:
                 break
         print('Tree:', [(e.element_info.control_type,e.window_text()[:65]) for e in root.descendants()[:20]],flush=True)
-        subprocess.run(['powershell','-NoProfile','-Command',r''' + "'''" + '''Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object { Write-Host $_.ParentProcessId ($_.CommandLine -match 'force-renderer-accessibility') }''' + "'''" + '''])
 
         print('Start buttons:', [b.window_text() for b in buttons][:10], flush=True)
         skip = next((b for b in buttons if b.window_text() == 'Skip'), None)
