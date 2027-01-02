@@ -294,6 +294,20 @@ O caminho proposto para desktop é Drive → leitor local em Rust com acesso par
 - [ ] Produzir pacotes para macOS, Windows e Linux com arquitetura, SHA e digest rastreáveis. Separar artefatos de CI das releases assinadas. Verificar assinatura, atualização e retorno à versão anterior, preservando perfis, biblioteca e progresso.
 - [ ] Instalar do zero e atualizar a partir da release pública. Repetir P0.1 nos pacotes distribuíveis e comprovar que todos exibem a revisão correta. Publicação depende de aprovação própria.
 
+### Nativo P0.2a · Atualização automática pelo aplicativo
+
+**Objetivo.** Depois de uma instalação inicial, receber atualizações confiáveis sem visitar o GitHub. Priorizar Windows, incluindo a cópia instalada pelo instalador personalizado. Executar depois do login e do teste de atualização do #44 e antes de retomar P0.3. Trabalho independente pode prosseguir se o login estiver bloqueado.
+
+**Diagnóstico inicial.** Em 7a7fb73, src/hooks/useAppUpdater.ts já consultava o updater do Tauri ao abrir o app e oferecia download e instalação. src-tauri/tauri.conf.json ainda tinha uma chave pública provisória e apontava para latest.json, ausente na release v1.4.0. Conferir novamente a configuração efetiva, os pacotes e o workflow .github/workflows/release-updater.yml antes de implementar.
+
+- [ ] **Distribuição.** Oferecer Estável por padrão e Testes por adesão explícita em Ajustes. Para cada canal, servir via HTTPS um manifesto compatível com Tauri e pacotes assinados por sistema e arquitetura. Promover apenas candidatos aprovados. Não consumir artefatos temporários de PRs nem embutir tokens do GitHub. Garantir versões SemVer crescentes e imutáveis, sem downgrade automático ao sair do canal de testes.
+- [ ] **Confiança e migração.** Incorporar a chave pública real, proteger a chave privada no ambiente de release e bloquear publicação com chave provisória, versão divergente ou assinatura inválida. Documentar rotação, assinatura de código das plataformas e uma instalação manual inicial para quem não possui a chave confiável. Publicar o manifesto só depois de validar todos os arquivos referenciados. Exigir aprovação antes de publicar.
+- [ ] **Experiência.** Consultar na abertura e periodicamente, sem bloquear a biblioteca. Oferecer verificação manual, controle de download automático, notas, versão, canal e progresso. Separar download de instalação se necessário. Instalar ao sair ou com a ação “Reiniciar e atualizar”. Permitir adiar. Nunca fechar o Cinema, interromper sincronização ou perder alterações. Localizar em português, inglês e japonês.
+- [ ] **Recuperação.** Tratar rede ausente, download interrompido, espaço insuficiente, assinatura incorreta e falha de instalação. Evitar tentativas em sequência. Manter a versão funcional ou oferecer recuperação assinada. Preservar login, biblioteca, perfis, progresso e mídia offline. Garantir uma única instalação, com atalhos e desinstalador apontando para o executável atualizado.
+- [ ] **Verificação.** Em CI isolada, instalar A pelo instalador personalizado e repetir por NSIS. Servir B assinada com chave exclusiva de teste. Verificar detecção, download, adiamento durante um episódio, reinício e revisão B em Ajustes sem recarga manual. Repetir sem atualização e com pacote adulterado, canal errado, versão anterior, falta de rede e interrupção. Comprovar que A continua utilizável em caso de rejeição. Validar macOS e Linux nos formatos suportados, registrando limitações de distribuição e permissões.
+
+**Aceite.** Anexar ao PR evidências da atualização completa sem navegador ou download manual, versão e revisão antes e depois, hash, canal, sistema e resultado dos testes de falha. Distinguir validação local com chaves de teste da ativação em produção. Não marcar concluído com base apenas em compilação ou consulta ao manifesto.
+
 ### Nativo P0.3 · Prova de reprodução direta
 
 - [ ] Após P0.1, comparar a mesma mídia pelo caminho web e por um protótipo Rust/libmpv isolado. Avaliar licença das compilações e codecs, empacotamento, APIs de renderização e aceleração por sistema. Documentar decisão e custo de manutenção antes da adoção.

@@ -30,6 +30,12 @@ gh workflow run native-builds.yml --ref fix/windows-installer-verification -f wi
 - regression baixa o candidato a6f8d693. reported usa o artefato antigo e permite recarga manual só nele. candidate recompila o Windows da branch e testa o upgrade. all compila as plataformas. Deixe release_version vazio. Os artefatos históricos expiram. O teste scripts/check-windows-install.py roda exclusivamente em runner Windows descartável. Usa pywinauto por acessibilidade, pois CDP não conectou. Se gh run view --log retornar 403, use o conector GitHub fetch_workflow_job_logs com o job_id.
 - Aceite do candidato exige revisão nova logo na primeira abertura, sem recarga, perfil preservado, botão Google, listener, callback inválido e cancelamento. Conferir também o instalador gráfico no Windows do usuário. Caso falhe, investigar o cache de documento WebView2 mantendo origem e armazenamento. Nunca apagar dados de usuário. Anexe resultados sanitizados ao PR.
 
+## Próxima tarefa solicitada pelo dono · Atualização automática
+
+Implemente o Nativo P0.2a da seção 7 de [PLANO-REPLAY.md](PLANO-REPLAY.md) após validar o login e a correção da WebView2, antes de retomar o streaming. Se o login depender de acesso externo, avance na parte independente do atualizador. Abra um draft próprio sobre a ponta atual da pilha.
+
+O dono quer receber versões estáveis e, se optar pelo canal de testes, candidatos aprovados sem baixar ZIPs do GitHub. Reaproveite o updater do Tauri. Comece pelo Windows instalado pelo src-installer e valide também NSIS. Verifique assinatura, versão, canal e compatibilidade do diretório de instalação. Baixe em segundo plano e permita adiar o reinício sem interromper o Cinema. Comprove a passagem entre duas versões assinadas de teste, inclusive a revisão na primeira abertura e a preservação do perfil. Documente a instalação inicial necessária para migrar cópias com a chave provisória. Não publique releases nem distribua chaves privadas. A autorização atual cobre registrar a tarefa no plano e no prompt.
+
 ## Estado dos demais testes
 
 545 testes TS passaram localmente e o build Vite e typecheck passaram. Quatro testes Rust e os jobs instalados Linux/macOS e NSIS passaram no lote anterior. O #43 evitou falha em troca de tema no WebKitGTK e foi testado em Linux instalado nos dois temas e tamanhos. Não há baseline visual aprovada. Veja os PRs para os limites de cada etapa.
