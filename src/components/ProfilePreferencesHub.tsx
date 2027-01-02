@@ -210,7 +210,7 @@ export const ProfilePreferencesHub = memo(function ProfilePreferencesHub({
     onReady?.();
   }, [onReady]);
 
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isPt = locale === 'pt-BR';
   const prefersReducedMotion = useReducedMotion();
   const { driveAccessToken, connectGoogleDrive, clearDriveAccessToken } =
@@ -432,13 +432,11 @@ export const ProfilePreferencesHub = memo(function ProfilePreferencesHub({
       setDriveConnecting(true);
       try {
         token = await connectGoogleDrive();
-      } catch {
+      } catch (error) {
         if (!req.isCurrent()) return;
-        setDriveError(
-          isPt
-            ? 'Falha ao conectar com o Google Drive.'
-            : 'Failed to connect Google Drive.'
-        );
+        setDriveError(error instanceof Error && error.name === 'GoogleAuthError'
+          ? error.message
+          : t.driveWatch.connectError);
       } finally {
         setDriveConnecting(false);
       }
