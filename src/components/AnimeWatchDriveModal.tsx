@@ -182,7 +182,7 @@ export function AnimeWatchDriveModal({
 }: AnimeWatchDriveModalProps) {
   const { t, locale } = useI18n();
   const isPt = locale === 'pt-BR';
-  const { driveAccessToken, connectGoogleDrive, clearDriveAccessToken } = useAuth();
+  const { user, driveAccessToken, connectGoogleDrive, clearDriveAccessToken } = useAuth();
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
   const [failedEpisodeThumbIds, setFailedEpisodeThumbIds] = useState<
@@ -1843,6 +1843,7 @@ export function AnimeWatchDriveModal({
         episodes={cinemaEpisodes}
         activeEpisode={cinemaActiveEpisode}
         onSelectEpisode={(episode) => setCinemaActiveEpisode(episode)}
+        accountId={user?.uid}
         driveAccessToken={driveAccessToken}
         sidecarSubtitles={folderSubtitles}
         profileId={profileId}

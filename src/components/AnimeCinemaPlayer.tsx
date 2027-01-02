@@ -1,3 +1,4 @@
+import { withNativeMedia } from '@/src/lib/native-media';
 import {
   useCallback,
   useEffect,
@@ -196,6 +197,7 @@ interface AnimeCinemaPlayerProps {
   onSelectEpisode: (episode: CinemaEpisodeItem) => void;
   driveAccessToken: string | null;
   sidecarSubtitles?: GoogleDriveItem[];
+  accountId?: string;
   profileId?: string;
   episodesWatched: number;
   totalEpisodes: number | null;
@@ -236,6 +238,7 @@ export function AnimeCinemaPlayer({
   onSelectEpisode,
   driveAccessToken,
   sidecarSubtitles = [],
+  accountId,
   profileId,
   episodesWatched,
   totalEpisodes,
@@ -301,7 +304,7 @@ export function AnimeCinemaPlayer({
   );
 
   // Source & fallback mode
-  const [driveSession, setDriveSession] = useState<DriveStreamSession | null>(null);
+  const [driveSession, setDriveSession] = useState<(DriveStreamSession & { recoveryUrl?: string }) | null>(null);
   const hlsInstanceRef = useRef<HlsInstanceLike | null>(null);
   const hlsStartPositionRef = useRef<number>(0);
   const [remux, setRemux] = useState(false);
@@ -1562,30 +1565,33 @@ export function AnimeCinemaPlayer({
 
     // Reuse predictive prefetched session if already warmed for this exact file
     const prefetched = prefetchedNextRef.current;
-    if (
+    const reusable = (
       prefetched &&
       prefetched.fileId === activeEpisode.driveFileId &&
       Date.now() - prefetched.createdAt < 10 * 60_000
-    ) {
+    );
+    if (reusable) {
       prefetchedNextRef.current = null;
-      setDriveSession(prefetched.session);
-      setLoadingStream(false);
-      return () => {
-        autoSyncAbortRef.current?.abort();
-        autoSyncAbortRef.current = null;
-        flushCurrentResume();
-      };
     }
 
     const controller = new AbortController();
     setLoadingStream(true);
+    const ticket = reusable
+      ? Promise.resolve(prefetched.session)
+      : requestDriveStreamSession(driveAccessToken, {
+          fileId: activeEpisode.driveFileId,
+          fileName: activeEpisode.name,
+          mimeType: activeEpisode.mimeType,
+          signal: controller.signal,
+        });
 
-    void requestDriveStreamSession(driveAccessToken, {
-      fileId: activeEpisode.driveFileId,
-      fileName: activeEpisode.name,
-      mimeType: activeEpisode.mimeType,
-      signal: controller.signal,
-    })
+    void withNativeMedia(ticket, {
+      account: accountId,
+      profile: profileId,
+      id: activeEpisode.driveFileId,
+      token: driveAccessToken,
+      mime: activeEpisode.mimeType,
+    }, controller.signal)
       .then((session) => {
         if (!controller.signal.aborted) {
           markPlayback('ticket');
@@ -1626,6 +1632,8 @@ export function AnimeCinemaPlayer({
     activeEpisode,
     episodeResumeKey,
     driveAccessToken,
+    accountId,
+    profileId,
     onDriveAuthExpired,
     flushCurrentResume,
     clearBufferingIndicator,
@@ -4280,6 +4288,11 @@ export function AnimeCinemaPlayer({
             }}
             onError={(event) => {
               localFrameReadyRef.current = false;
+              if (driveSession?.recoveryUrl && playbackMode === 'direct') {
+                pendingResumeRef.current = pendingResumeRef.current ?? event.currentTarget.currentTime;
+                setDriveSession({ ...driveSession, streamUrl: driveSession.recoveryUrl, recoveryUrl: undefined });
+                return;
+              }
               const network = event.currentTarget.error?.code === 2;
               setFailure(activeEpisode.source === 'local' ? 'local' : network ? 'network' : 'media');
               markPlayback('media-error');
