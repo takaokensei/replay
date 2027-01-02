@@ -530,8 +530,8 @@ export function AnimeWatchDriveModal({
       if (!token) {
         setErrorMsg(t.driveWatch.connectCancelled);
       }
-    } catch {
-      setErrorMsg(t.driveWatch.connectError);
+    } catch (error) {
+      setErrorMsg(error instanceof Error && error.name === 'GoogleAuthError' ? error.message : t.driveWatch.connectError);
     } finally {
       setConnecting(false);
     }
@@ -1602,6 +1602,20 @@ export function AnimeWatchDriveModal({
             )}
           </div>
 
+          {open && nativeMediaEnabled() && user?.uid && profileId && typeof navigator.storage?.getDirectory === 'function' && (
+            <OfflineEpisode
+              key={JSON.stringify([user.uid, profileId, animeKey])}
+              scope={JSON.stringify([user.uid, profileId, animeKey])}
+              video={showPlayerView ? activeVideo : null}
+              token={driveAccessToken}
+              locale={locale}
+              play={(file) => {
+                const selection = new DataTransfer();
+                selection.items.add(file);
+                handleLocalFilesSelected(selection.files);
+              }}
+            />
+          )}
           {/* Footer */}
           {driveAccessToken && (
             <div
@@ -1660,20 +1674,6 @@ export function AnimeWatchDriveModal({
                 )}
               </div>
 
-              {open && nativeMediaEnabled() && user?.uid && profileId && typeof navigator.storage?.getDirectory === 'function' && (
-                <OfflineEpisode
-                  key={JSON.stringify([user.uid, profileId, animeKey])}
-                  scope={JSON.stringify([user.uid, profileId, animeKey])}
-                  video={showPlayerView ? activeVideo : null}
-                  token={driveAccessToken}
-                  locale={locale}
-                  play={(file) => {
-                    const selection = new DataTransfer();
-                    selection.items.add(file);
-                    handleLocalFilesSelected(selection.files);
-                  }}
-                />
-              )}
               {showPlayerView && effectiveLinkedSource?.kind === 'folder' && (
                 <Button
                   type="button"

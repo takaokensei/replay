@@ -1,3 +1,4 @@
+import { canPrepareNext, type Connection } from '@/src/lib/offline-episode';
 import { withNativeMedia } from '@/src/lib/native-media';
 import {
   useCallback,
@@ -1641,16 +1642,27 @@ export function AnimeCinemaPlayer({
     initialPlaybackMode,
   ]);
 
+  // A ticket belongs to one authorization and profile, even for a shared file.
+  useEffect(() => () => {
+    prefetchedNextRef.current = null;
+    prefetchedNextEpisodeIdRef.current = null;
+  }, [open, accountId, profileId, driveAccessToken]);
+
+  const bufferedSeconds = bufferedRange.startPercent * duration / 100 <= currentTime
+    ? (bufferedRange.endPercent * duration / 100 - currentTime) / Math.max(1, playbackRate)
+    : 0;
+  const connection = (navigator as Navigator & { connection?: Connection & EventTarget }).connection;
   // Predictive next-episode prefetching once playback passes 80% so advancing is near-instant.
   // Gated on a stable boolean (not raw currentTime) so 250ms timeupdate ticks never abort the in-flight prefetch.
-  const shouldPrefetchNextEpisode = shouldTriggerNextEpisodePrefetch({
-    open,
-    hasAccessToken: Boolean(driveAccessToken),
-    nextEpisodeSource: nextEpisode?.source ?? null,
-    nextEpisodeDriveFileId: nextEpisode?.driveFileId ?? null,
-    currentTime,
-    duration,
-  });
+  const shouldPrefetchNextEpisode = !isBuffering && !holdSpeedActive &&
+    canPrepareNext(bufferedSeconds, navigator.onLine, connection) && shouldTriggerNextEpisodePrefetch({
+      open,
+      hasAccessToken: Boolean(driveAccessToken),
+      nextEpisodeSource: nextEpisode?.source ?? null,
+      nextEpisodeDriveFileId: nextEpisode?.driveFileId ?? null,
+      currentTime,
+      duration,
+    });
 
   useEffect(() => {
     if (
@@ -1660,14 +1672,18 @@ export function AnimeCinemaPlayer({
     ) {
       return;
     }
-    const connection = (navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }).connection;
-    if (connection?.saveData || connection?.effectiveType?.includes('2g') || !navigator.onLine) return;
     if (prefetchedNextEpisodeIdRef.current === nextEpisode.id) return;
     prefetchedNextEpisodeIdRef.current = nextEpisode.id;
 
     const controller = new AbortController();
+    const cancel = () => {
+      controller.abort();
+      if (prefetchedNextRef.current?.fileId !== nextEpisode.driveFileId) {
+        prefetchedNextEpisodeIdRef.current = null;
+      }
+    };
+    window.addEventListener('offline', cancel);
+    connection?.addEventListener('change', cancel);
     const nextEpId = nextEpisode.id;
     const nextFileId = nextEpisode.driveFileId;
 
@@ -1708,9 +1724,16 @@ export function AnimeCinemaPlayer({
         }
       });
 
-    return () => controller.abort();
+    return () => {
+      window.removeEventListener('offline', cancel);
+      connection?.removeEventListener('change', cancel);
+      cancel();
+    };
   }, [
     shouldPrefetchNextEpisode,
+    connection,
+    accountId,
+    profileId,
     driveAccessToken,
     nextEpisode,
     malId,
