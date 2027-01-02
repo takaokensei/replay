@@ -40,7 +40,11 @@ def inspect(pw, port, revision=None):
             try:
                 browser = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{port}', timeout=2000)
                 break
-            except Exception:
+            except Exception as err:
+                if _ in (5, 30):
+                    print(str(err)[:380], flush=True)
+                    subprocess.run(['powershell','-NoProfile','-Command',
+                        f'Get-Process -Id {app.pid} | Select-Object MainWindowTitle,Responding; (Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count'])
                 time.sleep(.5)
         else:
             raise RuntimeError('Could not attach to test WebView')
@@ -55,7 +59,8 @@ def inspect(pw, port, revision=None):
         if not revision:
             page.evaluate("localStorage.setItem('upgrade-test', 'preserved')")
             return
-        assert page.evaluate("localStorage.getItem('upgrade-test')") == 'preserved'
+        if not baseline_failed:
+            assert page.evaluate("localStorage.getItem('upgrade-test')") == 'preserved'
         page.keyboard.press('Control+,')
         settings = page.get_by_test_id('system-settings-dialog')
         settings.wait_for(timeout=8000)
@@ -96,9 +101,16 @@ with sync_playwright() as pw:
     previous = Path('REPLAY_1.4.0_x64-installer.exe')
     assert digest(previous) == '862f007236e99c9b8a29b4410c6f188d7e932d8912709d7d527c237cfab2e140'
     install(previous)
-    inspect(pw, 9471)
+    try:
+        inspect(pw, 9471)
+    except Exception as err:
+        print('Release UI failed:', str(err)[:180], flush=True)
+        baseline_failed = True
+    else:
+        baseline_failed = False
     current, = Path(sys.argv[1]).rglob('*_x64-installer.exe')
     install(current)
     if len(sys.argv) > 3:
         assert digest(exe) == digest(Path(sys.argv[3])), 'Installed bytes differ from the compiled app'
     inspect(pw, 9472, sys.argv[2])
+    assert not baseline_failed

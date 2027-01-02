@@ -39,6 +39,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v1.4.0 -p REPLAY_1.4.0_x64-installer.exe
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe")) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile webview.exe
+            if ((Get-AuthenticodeSignature .\webview.exe).Status -ne 'Valid') { throw "Invalid WebView2 signature" }
+            Start-Process .\webview.exe -ArgumentList '/silent','/install' -Wait
+          }
           python -m pip install playwright==1.55.0
           python scripts/check-windows-install.py reported 0cdc38ec
 
