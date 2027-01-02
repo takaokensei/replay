@@ -61,6 +61,8 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
+        for doc in root.descendants(control_type='Document'):
+            print('Revision in document path:', revision in str(doc.element_info.name), flush=True)
         try:
             browser = pw.chromium.connect_over_cdp('http://127.0.0.1:39487', timeout=4000)
             page = browser.contexts[0].pages[0]
@@ -72,7 +74,7 @@ def inspect(pw, revision=None):
                 entry: document.querySelector('script[type=module][src]')?.getAttribute('src')
             })''', revision), flush=True)
         except Exception as error:
-            print('WebView diagnostics unavailable:', type(error).__name__, flush=True)
+            print('WebView diagnostics unavailable:', str(error).splitlines()[0][:135], flush=True)
         if not any(revision in value for value in text):
             # Only this synthetic, signed-out settings window. Never capture the auth browser.
             root.capture_as_image().save("settings.png")
@@ -90,9 +92,9 @@ def inspect(pw, revision=None):
         version_found = any(revision in value for value in text)
         send_keys('{ESC}')
         time.sleep(1)
-        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).invoke()
+        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).click_input()
         time.sleep(1)
-        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).invoke()
+        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
         time.sleep(1)
         legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
         print('Legacy error:', legacy, 'Account menu still open:', bool(root.descendants(control_type='MenuItem')), flush=True)
@@ -132,6 +134,13 @@ with sync_playwright() as pw:
     assert digest(previous) == '862f007236e99c9b8a29b4410c6f188d7e932d8912709d7d527c237cfab2e140'
     install(previous)
     inspect(pw)
+    profile = Path(os.environ['LOCALAPPDATA']) / 'com.replay.library' / 'EBWebView' / 'Default'
+    print('Synthetic profile exists:', profile.exists(), flush=True)
+    for name in ['Cache', 'Code Cache']:
+        cache = profile / name
+        if cache.exists():
+            print('Isolating', name, flush=True)
+            cache.rename(profile / ('old-' + name))
     current, = Path(sys.argv[1]).rglob('*_x64-installer.exe')
     install(current)
     if len(sys.argv) > 3:
