@@ -1,4 +1,5 @@
 // Standalone loopback page. Never persist the Google session in the browser.
+import { describeGoogleError, verifyDriveAccess } from './google-auth-errors';
 import { initializeApp } from '@firebase/app';
 import {
   initializeAuth, inMemoryPersistence, browserPopupRedirectResolver,
@@ -65,14 +66,12 @@ button.onclick = async () => {
   try {
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.idToken && !credential?.accessToken) throw new Error();
+    if (!credential?.idToken && !credential?.accessToken) throw { code: 'auth/invalid-credential' };
+    if (cfg.includeDrive) await verifyDriveAccess(credential.accessToken ?? null);
     await finish({ idToken: credential.idToken, accessToken: credential.accessToken });
   } catch (error) {
     if (closed) return;
     button.disabled = false;
-    const code = (error as { code?: string })?.code;
-    if (code === 'auth/popup-closed-by-user') status.textContent = '';
-    else if (code === 'auth/popup-blocked') showError(copy('Allow pop-ups and try again.', 'Permita pop-ups e tente novamente.', 'ポップアップを許可して再試行してください。'));
-    else showError(copy('Could not connect to Google. Check your connection and try again.', 'Não foi possível conectar ao Google. Confira a conexão e tente novamente.', 'Google に接続できません。接続を確認して再試行してください。'));
+    showError(describeGoogleError(lang, error, cfg.includeDrive, true));
   }
 };

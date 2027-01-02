@@ -38,13 +38,7 @@ export function shouldUseDesktopGoogleHandoff(opts?: {
 
 export function generateDesktopAuthNonce(byteLength = 24): string {
   const bytes = new Uint8Array(byteLength);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
+  crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -77,6 +71,7 @@ export function buildDesktopGoogleAuthRequest(
 }
 
 export function isDesktopAuthCancelledError(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error) return false;
   const raw =
     typeof error === 'string'
       ? error
