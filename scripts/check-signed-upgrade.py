@@ -70,21 +70,44 @@ def exercise(package, exe, expected, first):
         return next((b for b in root.descendants(control_type='Button') if b.window_text() == name), None)
     if first:
         wait_for(lambda: button('Skip')).invoke()
+    def verify_settings(version, sha):
+        def shows_build():
+            settings = ' '.join(text.window_text() for text in root.descendants(control_type='Text'))
+            return sha in settings and version in settings
+        send_keys('^,')
+        wait_for(shows_build, 20)
+        print('Installed settings', version, sha, flush=True)
+
     def ready():
         return button('View update')
+
+    def restart_action():
+        return button('Update & Restart')
+
     try:
-        wait_for(ready, 90).click_input()
-    except TimeoutError:
-        send_keys('^,')
-        time.sleep(2)
-        print('Synthetic settings controls:', [b.window_text() for b in root.descendants(control_type='Button')][:25], flush=True)
+        wait_for(ready, 90)
+        print('B downloaded and verified before consent', flush=True)
+        # Use the stable Settings control, independent of the moving notification.
+        verify_settings('1.4.1', 'aaaaaaaa')
+        time.sleep(1)
+        wait_for(ready, 15).invoke()
+        action = wait_for(restart_action, 15)
+        assert action.is_enabled(), 'Restart unexpectedly blocked'
+        assert digest(exe) == a[2], 'Applied without consent'
+        action.invoke()
+        app.wait(timeout=30)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        print('Synthetic controls:', [b.window_text() for b in root.descendants(control_type='Button')][:30], flush=True)
         raise
-    print('B downloaded and verified before consent', flush=True)
-    action = wait_for(lambda: button('Update & Restart'))
-    assert digest(exe) == a[2], 'Applied without consent'
-    action.click_input()
-    app.wait(timeout=30)
-    wait_for(lambda: exe.is_file() and digest(exe) == expected)
+
+    def installed():
+        try:
+            return digest(exe) == expected
+        except (FileNotFoundError, PermissionError):
+            return False
+
+    wait_for(installed)
+    print('B installed', expected, flush=True)
     import psutil
     def restarted():
         return next((p for p in psutil.process_iter(['exe']) if p.info['exe'] and Path(p.info['exe']) == exe), None)
@@ -92,11 +115,7 @@ def exercise(package, exe, expected, first):
     root = window(proc.pid)
     time.sleep(6)
     assert not button('Skip'), 'Lost onboarding preference'
-    send_keys('^,')
-    def shows_build_b():
-        settings = ' '.join(text.window_text() for text in root.descendants(control_type='Text'))
-        return revision[:8] in settings and '1.4.2' in settings
-    wait_for(shows_build_b)
+    verify_settings('1.4.2', revision[:8])
     print('Signed upgrade passed', package.name, a[2], expected, flush=True)
     proc.terminate()
     proc.wait(timeout=15)
@@ -164,5 +183,8 @@ with tempfile.TemporaryDirectory() as tmp:
         server.socket = context.wrap_socket(server.socket,server_side=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         local = Path(os.environ['LOCALAPPDATA'])
-        exercise(a[0],local/'Programs/REPLAY/REPLAY.exe',b[2],True)
-        exercise(a[1],local/'REPLAY/replay.exe',b[2],False)
+        try:
+            exercise(a[0],local/'Programs/REPLAY/REPLAY.exe',b[2],True)
+            exercise(a[1],local/'REPLAY/replay.exe',b[2],False)
+        finally:
+            server.shutdown()
