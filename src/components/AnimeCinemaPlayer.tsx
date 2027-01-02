@@ -1660,6 +1660,10 @@ export function AnimeCinemaPlayer({
     ) {
       return;
     }
+    const connection = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }).connection;
+    if (connection?.saveData || connection?.effectiveType?.includes('2g') || !navigator.onLine) return;
     if (prefetchedNextEpisodeIdRef.current === nextEpisode.id) return;
     prefetchedNextEpisodeIdRef.current = nextEpisode.id;
 

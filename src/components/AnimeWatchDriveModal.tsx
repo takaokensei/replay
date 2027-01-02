@@ -1,3 +1,5 @@
+import { OfflineEpisode } from './OfflineEpisode';
+import { nativeMediaEnabled } from '@/src/lib/native-media';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -1658,6 +1660,20 @@ export function AnimeWatchDriveModal({
                 )}
               </div>
 
+              {open && nativeMediaEnabled() && user?.uid && profileId && typeof navigator.storage?.getDirectory === 'function' && (
+                <OfflineEpisode
+                  key={JSON.stringify([user.uid, profileId, animeKey])}
+                  scope={JSON.stringify([user.uid, profileId, animeKey])}
+                  video={showPlayerView ? activeVideo : null}
+                  token={driveAccessToken}
+                  locale={locale}
+                  play={(file) => {
+                    const selection = new DataTransfer();
+                    selection.items.add(file);
+                    handleLocalFilesSelected(selection.files);
+                  }}
+                />
+              )}
               {showPlayerView && effectiveLinkedSource?.kind === 'folder' && (
                 <Button
                   type="button"
