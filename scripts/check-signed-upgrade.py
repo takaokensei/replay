@@ -50,13 +50,19 @@ def build(version, revision):
     custom = Path('REPLAY_' + version + '_x64-installer.exe').resolve()
     shutil.copyfile('src-installer/target/release/replay-installer.exe', custom)
     nsis, = (root / 'bundle/nsis').glob('*' + version + '*-setup.exe')
-    return custom, nsis.resolve(), digest(root / 'replay.exe')
+    # tauri-bundler patches the first bundle marker before makensis, then
+    # restores the original executable that stage-windows-payload embeds.
+    raw = (root / 'replay.exe').read_bytes()
+    marker = b'__TAURI_BUNDLE_TYPE_VAR_UNK'
+    assert marker in raw, 'Review the Tauri bundle marker before checking NSIS'
+    patched = raw.replace(marker, b'__TAURI_BUNDLE_TYPE_VAR_NSS', 1)
+    return custom, nsis.resolve(), hashlib.sha256(raw).hexdigest(), hashlib.sha256(patched).hexdigest()
 
-def exercise(package, exe, expected, first):
+def exercise(package, exe, initial, expected, first):
     print('Installing A', package.name, flush=True)
     args = [] if first else ['/D=' + str(exe.parent)]
     run(str(package), '/S', *args, timeout=120)
-    assert digest(exe) == a[2]
+    assert digest(exe) == initial
     app = subprocess.Popen([exe], cwd=exe.parent)
     def window(pid):
         w = Desktop(backend='uia').window(title='REPLAY', process=pid)
@@ -93,7 +99,7 @@ def exercise(package, exe, expected, first):
         wait_for(ready, 15).invoke()
         action = wait_for(restart_action, 15)
         assert action.is_enabled(), 'Restart unexpectedly blocked'
-        assert digest(exe) == a[2], 'Applied without consent'
+        assert digest(exe) == initial, 'Applied without consent'
         action.invoke()
         app.wait(timeout=30)
     except (TimeoutError, subprocess.TimeoutExpired):
@@ -116,7 +122,7 @@ def exercise(package, exe, expected, first):
     time.sleep(6)
     assert not button('Skip'), 'Lost onboarding preference'
     verify_settings('1.4.2', revision[:8])
-    print('Signed upgrade passed', package.name, a[2], expected, flush=True)
+    print('Signed upgrade passed', package.name, initial, expected, flush=True)
     proc.terminate()
     proc.wait(timeout=15)
     time.sleep(3)
@@ -166,10 +172,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for path in ['package.json', config, 'src-tauri/Cargo.toml', 'src-installer/Cargo.toml', 'src-installer/tauri.conf.json']:
         change(path, '1.4.1', '1.4.2')
     b = build('1.4.2', revision)
-    assert a[2] != b[2]
+    assert a[2] != b[2] and a[3] != b[3]
     assets = {}
     manifest = dict(channel='stable', version='1.4.2', platforms={})
-    for target, package in zip(['windows-x86_64-custom', 'windows-x86_64'], b):
+    for target, package in zip(['windows-x86_64-custom', 'windows-x86_64'], b[:2], strict=True):
         run('tauri','signer','sign',package,'--app-version','1.4.2',
             env=dict(os.environ, TAURI_SIGNING_PRIVATE_KEY_PATH=str(key), TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''),
             stdout=subprocess.DEVNULL)
@@ -184,7 +190,7 @@ with tempfile.TemporaryDirectory() as tmp:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         local = Path(os.environ['LOCALAPPDATA'])
         try:
-            exercise(a[0],local/'Programs/REPLAY/REPLAY.exe',b[2],True)
-            exercise(a[1],local/'REPLAY/replay.exe',b[2],False)
+            exercise(a[0],local/'Programs/REPLAY/REPLAY.exe',a[2],b[2],True)
+            exercise(a[1],local/'REPLAY/replay.exe',a[3],b[3],False)
         finally:
             server.shutdown()
