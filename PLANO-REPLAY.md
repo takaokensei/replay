@@ -326,3 +326,19 @@ O caminho proposto para desktop é Drive → leitor local em Rust com acesso par
 - [ ] Associar resultados a sistema, pacote, digest e SHA. Demonstrar que uma regressão no retorno do navegador bloqueia a verificação. Separar build, execução instalada, login real e publicação no relatório.
 
 **Regra de avanço.** Cada etapa tem PR próprio, evidências reproduzíveis e critérios acima. Registrar o que passou e o que falta antes de iniciar a próxima dependência. Não contabilizar autenticação real ou plataforma ausente como aprovada.
+
+### Registro de execução da fila nativa · candidato 1.4.1
+
+Ordem de revisão **#36 → #37 → #38 → #39 → #40 → #41 → #42**. As PRs dependem da anterior. Os critérios acima permanecem abertos até a validação completa. Não publicar este candidato. O leitor e o offline são experimentais, habilitados no frontend com `VITE_NATIVE_MEDIA=1` antes do build.
+
+| PR | Evidência obtida | Validação restante |
+|---|---|---|
+| [#36](https://github.com/takaokensei/replay/pull/36) | Linux instalado, navegador externo, callback inválido, cancelamento e repetição | HTTP 403 do ambiente no domínio Google. Falta conta real, Firebase, Drive, reabertura, logout e troca de conta nas três plataformas. |
+| [#37](https://github.com/takaokensei/replay/pull/37) | Atualização local Linux 1.4.0 → 1.4.1 f562fbe9 com dependências em prefixo isolado. Revisão visível em Ajustes. Tag divergente rejeitada. | Assinatura, atualização distribuída e rollback. A troca de tema encerrou o processo no WebKitGTK realocado em Xvfb. Repetir em Linux padrão. |
+| [#38](https://github.com/takaokensei/replay/pull/38) | Leitor Rust e [ensaio do decodificador](docs/native-media.md) com MP4 e MKV sintéticos. | Medições de apresentação e rede reais. Sem aprovação para distribuir libmpv. |
+| [#39](https://github.com/takaokensei/replay/pull/39) | Blocos de 1 MiB, limite de 512 MiB, descarte, isolamento e recuperação de corrupção testados. | Ajuste pelo usuário, limpeza no logout, invalidação durante reprodução, pressão de disco e leitura antecipada adaptativa. |
+| [#40](https://github.com/takaokensei/replay/pull/40) | HTTP local com HEAD, 206 entre blocos, 416 e caminho inválido. Cinema e teclado com vídeo local em dev e produção. | MP4 ainda pede ticket para metadados e recuperação. Validar Drive, posição no fallback, busca e codecs em cada WebView. |
+| [#41](https://github.com/takaokensei/replay/pull/41) | Um MP4 por série, perfil e conta em OPFS. Chromium retomou 4.194.314 bytes sintéticos após interrupção sem repetir o primeiro bloco em dev e produção. | Modo avião após reinício, cotas e revogação reais. Preparação do próximo episódio limitada ao ticket. |
+| [#42](https://github.com/takaokensei/replay/pull/42) | Teste de origem do callback com TCP local e automação de instalação por plataforma. | Confirmar jobs e automatizar interação instalada, atualização e perfil. Login real requer consentimento interativo. |
+
+Repetir com `node scripts/check-version.mjs v1.4.1`, `npm run lint`, `npm run build`, `node scripts/build-desktop-auth.mjs`, `cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol` e `python3 scripts/check-cinema-space.py http://localhost:3101 http://localhost:3102` com os dois servidores em execução. A matriz visual web de Ajustes cobre claro e escuro em 1440×900 e 1024×768. Não há baseline aprovada.

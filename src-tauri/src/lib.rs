@@ -255,6 +255,20 @@ mod desktop_auth {
         )
     }
 
+    #[test]
+    fn callback_requires_local_origin() {
+        for valid in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let port = addr.port();
+            let origin = if valid { format!("http://localhost:{port}") } else { "https://example.org".into() };
+            let mut client = TcpStream::connect(addr).unwrap();
+            write!(client, "POST /callback HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: {origin}\r\nContent-Length: 2\r\n\r\n{{}}").unwrap();
+            let (mut server, _) = listener.accept().unwrap();
+            assert_eq!(read_http_request(&mut server, port).is_some(), valid);
+        }
+    }
+
     fn read_http_request(stream: &mut TcpStream, port: u16) -> Option<(String, String, Vec<u8>)> {
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
