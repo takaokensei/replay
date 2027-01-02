@@ -61,6 +61,10 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
+        if not any(revision in value for value in text):
+            # Only this synthetic, signed-out settings window. Never capture the auth browser.
+            root.capture_as_image().save("settings.png")
+            print('Revision in any UIA role:', any(revision in v.window_text() for v in root.descendants()), flush=True)
         if revision == '0cdc38ec' and not any(revision in value for value in text):
             print('Revision missing on initial launch. Checking a forced reload.', flush=True)
             send_keys('^+r')
@@ -79,6 +83,7 @@ def inspect(pw, revision=None):
         next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
         time.sleep(1)
         legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
+        print('Legacy error:', legacy, 'Account menu still open:', bool(root.descendants(control_type='MenuItem')), flush=True)
         assert not legacy, 'Legacy Google error after upgrade'
         client = pw.request.new_context()
         for _ in range(12):
