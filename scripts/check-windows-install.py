@@ -58,7 +58,8 @@ def inspect(pw, revision=None):
             return
         assert not skip, 'Upgrade lost the onboarding preference'
         document = root.descendants(control_type='Document')[0].iface_value.CurrentValue
-        print('Workbox fallback excluded:', document.startswith('http://tauri.localhost/api/replay-'), flush=True)
+        if revision != '0cdc38ec':
+            assert document.startswith('http://tauri.localhost/api/replay-' + revision), 'Unexpected upgrade URL'
         send_keys('^,')
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]

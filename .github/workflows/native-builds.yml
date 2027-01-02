@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ inputs.windows_check == 'reported' && '53273455139' || inputs.windows_check == 'regression' && '53276846657' || github.run_id }}
+          run-id: ${{ inputs.windows_check == 'reported' && '53273455139' || inputs.windows_check == 'regression' && '53280755580' || github.run_id }}
           github-token: ${{ github.token }}
           pattern: replay-windows-x64-*-installers
           path: reported
@@ -46,7 +46,7 @@ jobs:
             Start-Process .\webview.exe -ArgumentList '/silent','/install' -Wait
           }
           python -m pip install playwright==1.55.0 pywinauto==0.6.9 pillow==11.3.0
-          python scripts/check-windows-install.py reported "${{ inputs.windows_check == 'reported' && '0cdc38ec' || inputs.windows_check == 'regression' && 'f4d3adb0' || github.sha }}"
+          python scripts/check-windows-install.py reported "${{ inputs.windows_check == 'reported' && '0cdc38ec' || inputs.windows_check == 'regression' && '5ca411f9' || github.sha }}"
 
       - uses: actions/upload-artifact@v4
         if: failure()
