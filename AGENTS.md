@@ -67,4 +67,4 @@ For an independent, user-visible improvement in a separate PR, follow [AUTONOMOU
 
 ## Visual polish round
 
-For visual or UX polish, take one free task from [PLANO-POLIMENTO.md](PLANO-POLIMENTO.md). It has the measured problems, the scales, the order and how to use generated mockups as a reference.
+For visual or UX polish, take one free task from [PLANO-POLIMENTO.md](PLANO-POLIMENTO.md). Usability defects (wave 0) come before appearance. It has the measured problems, the scales, the order and how to use generated mockups as a reference.
