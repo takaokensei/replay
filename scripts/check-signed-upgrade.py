@@ -54,13 +54,15 @@ def build(version, revision):
 
 def exercise(package, exe, expected, first):
     print('Installing A', package.name, flush=True)
-    run(str(package), '/S', timeout=120)
+    args = [] if first else ['/D=' + str(exe.parent)]
+    run(str(package), '/S', *args, timeout=120)
     assert digest(exe) == a[2]
-    app = subprocess.Popen([exe])
+    app = subprocess.Popen([exe], cwd=exe.parent)
     def window(pid):
         w = Desktop(backend='uia').window(title='REPLAY', process=pid)
         w.wait('ready', timeout=30)
         w.set_focus()
+        time.sleep(4)
         send_keys('{TAB}')
         return w.wrapper_object()
     root = window(app.pid)
@@ -70,7 +72,13 @@ def exercise(package, exe, expected, first):
         wait_for(lambda: button('Skip')).invoke()
     def ready():
         return button('View update')
-    wait_for(ready, 90).click_input()
+    try:
+        wait_for(ready, 90).click_input()
+    except TimeoutError:
+        send_keys('^,')
+        time.sleep(2)
+        print('Synthetic settings controls:', [b.window_text() for b in root.descendants(control_type='Button')][:25], flush=True)
+        raise
     print('B downloaded and verified before consent', flush=True)
     action = wait_for(lambda: button('Update & Restart'))
     assert digest(exe) == a[2], 'Applied without consent'
@@ -112,6 +120,18 @@ with tempfile.TemporaryDirectory() as tmp:
     key = Path(tmp) / 'test.key'
     print('Generating a disposable signing key', flush=True)
     run('tauri', 'signer', 'generate', '--ci', '-w', key, stdout=subprocess.DEVNULL)
+    cert, priv = Path(tmp)/'test.crt', Path(tmp)/'test.pem'
+    run('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+        '-addext','basicConstraints=critical,CA:FALSE',
+        '-addext','subjectAltName=IP:127.0.0.1','-keyout',priv,'-out',cert,stderr=subprocess.DEVNULL)
+    # Scope trust to the two disposable binaries. The Windows user root store
+    # requires interactive confirmation and must not be modified by this test.
+    change('src-tauri/src/updates.rs', '.updater_builder()', """
+        .updater_builder()
+        .configure_client(|client| client.no_proxy().tls_certs_only([
+            reqwest::Certificate::from_pem(include_bytes!(env!("REPLAY_LAB_CERT"))).unwrap()
+        ]))""")
+    os.environ['REPLAY_LAB_CERT'] = str(cert)
     origin = 'https://127.0.0.1:39489'
     config = Path('src-tauri/tauri.conf.json')
     data = json.loads(config.read_text(encoding='utf8'))
@@ -137,13 +157,9 @@ with tempfile.TemporaryDirectory() as tmp:
         path = '/v1.4.2/' + package.name
         assets[path] = package
         manifest['platforms'][target] = dict(url=origin+path, signature=Path(str(package)+'.sig').read_text().strip())
-    cert, priv = Path(tmp)/'test.crt', Path(tmp)/'test.pem'
     print('Starting loopback feed', flush=True)
-    run('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
-        '-addext','subjectAltName=IP:127.0.0.1','-keyout',priv,'-out',cert,stderr=subprocess.DEVNULL)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, priv)
-    run('certutil','-user','-addstore','Root',cert)
     with ThreadingHTTPServer(('127.0.0.1',39489),Feed) as server:
         server.socket = context.wrap_socket(server.socket,server_side=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
