@@ -10,7 +10,7 @@ import time
 
 from playwright.sync_api import sync_playwright
 
-if sys.platform != 'win32' or os.getenv('GITHUB_ACTIONS') != 'true':
+if sys.platform != 'win32' or os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
     raise SystemExit('Run only on disposable Windows CI.')
 
 base = Path(os.environ['LOCALAPPDATA']) / 'Programs' / 'REPLAY'
@@ -33,7 +33,7 @@ def install(package):
 def inspect(pw, revision=None):
     from pywinauto import Desktop
     from pywinauto.keyboard import send_keys
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility')
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility --remote-debugging-port=39487')
     app = subprocess.Popen([str(exe)], cwd=base, env=env)
     try:
         window = Desktop(backend='uia').window(title='REPLAY', process=app.pid)
@@ -61,6 +61,18 @@ def inspect(pw, revision=None):
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
+        try:
+            browser = pw.chromium.connect_over_cdp('http://127.0.0.1:39487', timeout=4000)
+            page = browser.contexts[0].pages[0]
+            print('Shell diagnostics:', page.evaluate('''revision => ({
+                versionedPath: location.pathname.includes(revision),
+                controlled: !!navigator.serviceWorker?.controller,
+                settings: document.body.innerText.includes("Customize REPLAY"),
+                revision: document.body.innerText.includes(revision),
+                entry: document.querySelector('script[type=module][src]')?.getAttribute('src')
+            })''', revision), flush=True)
+        except Exception as error:
+            print('WebView diagnostics unavailable:', type(error).__name__, flush=True)
         if not any(revision in value for value in text):
             # Only this synthetic, signed-out settings window. Never capture the auth browser.
             root.capture_as_image().save("settings.png")
@@ -78,9 +90,9 @@ def inspect(pw, revision=None):
         version_found = any(revision in value for value in text)
         send_keys('{ESC}')
         time.sleep(1)
-        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).click_input()
+        next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).invoke()
         time.sleep(1)
-        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
+        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).invoke()
         time.sleep(1)
         legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
         print('Legacy error:', legacy, 'Account menu still open:', bool(root.descendants(control_type='MenuItem')), flush=True)
