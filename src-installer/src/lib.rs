@@ -1,5 +1,6 @@
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ const EMBEDDED_MANIFEST_JSON: &str = include_str!("../payload/manifest.json");
 struct PayloadManifest {
     version: String,
     uncompressed_bytes: u64,
+    sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,7 +81,8 @@ struct CliConfig {
 fn parse_manifest() -> PayloadManifest {
     serde_json::from_str(EMBEDDED_MANIFEST_JSON).unwrap_or_else(|_| PayloadManifest {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        uncompressed_bytes: EMBEDDED_PAYLOAD_GZ.len() as u64,
+        uncompressed_bytes: 0,
+        sha256: String::new(),
     })
 }
 
@@ -276,7 +279,7 @@ fn create_all_shortcuts(install_dir: &Path, create_desktop: bool) -> Result<(), 
     if create_desktop {
         if let Some(desktop) = get_windows_desktop_dir() {
             let desktop_link = desktop.join("REPLAY.lnk");
-            let _ = create_windows_shortcut(&desktop_link, &exe_path, install_dir);
+            create_windows_shortcut(&desktop_link, &exe_path, install_dir)?;
         }
     }
     Ok(())
@@ -391,6 +394,9 @@ where
         return Err("Pasta de instalação inválida.".to_string());
     }
 
+    if manifest.version != env!("CARGO_PKG_VERSION") || manifest.sha256.len() != 64 {
+        return Err("Pacote inválido. Baixe novamente o instalador do REPLAY.".into());
+    }
     if options.is_update {
         emit_progress(&on_progress, "closing_app", 15, None);
         stop_running_replay_processes();
@@ -440,9 +446,14 @@ where
         .map_err(|e| format!("Falha ao finalizar gravação de REPLAY.exe: {e}"))?;
     drop(out_file);
 
-    if target_exe.exists() {
-        let _ = fs::remove_file(&target_exe);
+    // Verify the file on disk before replacing the previous installation.
+    let bytes = fs::read(&temp_exe).map_err(|e| format!("Falha ao verificar REPLAY.exe: {e}"))?;
+    let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if !bytes.starts_with(b"MZ") || written != manifest.uncompressed_bytes || hash != manifest.sha256 {
+        let _ = fs::remove_file(&temp_exe);
+        return Err("O arquivo do REPLAY não corresponde ao instalador. Baixe o pacote novamente.".into());
     }
+    drop(bytes);
     fs::rename(&temp_exe, &target_exe)
         .map_err(|e| format!("Não foi possível instalar REPLAY.exe (feche o aplicativo se estiver aberto): {e}"))?;
 
@@ -454,20 +465,17 @@ where
         }
     }
 
-    if !options.is_update {
-        emit_progress(&on_progress, "shortcuts", 86, None);
-        create_all_shortcuts(&install_dir, options.create_desktop_shortcut)?;
-    }
+    emit_progress(&on_progress, "shortcuts", 86, None);
+    create_all_shortcuts(&install_dir, options.create_desktop_shortcut)?;
 
     emit_progress(&on_progress, "registering", 94, None);
     let size_kb = ((written / 1024).max(1024)) as u32;
     write_uninstall_registry(&install_dir, &manifest.version, size_kb)?;
 
-    emit_progress(&on_progress, "complete", 100, None);
-
     if options.launch_on_finish {
-        let _ = launch_executable(&install_dir);
+        launch_executable(&install_dir)?;
     }
+    emit_progress(&on_progress, "complete", 100, None);
 
     Ok(install_dir)
 }
@@ -656,7 +664,7 @@ pub fn run() {
                 |_| {},
             );
         } else {
-            let _ = perform_install_core(
+            if let Err(err) = perform_install_core(
                 &InstallOptions {
                     install_dir: resolved_dir,
                     create_desktop_shortcut: cli.mode != "update",
@@ -665,7 +673,10 @@ pub fn run() {
                 },
                 &manifest,
                 |_| {},
-            );
+            ) {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
         }
         return;
     }

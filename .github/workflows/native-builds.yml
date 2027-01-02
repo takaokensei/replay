@@ -228,6 +228,22 @@ jobs:
             }
           }
           $custom + $nsis | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Install the custom package and verify the installed executable
+        shell: pwsh
+        run: |
+          $package = Get-Item src-installer/target/release/bundle/REPLAY_*_x64-installer.exe
+          $installer = Start-Process $package.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($installer.ExitCode -ne 0) { throw "Custom install failed" }
+          $target = "$env:LOCALAPPDATA\Programs\REPLAY\REPLAY.exe"
+          $expected = (Get-FileHash src-tauri/target/release/replay.exe).Hash
+          if ((Get-FileHash $target).Hash -ne $expected) { throw "Stale custom installation" }
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\REPLAY.lnk")
+          if ($link.TargetPath -ne $target) { throw "Stale Start menu shortcut" }
+          Write-Host "Installed SHA256 $expected"
+          $app = Start-Process $link.TargetPath -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "Custom application exited early" }
+          Stop-Process -Id $app.Id
       - name: Launch installed NSIS application
         shell: pwsh
         run: |

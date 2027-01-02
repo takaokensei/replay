@@ -498,6 +498,19 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
+    let context = tauri::generate_context!();
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    let context = {
+        // Use a new document URL on upgrade without changing the origin that
+        // owns the user's library, preferences and credentials.
+        let mut context = context;
+        let revision = option_env!("GITHUB_SHA").unwrap_or(env!("CARGO_PKG_VERSION"));
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.url = tauri::WebviewUrl::App(format!("?replayBuild={revision}").into());
+        }
+        context
+    };
+
     builder
         .setup(|_app| {
             // Remove the native OS titlebar on Linux & Windows so REPLAY renders
@@ -509,6 +522,6 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running REPLAY Tauri application");
 }

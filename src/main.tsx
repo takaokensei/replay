@@ -1,3 +1,4 @@
+import { isTauriRuntime } from './lib/api';
 import { createRoot } from 'react-dom/client';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import {
@@ -34,14 +35,14 @@ if (typeof window !== 'undefined') {
 }
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  if (import.meta.env.PROD) {
+  if (import.meta.env.PROD && !isTauriRuntime()) {
     window.addEventListener('load', () => {
       void navigator.serviceWorker.register('/sw.js').catch(() => {
         // Service worker registration is optional in embedded/private contexts
       });
     });
   } else {
-    // Ensure no stale production service worker intercepts Vite dev modules
+    // Native apps ship their shell. Remove only REPLAY shell caches and registrations on this origin.
     void navigator.serviceWorker
       .getRegistrations()
       .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
