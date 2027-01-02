@@ -19,6 +19,7 @@ from pywinauto import Desktop
 from pywinauto.keyboard import send_keys
 
 def run(*args, **kwargs):
+    kwargs.setdefault('timeout', 900 if args[0] in ('cargo', 'tauri') and args[1] == 'build' else 120)
     subprocess.run([shutil.which(args[0]) or args[0], *args[1:]], check=True, **kwargs)
 
 def change(path, old, new):
@@ -40,6 +41,7 @@ def wait_for(check, timeout=60):
     raise TimeoutError(check.__name__)
 
 def build(version, revision):
+    print('Building', version, revision[:8], flush=True)
     root = Path('src-tauri/target/release')
     env = dict(os.environ, GITHUB_SHA=revision)
     run('tauri', 'build', '--bundles', 'nsis', '--config', '.github/tauri.native-build.conf.json', env=env)
@@ -51,6 +53,7 @@ def build(version, revision):
     return custom, nsis.resolve(), digest(root / 'replay.exe')
 
 def exercise(package, exe, expected, first):
+    print('Installing A', package.name, flush=True)
     run(str(package), '/S', timeout=120)
     assert digest(exe) == a[2]
     app = subprocess.Popen([exe])
@@ -65,7 +68,10 @@ def exercise(package, exe, expected, first):
         return next((b for b in root.descendants(control_type='Button') if b.window_text() == name), None)
     if first:
         wait_for(lambda: button('Skip')).invoke()
-    wait_for(lambda: button('View update'), 90).click_input()
+    def ready():
+        return button('View update')
+    wait_for(ready, 90).click_input()
+    print('B downloaded and verified before consent', flush=True)
     action = wait_for(lambda: button('Update & Restart'))
     assert digest(exe) == a[2], 'Applied without consent'
     action.click_input()
@@ -79,8 +85,10 @@ def exercise(package, exe, expected, first):
     time.sleep(6)
     assert not button('Skip'), 'Lost onboarding preference'
     send_keys('^,')
-    wait_for(lambda: any(revision[:8] in text.window_text() and '1.4.2' in text.window_text()
-                         for text in root.descendants(control_type='Text')))
+    def shows_build_b():
+        settings = ' '.join(text.window_text() for text in root.descendants(control_type='Text'))
+        return revision[:8] in settings and '1.4.2' in settings
+    wait_for(shows_build_b)
     print('Signed upgrade passed', package.name, a[2], expected, flush=True)
     proc.terminate()
     proc.wait(timeout=15)
@@ -102,6 +110,7 @@ class Feed(BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory() as tmp:
     key = Path(tmp) / 'test.key'
+    print('Generating a disposable signing key', flush=True)
     run('tauri', 'signer', 'generate', '--ci', '-w', key, stdout=subprocess.DEVNULL)
     origin = 'https://127.0.0.1:39489'
     config = Path('src-tauri/tauri.conf.json')
@@ -110,13 +119,15 @@ with tempfile.TemporaryDirectory() as tmp:
     config.write_text(json.dumps(data), encoding='utf8')
     change('src-tauri/src/updates.rs', 'https://github.com/takaokensei/replay/releases/download/', origin+'/')
     os.environ.update(WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility',
-                      CARGO_PROFILE_RELEASE_LTO='false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16')
+                      CARGO_PROFILE_RELEASE_LTO='false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16',
+                      CARGO_PROFILE_RELEASE_OPT_LEVEL='1')
     run('npm', 'run', 'build:installer')
     revision = os.environ['GITHUB_SHA']
     a = build('1.4.1', 'aaaaaaaa' + revision[8:])
     for path in ['package.json', config, 'src-tauri/Cargo.toml', 'src-installer/Cargo.toml', 'src-installer/tauri.conf.json']:
         change(path, '1.4.1', '1.4.2')
     b = build('1.4.2', revision)
+    assert a[2] != b[2]
     assets = {}
     manifest = dict(channel='stable', version='1.4.2', platforms={})
     for target, package in zip(['windows-x86_64-custom', 'windows-x86_64'], b):
@@ -127,6 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assets[path] = package
         manifest['platforms'][target] = dict(url=origin+path, signature=Path(str(package)+'.sig').read_text().strip())
     cert, priv = Path(tmp)/'test.crt', Path(tmp)/'test.pem'
+    print('Starting loopback feed', flush=True)
     run('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
         '-addext','subjectAltName=IP:127.0.0.1','-keyout',priv,'-out',cert,stderr=subprocess.DEVNULL)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
