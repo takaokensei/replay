@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+mod media;
 use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
