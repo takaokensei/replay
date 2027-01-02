@@ -6,7 +6,7 @@
  * - In Tauri 2.0 Desktop (macOS/Windows/Linux) and Mobile (Android/iOS) bundles,
  *   the frontend runs from a local WebView origin (`tauri://localhost` or
  *   `http://tauri.localhost`) and targets the hosted REPLAY backend configured
- *   via `VITE_API_BASE_URL`.
+ *   via `VITE_API_BASE_URL` or the official installed build default.
  */
 
 import { classifyLaunchTarget } from './game-launcher.ts';
@@ -43,6 +43,15 @@ export function normalizeApiBaseUrl(raw?: string | null): string {
   }
 }
 
+declare const __REPLAY_OFFICIAL_BUILD__: boolean;
+
+export function resolveApiBaseUrl(raw: string, official: boolean, tauri: boolean, url: string): string {
+  // A malformed explicit setting must never redirect a custom deployment to REPLAY.
+  if (raw.trim()) return normalizeApiBaseUrl(raw);
+  if (!official || !tauri || !/^(?:tauri:\/\/localhost|https?:\/\/tauri\.localhost)\//.test(url)) return '';
+  return 'https://replay-it-1054476492339.us-west1.run.app';
+}
+
 export function getConfiguredApiBaseUrl(): string {
   const envBase =
     typeof import.meta !== 'undefined' &&
@@ -50,7 +59,12 @@ export function getConfiguredApiBaseUrl(): string {
     typeof import.meta.env.VITE_API_BASE_URL === 'string'
       ? import.meta.env.VITE_API_BASE_URL
       : '';
-  return normalizeApiBaseUrl(envBase);
+  return resolveApiBaseUrl(
+    envBase,
+    typeof __REPLAY_OFFICIAL_BUILD__ !== 'undefined' && __REPLAY_OFFICIAL_BUILD__,
+    isTauriRuntime(),
+    typeof window === 'undefined' ? '' : window.location.href
+  );
 }
 
 export function buildApiUrl(path: string, overrideBaseUrl?: string): string {

@@ -15,12 +15,18 @@ function revision() {
   }
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
+  const firebase = JSON.parse(fs.readFileSync('firebase-applet-config.json', 'utf8'));
+  const officialReleaseBuild = command === 'build' && mode === 'production' &&
+    process.env.GITHUB_REPOSITORY === 'takaokensei/replay' &&
+    ['workflow_dispatch', 'push', 'release'].includes(process.env.GITHUB_EVENT_NAME ?? '') &&
+    firebase.projectId === 'asymmetric-rookery-p7jcg' && firebase.messagingSenderId === '1054476492339';
   const tauriDevHost = process.env.TAURI_DEV_HOST;
   const isTauriCli = Boolean(process.env.TAURI_ENV_PLATFORM);
 
   return {
     define: {
+      __REPLAY_OFFICIAL_BUILD__: JSON.stringify(officialReleaseBuild),
       'import.meta.env.VITE_REPLAY_VERSION': JSON.stringify(JSON.parse(fs.readFileSync('package.json', 'utf8')).version),
       'import.meta.env.VITE_REPLAY_REVISION': JSON.stringify((process.env.GITHUB_REF_TYPE === 'tag' ? '' : 'test · ') + revision()),
     },

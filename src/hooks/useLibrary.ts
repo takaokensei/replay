@@ -6,6 +6,8 @@ import {
   type GameFormInput,
   type GameItem,
 } from '@/src/lib/games-logic';
+import { useI18n } from '@/src/hooks/useI18n';
+import { libraryServiceError, readLibraryResponse } from '@/src/lib/library-response';
 import { useAuth } from '@/src/hooks/useAuth';
 import { useOnlineStatus } from '@/src/hooks/useOnlineStatus';
 import { buildApiUrl } from '@/src/lib/api';
@@ -129,6 +131,9 @@ function buildOptimisticGameItem(
 export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
   const safeProfileId = sanitizeProfileId(profileId);
   const { user, authLoading, getIdToken } = useAuth();
+  const { locale } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const isOnline = useOnlineStatus();
   const [games, setGames] = useState<GameItem[]>(() =>
     loadInitialLibrary(safeProfileId)
@@ -312,14 +317,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
         const response = await fetch(buildApiUrl('/api/games'), {
           headers: buildProfileHeaders(token),
         });
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw new Error(body.error || 'Erro ao carregar sua biblioteca.');
-        }
-        const data = await response.json();
-        const loaded = Array.isArray(data.games)
-          ? migrateLegacyGameCovers(data.games as GameItem[])
-          : [];
+        const data = await readLibraryResponse(response, 'games', localeRef.current);
+        if (!response.ok) throw new Error(libraryServiceError(localeRef.current));
+        const loaded = migrateLegacyGameCovers(data.games as GameItem[]);
         // Guard against stale async completion after switching profile or user
         if (
           activeProfileRef.current !== requestProfileId ||
@@ -353,11 +353,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           activeProfileRef.current === requestProfileId &&
           activeUserUidRef.current === requestUid
         ) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Não foi possível carregar sua biblioteca.'
-          );
+          setError(libraryServiceError(localeRef.current));
         }
       } finally {
         if (
@@ -410,9 +406,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               headers: jsonHeaders,
               body: JSON.stringify(item.createInput),
             });
+            const data = await readLibraryResponse(response, 'game', localeRef.current);
             if (!response.ok) {
-              const body = await response.json().catch(() => ({}));
-              const msg = body.error || `HTTP ${response.status}`;
+              const msg = data.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
                 remainingScopedQueue = mutateScopedQueue(
                   requestUid,
@@ -434,7 +430,6 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               );
               continue;
             }
-            const data = await response.json().catch(() => ({}));
             const created = data.game as GameItem | undefined;
             if (created && typeof item.tempId === 'number') {
               commitCloudLibraryMutation(
@@ -480,9 +475,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
                 body: JSON.stringify(item.updatePatch),
               }
             );
+            const data = await readLibraryResponse(response, 'game', localeRef.current);
             if (!response.ok) {
-              const body = await response.json().catch(() => ({}));
-              const msg = body.error || `HTTP ${response.status}`;
+              const msg = data.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
                 remainingScopedQueue = mutateScopedQueue(
                   requestUid,
@@ -504,7 +499,6 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               );
               continue;
             }
-            const data = await response.json().catch(() => ({}));
             const updated = data.game as GameItem | undefined;
             if (updated) {
               commitCloudLibraryMutation(
@@ -528,9 +522,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
                 headers: authHeaders,
               }
             );
+            const data = await readLibraryResponse(response, 'deleted', localeRef.current);
             if (!response.ok && response.status !== 404) {
-              const body = await response.json().catch(() => ({}));
-              const msg = body.error || `HTTP ${response.status}`;
+              const msg = data.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
                 remainingScopedQueue = mutateScopedQueue(
                   requestUid,
@@ -564,9 +558,9 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
                 body: JSON.stringify({ patches: item.favoritePatches }),
               }
             );
+            const data = await readLibraryResponse(response, 'updatedCount', localeRef.current);
             if (!response.ok) {
-              const body = await response.json().catch(() => ({}));
-              const msg = body.error || `HTTP ${response.status}`;
+              const msg = data.error || `HTTP ${response.status}`;
               if (isNetworkOrOfflineError(null, response.status, true)) {
                 remainingScopedQueue = mutateScopedQueue(
                   requestUid,
@@ -752,7 +746,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
             headers: buildProfileHeaders(token, true),
             body: JSON.stringify(input),
           });
-          const data = await response.json().catch(() => ({}));
+          const data = await readLibraryResponse(response, 'game', localeRef.current);
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
               if (isScopeCurrent(requestUid, requestProfileId)) {
@@ -859,7 +853,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
             headers: buildProfileHeaders(token, true),
             body: JSON.stringify(patch),
           });
-          const data = await response.json().catch(() => ({}));
+          const data = await readLibraryResponse(response, 'game', localeRef.current);
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
               if (isScopeCurrent(requestUid, requestProfileId)) {
@@ -973,7 +967,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               body: JSON.stringify({ patches }),
             }
           );
-          const data = await response.json().catch(() => ({}));
+          const data = await readLibraryResponse(response, 'updatedCount', localeRef.current);
           if (!response.ok) {
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
               if (isScopeCurrent(requestUid, requestProfileId)) {
@@ -1071,8 +1065,8 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
             method: 'DELETE',
             headers: buildProfileHeaders(token),
           });
+          const data = await readLibraryResponse(response, 'deleted', localeRef.current);
           if (!response.ok) {
-            const data = await response.json().catch(() => ({}));
             if (isNetworkOrOfflineError(null, response.status, isOnline)) {
               if (isScopeCurrent(requestUid, requestProfileId)) {
                 setQueueError(data.error || `HTTP ${response.status}`);
@@ -1136,7 +1130,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
         try {
           const token = await getIdToken();
           if (token) {
-            await fetch(
+            const response = await fetch(
               buildApiUrl(`/api/games/profile/${encodeURIComponent(safeTarget)}`),
               {
                 method: 'DELETE',
@@ -1145,9 +1139,11 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
                 },
               }
             );
+            await readLibraryResponse(response, 'deletedCount', localeRef.current);
+            if (!response.ok) setError(libraryServiceError(localeRef.current));
           }
         } catch {
-          // Non-fatal cleanup error
+          setError(libraryServiceError(localeRef.current));
         }
       }
     },
@@ -1187,7 +1183,7 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
               headers: requestHeaders,
               body: JSON.stringify({ games: chunk }),
             });
-            const data = await res.json().catch(() => ({}));
+            const data = await readLibraryResponse(res, 'games', localeRef.current);
             if (!res.ok) {
               throw new Error(data.error || 'Falha ao importar títulos.');
             }
@@ -1462,7 +1458,8 @@ export function useLibrary(profileId: string = DEFAULT_LIBRARY_PROFILE_ID) {
           headers: buildProfileHeaders(token),
         });
         if (res.ok) {
-          const blob = await res.blob();
+          const payload = await readLibraryResponse(res, 'export', localeRef.current);
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
           triggerFileDownload(blob, 'replay-biblioteca.json');
           return;
         }
