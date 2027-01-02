@@ -1,5 +1,5 @@
 import { shouldUseDesktopGoogleHandoff } from './desktop-auth';
-import type { DriveStreamSession } from './google-drive';
+import { GoogleDriveAuthExpiredError, type DriveStreamSession } from './google-drive';
 
 export function nativeMediaEnabled() {
   return import.meta.env.VITE_NATIVE_MEDIA === '1' && shouldUseDesktopGoogleHandoff();
@@ -12,7 +12,8 @@ let setup = Promise.resolve();
 export async function withNativeMedia(
   ticket: Promise<DriveStreamSession>,
   input: { id: string; token: string; account?: string; profile?: string; mime?: string },
-  signal: AbortSignal
+  signal: AbortSignal,
+  onDirect: (session: DriveStreamSession) => void
 ) {
   if (!nativeMediaEnabled() || !input.account || !input.profile || input.mime !== 'video/mp4') {
     return ticket;
@@ -27,8 +28,32 @@ export async function withNativeMedia(
     else signal.addEventListener('abort', close, { once: true });
   }).catch(() => undefined);
   setup = open;
-  const [session] = await Promise.all([ticket, open]);
-  return url && !signal.aborted
-    ? { ...session, streamUrl: url, recoveryUrl: session.streamUrl }
-    : session;
+  return startDirect(ticket, open.then(() => url), signal, onDirect);
+}
+
+export function resumeAfterNativeError(pending: number | null, element: number, last: number) {
+  return pending ?? (Number.isFinite(element) && element > 0 ? element : last);
+}
+
+export async function startDirect(
+  ticket: Promise<DriveStreamSession>,
+  open: Promise<string | undefined>,
+  signal: AbortSignal,
+  onDirect: (session: DriveStreamSession) => void
+): Promise<DriveStreamSession & { recoveryUrl?: string }> {
+  // Observe rejection immediately while the Rust reader verifies Drive metadata.
+  const result = ticket.then(session => ({ session }), error => ({ error }));
+  const url = await open;
+  signal.throwIfAborted();
+  if (!url) return ticket;
+  const direct = { streamUrl: url, probeUrl: '', subtitleBaseUrl: '', thumbBaseUrl: '' };
+  const first = await Promise.race([result, Promise.resolve(null)]);
+  if (!first) onDirect(direct);
+  const settled = first ?? await result;
+  signal.throwIfAborted();
+  if ('error' in settled) {
+    if (settled.error instanceof GoogleDriveAuthExpiredError) throw settled.error;
+    return direct;
+  }
+  return { ...settled.session, streamUrl: url, recoveryUrl: settled.session.streamUrl };
 }
