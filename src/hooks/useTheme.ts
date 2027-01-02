@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { shouldDefaultReducedTransparency } from '@/src/lib/api';
+import { detectAppPlatform, shouldDefaultReducedTransparency } from '@/src/lib/api';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -110,7 +110,8 @@ export function useTheme() {
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      if (!docWithTransition.startViewTransition || prefersReducedMotion) {
+      // WebKitGTK can crash the installed process while snapshotting the reveal.
+      if (!docWithTransition.startViewTransition || prefersReducedMotion || detectAppPlatform() === 'tauri-linux') {
         applyThemeToDom(next);
         setThemeChoice(next);
         return;
