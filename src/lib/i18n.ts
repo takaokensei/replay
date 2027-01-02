@@ -465,6 +465,10 @@ export interface TranslationDictionary {
     subtitles: string;
     subtitlesOff: string;
     subtitlesUnavailable: string;
+    subtitlesSearching: string;
+    subtitlesUnreadable: string;
+    retrySubtitles: string;
+    subtitleForced: string;
     loadSubtitleFile: string;
     subtitleLoaded: string;
     subtitleSize: string;

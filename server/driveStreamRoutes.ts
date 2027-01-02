@@ -440,7 +440,7 @@ export interface DriveSubtitleArgsOptions {
   startSeconds?: number;
   /** Native 'ass' preserves PlayRes, [V4+ Styles], \pos/\move/\an coordinates, and filters graphics cleanly */
   format?: 'ass' | 'webvtt';
-  /** Fast initial probe (4M/3s + nobuffer) for sub-3s caption startup, with 16M escalation fallback */
+  /** Fast initial probe (4M/3s) for sub-3s caption startup, with 16M escalation fallback */
   fastProbe?: boolean;
 }
 
@@ -469,8 +469,7 @@ export function buildDriveSubtitleFfmpegArgs({
     'error',
     '-threads',
     '1',
-    '-fflags',
-    '+nobuffer',
+    // No `-fflags nobuffer`: it discards packets read while probing, which are the first lines.
     '-probesize',
     useLocal ? '2M' : fastProbe ? '4M' : '16M',
     '-analyzeduration',
@@ -767,6 +766,8 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         title: string | null;
         codec: string | null;
         isTextBased: boolean;
+        isDefault: boolean;
+        isForced: boolean;
       }>;
       chapters: Array<{
         title: string;
@@ -856,6 +857,8 @@ export function registerDriveStreamRoutes(app: express.Express): void {
           title: string | null;
           codec: string | null;
           isTextBased: boolean;
+          isDefault: boolean;
+          isForced: boolean;
         }>;
         chapters: Array<{
           title: string;
@@ -1224,6 +1227,8 @@ export function registerDriveStreamRoutes(app: express.Express): void {
         title: string | null;
         codec: string | null;
         isTextBased: boolean;
+        isDefault: boolean;
+        isForced: boolean;
       }>,
       chapters: [] as Array<{
         title: string;
@@ -1266,7 +1271,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
             '1500000',
             '-show_chapters',
             '-show_entries',
-            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:chapter=start_time,end_time:chapter_tags=title',
+            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:stream_disposition=default,forced:chapter=start_time,end_time:chapter_tags=title',
             '-of',
             'json',
             localProbePath,
@@ -1288,7 +1293,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
             `Authorization: Bearer ${entry.accessToken}\r\n`,
             '-show_chapters',
             '-show_entries',
-            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:chapter=start_time,end_time:chapter_tags=title',
+            'format=duration:stream=index,codec_type,codec_name,pix_fmt,channels:stream_tags=language,title:stream_disposition=default,forced:chapter=start_time,end_time:chapter_tags=title',
             '-of',
             'json',
             driveUrl,
@@ -1345,6 +1350,7 @@ export function registerDriveStreamRoutes(app: express.Express): void {
               pix_fmt?: string;
               channels?: number;
               tags?: { language?: string; title?: string };
+              disposition?: { default?: number; forced?: number };
             }>;
             chapters?: Array<{
               start_time?: string | number;
@@ -1392,6 +1398,8 @@ export function registerDriveStreamRoutes(app: express.Express): void {
                 title: typeof s.tags?.title === 'string' ? s.tags.title : null,
                 codec,
                 isTextBased: codec ? TEXT_SUBTITLE_CODECS.has(codec) : false,
+                isDefault: s.disposition?.default === 1,
+                isForced: s.disposition?.forced === 1,
               };
             });
           const chapters = (Array.isArray(parsed?.chapters) ? parsed.chapters : [])

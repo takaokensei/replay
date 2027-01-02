@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_SUBTITLE_CUES,
   MAX_SUBTITLE_FILE_BYTES,
+  decodeSubtitleBytes,
   findActiveSubtitleCues,
   getAssAlignmentLayout,
   getSubtitleCueKey,
@@ -13,6 +14,7 @@ import {
   parseSubtitlesToCues,
   parseVttTimestamp,
   partitionActiveSubtitleCues,
+  pickSubtitleOption,
   sanitizeAssSpeakerName,
   sanitizeSubtitleLine,
   sliceCompleteSubtitleChunk,
@@ -479,4 +481,45 @@ test('indented blank lines separate SRT and streamed WebVTT without leaking time
   const complete = parseSubtitlesToCues(sliceCompleteSubtitleChunk(vtt));
   assert.deepEqual(complete.map(cue => cue.lines), [['Olá']]);
   assert.equal(parseSubtitlesToCues(vtt)[1].startSeconds, 4);
+});
+
+test('decodeSubtitleBytes reads UTF-8, UTF-16, Windows-1252 and Shift_JIS files', () => {
+  const text = '1\n00:00:01,000 --> 00:00:03,000\nCoração, ação e “avó”\n';
+  const utf16 = Buffer.from(text, 'utf16le');
+  const cp1252 = Buffer.from(
+    text.replace('“', '\x93').replace('”', '\x94'),
+    'latin1'
+  );
+  assert.equal(decodeSubtitleBytes(Buffer.from(text)), text);
+  assert.equal(decodeSubtitleBytes(utf16), text);
+  assert.equal(decodeSubtitleBytes(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16])), text);
+  assert.equal(
+    decodeSubtitleBytes(Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(utf16).swap16()])),
+    text
+  );
+  assert.equal(decodeSubtitleBytes(cp1252), text);
+  // "こんにちは" in Shift_JIS
+  const sjis = Buffer.from('82b182f182c982bf82cd', 'hex');
+  assert.equal(decodeSubtitleBytes(sjis), 'こんにちは');
+});
+
+test('pickSubtitleOption prefers a complete track over signs and forced ones', () => {
+  const pick = (options: Parameters<typeof pickSubtitleOption>[0], tokens = ['por', 'eng']) =>
+    pickSubtitleOption(options, tokens)?.label;
+  const signs = { label: 'English · Signs & Songs', language: 'eng' };
+  const full = { label: 'English · Full Subtitles', language: 'eng', isDefault: true };
+  const forced = { label: 'Português', language: 'por', isForced: true };
+
+  assert.equal(pick([signs, full]), full.label);
+  assert.equal(pick([forced, full]), full.label);
+  assert.equal(pick([signs]), signs.label);
+  assert.equal(pick([]), undefined);
+  assert.equal(
+    pick([signs, { label: 'English · Dialogue, Signs & Songs', language: 'eng' }]),
+    'English · Dialogue, Signs & Songs'
+  );
+  // Language order wins over the default flag.
+  assert.equal(pick([full, { label: 'Português (SRT)', language: 'por' }]), 'Português (SRT)');
+  // "en" is not inside "Legendas", nor "pt" inside "Captions".
+  assert.equal(pick([{ label: 'Legendas' }, { label: 'Track 2', language: 'eng' }], ['en']), 'Track 2');
 });

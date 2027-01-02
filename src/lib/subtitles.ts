@@ -1095,3 +1095,76 @@ export function partitionActiveSubtitleCues(
   };
 }
 
+
+/**
+ * Decodes an external subtitle file. Many `.srt` files are not UTF-8: Brazilian releases
+ * are often Windows-1252, Japanese ones Shift_JIS, and some editors save UTF-16.
+ */
+export function decodeSubtitleBytes(input: ArrayBuffer | Uint8Array): string {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const decode = (encoding: string) => new TextDecoder(encoding).decode(bytes);
+
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode('utf-16le');
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode('utf-16be');
+
+  // UTF-16 without a byte order mark: ASCII digits and timestamps leave every other byte zero.
+  const sample = Math.min(bytes.length, 400);
+  let evenZeros = 0;
+  let oddZeros = 0;
+  for (let i = 0; i < sample; i += 1) {
+    if (bytes[i] !== 0) continue;
+    if (i % 2 === 0) evenZeros += 1;
+    else oddZeros += 1;
+  }
+  if (oddZeros > sample * 0.2) return decode('utf-16le');
+  if (evenZeros > sample * 0.2) return decode('utf-16be');
+
+  const utf8 = decode('utf-8');
+  const invalid = utf8.split('\uFFFD').length - 1;
+  // Tolerate a few damaged bytes in a file that is otherwise valid UTF-8.
+  if (invalid === 0 || (utf8.match(/[\u0080-\uFFFC]/g)?.length ?? 0) > invalid * 4) return utf8;
+
+  const japanese = decode('shift_jis');
+  const kana = japanese.match(/[\u3040-\u30FF]/g)?.length ?? 0;
+  return kana > japanese.length * 0.05 ? japanese : decode('windows-1252');
+}
+
+interface SelectableSubtitle {
+  label: string;
+  language?: string | null;
+  isForced?: boolean;
+  isDefault?: boolean;
+}
+
+const PARTIAL_TRACK = /(^|[^\p{L}])(signs?|songs?|s&s|forced|for[cç]ad[ao]s?|placas?|karaoke)(?![\p{L}])/iu;
+const FULL_TRACK = /(^|[^\p{L}])(full|complet[ao]|dialog(ue|s)?|di[aá]logos?)(?![\p{L}])/iu;
+
+/** Signs, songs and forced tracks leave most of the dialogue without subtitles. */
+export function isPartialSubtitle(option: SelectableSubtitle): boolean {
+  if (FULL_TRACK.test(option.label)) return false;
+  return Boolean(option.isForced) || PARTIAL_TRACK.test(option.label);
+}
+
+function matchesLanguage(option: SelectableSubtitle, token: string): boolean {
+  if (option.language?.toLowerCase().startsWith(token)) return true;
+  // Whole words only: "en" must not match "Legendas", nor "pt" match "Captions".
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}])${escaped}(?![\\p{L}])`, 'iu').test(option.label);
+}
+
+/**
+ * Picks the track to show without asking. A partial track is used only when the file has
+ * nothing else, then language order decides, then the track the file marks as default.
+ */
+export function pickSubtitleOption<T extends SelectableSubtitle>(
+  options: readonly T[],
+  languageTokens: readonly string[]
+): T | null {
+  const complete = options.filter((option) => !isPartialSubtitle(option));
+  const pool = complete.length > 0 ? complete : options;
+  for (const token of languageTokens) {
+    const matches = pool.filter((option) => matchesLanguage(option, token));
+    if (matches.length > 0) return matches.find((option) => option.isDefault) ?? matches[0];
+  }
+  return pool.find((option) => option.isDefault) ?? pool[0] ?? null;
+}
