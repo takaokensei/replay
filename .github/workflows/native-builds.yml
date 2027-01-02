@@ -45,7 +45,7 @@ jobs:
             if ((Get-AuthenticodeSignature .\webview.exe).Status -ne 'Valid') { throw "Invalid WebView2 signature" }
             Start-Process .\webview.exe -ArgumentList '/silent','/install' -Wait
           }
-          python -m pip install playwright==1.55.0 pywinauto==0.6.9
+          python -m pip install playwright==1.55.0 pywinauto==0.6.9 pillow==11.3.0
           python scripts/check-windows-install.py reported "${{ inputs.windows_check == 'reported' && '0cdc38ec' || inputs.windows_check == 'regression' && 'f4d3adb0' || github.sha }}"
 
       - uses: actions/upload-artifact@v4
