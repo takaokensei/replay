@@ -1,5 +1,5 @@
 import { canPrepareNext, type Connection } from '@/src/lib/offline-episode';
-import { withNativeMedia } from '@/src/lib/native-media';
+import { withNativeMedia, resumeAfterNativeError } from '@/src/lib/native-media';
 import {
   useCallback,
   useEffect,
@@ -305,7 +305,8 @@ export function AnimeCinemaPlayer({
   );
 
   // Source & fallback mode
-  const [driveSession, setDriveSession] = useState<(DriveStreamSession & { recoveryUrl?: string }) | null>(null);
+  const waitingForRecovery = useRef(false);
+  const [driveSession, setDriveSession] = useState<(DriveStreamSession & { recoveryUrl?: string; awaitingTicket?: boolean }) | null>(null);
   const hlsInstanceRef = useRef<HlsInstanceLike | null>(null);
   const hlsStartPositionRef = useRef<number>(0);
   const [remux, setRemux] = useState(false);
@@ -1480,6 +1481,7 @@ export function AnimeCinemaPlayer({
     setUpNextDismissed(false);
     setAutoPlayCountdown(null);
     setPlaybackMode('direct');
+    waitingForRecovery.current = false;
     setDriveSession(null);
     setAudioTracks([]);
     setSubtitleTracks([]);
@@ -1577,13 +1579,15 @@ export function AnimeCinemaPlayer({
 
     const controller = new AbortController();
     setLoadingStream(true);
+    const metadata = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const ticket = reusable
       ? Promise.resolve(prefetched.session)
       : requestDriveStreamSession(driveAccessToken, {
           fileId: activeEpisode.driveFileId,
           fileName: activeEpisode.name,
           mimeType: activeEpisode.mimeType,
-          signal: controller.signal,
+          signal: metadata.signal,
         });
 
     void withNativeMedia(ticket, {
@@ -1592,11 +1596,27 @@ export function AnimeCinemaPlayer({
       id: activeEpisode.driveFileId,
       token: driveAccessToken,
       mime: activeEpisode.mimeType,
-    }, controller.signal)
+    }, controller.signal, direct => {
+      if (playbackModeRef.current !== 'direct') return;
+      deadline = setTimeout(() => metadata.abort(), 15_000);
+      markPlayback('native-open');
+      setDriveSession({ ...direct, awaitingTicket: true });
+      setLoadingStream(false);
+    })
       .then((session) => {
         if (!controller.signal.aborted) {
           markPlayback('ticket');
-          setDriveSession(session);
+          if (waitingForRecovery.current) {
+            waitingForRecovery.current = false;
+            if (!('recoveryUrl' in session) || typeof session.recoveryUrl !== 'string') {
+              setFailure('network');
+              setStreamError(true);
+              return;
+            }
+            setDriveSession({ ...session, streamUrl: session.recoveryUrl, recoveryUrl: undefined });
+          } else {
+            setDriveSession(session);
+          }
           if (
             playbackModeRef.current === 'transcode' &&
             !session.hlsPlaylistUrl &&
@@ -1617,12 +1637,15 @@ export function AnimeCinemaPlayer({
         setStreamError(true);
       })
       .finally(() => {
+        clearTimeout(deadline);
         if (!controller.signal.aborted) {
           setLoadingStream(false);
         }
       });
 
     return () => {
+      clearTimeout(deadline);
+      metadata.abort();
       controller.abort();
       autoSyncAbortRef.current?.abort();
       autoSyncAbortRef.current = null;
@@ -4315,8 +4338,15 @@ export function AnimeCinemaPlayer({
             }}
             onError={(event) => {
               localFrameReadyRef.current = false;
-              if (driveSession?.recoveryUrl && playbackMode === 'direct') {
-                pendingResumeRef.current = pendingResumeRef.current ?? event.currentTarget.currentTime;
+              if ((driveSession?.recoveryUrl || driveSession?.awaitingTicket) && playbackMode === 'direct') {
+                pendingResumeRef.current = resumeAfterNativeError(
+                  pendingResumeRef.current, event.currentTarget.currentTime, latestPlaybackRef.current.currentTime
+                );
+                if (!driveSession.recoveryUrl) {
+                  waitingForRecovery.current = true;
+                  setLoadingStream(true);
+                  return;
+                }
                 setDriveSession({ ...driveSession, streamUrl: driveSession.recoveryUrl, recoveryUrl: undefined });
                 return;
               }
