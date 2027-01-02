@@ -686,6 +686,7 @@ export function SystemSettingsDialog({
             </DialogTitle>
             <DialogDescription className="text-[12px] text-[var(--text-secondary)]">
               {copy.subtitle}
+              <span className="block">REPLAY {import.meta.env.VITE_REPLAY_VERSION} · {import.meta.env.VITE_REPLAY_REVISION}</span>
             </DialogDescription>
           </DialogHeader>
           <button

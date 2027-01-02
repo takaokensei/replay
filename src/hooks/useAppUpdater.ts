@@ -23,7 +23,7 @@ export interface UpdateDownloadProgress {
   percent: number;
 }
 
-const FALLBACK_VERSION = '1.0.0';
+const FALLBACK_VERSION = import.meta.env.VITE_REPLAY_VERSION;
 
 export function useAppUpdater() {
   const [platform] = useState(() => detectAppPlatform());

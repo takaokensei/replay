@@ -11,7 +11,22 @@ permissions:
   actions: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject mismatched tags or existing releases before the build matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          test "$GITHUB_REF_TYPE" = tag
+          node scripts/check-version.mjs "$GITHUB_REF_NAME"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/tags"
+          if grep -Fxq "$GITHUB_REF_NAME" "$RUNNER_TEMP/tags"; then exit 1; fi
+
   publish-tauri:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

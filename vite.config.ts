@@ -4,11 +4,26 @@ import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 
+import { execFileSync } from 'node:child_process';
+
+function revision() {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 8);
+  try {
+    return execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  } catch {
+    return 'local';
+  }
+}
+
 export default defineConfig(() => {
   const tauriDevHost = process.env.TAURI_DEV_HOST;
   const isTauriCli = Boolean(process.env.TAURI_ENV_PLATFORM);
 
   return {
+    define: {
+      'import.meta.env.VITE_REPLAY_VERSION': JSON.stringify(JSON.parse(fs.readFileSync('package.json', 'utf8')).version),
+      'import.meta.env.VITE_REPLAY_REVISION': JSON.stringify((process.env.GITHUB_REF_TYPE === 'tag' ? '' : 'test · ') + revision()),
+    },
     clearScreen: false,
     envPrefix: ['VITE_', 'TAURI_ENV_*'],
     plugins: [

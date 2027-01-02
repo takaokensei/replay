@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "REPLAY",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "identifier": "com.replay.library",
   "build": {
     "beforeDevCommand": "node scripts/build-desktop-auth.mjs && npm run dev",
