@@ -363,7 +363,7 @@ test('real FFmpeg execution produces exact mid-file seek HLS segments with align
   }
 });
 
-test('buildDriveSubtitleFfmpegArgs supports fastProbe 4M/3s bootstrap with nobuffer while preserving 16M fallback', async () => {
+test('buildDriveSubtitleFfmpegArgs supports fastProbe 4M/3s bootstrap without dropping the first cues while preserving 16M fallback', async () => {
   const { buildDriveSubtitleFfmpegArgs } = await import('./driveStreamRoutes.ts');
   const fastArgs = buildDriveSubtitleFfmpegArgs({
     driveUrl: 'https://www.googleapis.com/drive/v3/files/abc12345?alt=media',
@@ -374,7 +374,7 @@ test('buildDriveSubtitleFfmpegArgs supports fastProbe 4M/3s bootstrap with nobuf
   });
   assert.equal(fastArgs[fastArgs.indexOf('-probesize') + 1], '4M');
   assert.equal(fastArgs[fastArgs.indexOf('-analyzeduration') + 1], '3000000');
-  assert.equal(fastArgs[fastArgs.indexOf('-fflags') + 1], '+nobuffer');
+  assert.equal(fastArgs.includes('+nobuffer'), false);
 
   const deepArgs = buildDriveSubtitleFfmpegArgs({
     driveUrl: 'https://www.googleapis.com/drive/v3/files/abc12345?alt=media',

@@ -25,6 +25,8 @@ Os PRs 1 a 35 entraram em 30 de dezembro. Não repita este trabalho.
 
 ### Uso: o que atrapalha quem assiste e organiza
 
+**U1 a U9 e U13 foram corrigidos** na branch `polish/ux-osd-subtitles`. U10 a U12 continuam abertos.
+
 Reproduzido em 2 de janeiro de 2027 no Chromium, com o servidor real, um Drive simulado e vídeos de 10 minutos. Cada linha diz como repetir.
 
 | # | O que acontece | Causa | O que deve acontecer |
@@ -41,6 +43,7 @@ Reproduzido em 2 de janeiro de 2027 no Chromium, com o servidor real, um Drive s
 | U10 | **O cadastro perde o que foi digitado.** Esc ou um clique fora fecha sem perguntar | Os dois eventos não verificam se há texto | Com algo digitado, manter o rascunho ou perguntar |
 | U11 | **Não dá para cadastrar só com o título.** O estúdio é obrigatório | Validação em `GameFormDialog.tsx` | Só o título é obrigatório. O primeiro campo com erro recebe o foco |
 | U12 | **Excluir não tem volta.** Somar um episódio tem "Desfazer" e excluir, não | Só há a confirmação | Oferecer "Desfazer" também ao excluir |
+| U13 | **As primeiras falas somem** em toda legenda embutida | `-fflags nobuffer` na extração descarta o que o FFmpeg leu ao examinar o arquivo | A legenda começa na primeira fala |
 
 **Funcionou bem:** legenda ASS, SRT e de MP4 em arquivo com uma faixa, também em HEVC convertido, com busca e com conexão lenta. Retomar de onde parou. Toque na tela. Na biblioteca: a rolagem volta ao lugar, o botão voltar fecha o detalhe, a busca vazia oferece limpar e recarregar mantém a tela.
 
@@ -164,8 +167,8 @@ Vem antes de tudo, porque atrapalha mais que a aparência. São correções pequ
 
 | Tarefa | Branch | Arquivos | Pronto quando |
 |---|---|---|---|
-| **X1 · Inatividade e foco** | `polish/ux-osd` | `AnimeCinemaPlayer.tsx`, `cinema-shortcuts.ts` | U1, U2, U7, U8 e U9. Teste no navegador: abrir e não tocar em nada, clicar em cada botão, usar Tab, usar toque. O OSD some em todos |
-| **X2 · Legenda que aparece** | `polish/ux-subtitles` | `driveStreamRoutes.ts`, `google-drive.ts`, `subtitles.ts`, `AnimeCinemaPlayer.tsx`, `CinemaSettingsMenu.tsx` | U3 a U6. Teste com MKV de duas faixas, faixa forçada, leitura que falha uma vez e SRT em três codificações. Depois de X1 |
+| **X1 · Inatividade e foco** (feita) | `polish/ux-osd-subtitles` | `AnimeCinemaPlayer.tsx`, `cinema-shortcuts.ts` | U1, U2, U7, U8 e U9. Teste no navegador: abrir e não tocar em nada, clicar em cada botão, usar Tab, usar toque. O OSD some em todos |
+| **X2 · Legenda que aparece** (feita) | `polish/ux-osd-subtitles` | `driveStreamRoutes.ts`, `google-drive.ts`, `subtitles.ts`, `AnimeCinemaPlayer.tsx`, `CinemaSettingsMenu.tsx` | U3 a U6. Teste com MKV de duas faixas, faixa forçada, leitura que falha uma vez e SRT em três codificações. Depois de X1 |
 | **X3 · Cadastro e exclusão** | `polish/ux-form` | `GameFormDialog.tsx`, `App.tsx` | U10, U11 e U12 |
 
 ### Onda 1 · Base e correções visíveis
@@ -252,7 +255,7 @@ Do not add: new features, extra text, gradients, neon, glow, glass on content, d
 - `npm run lint`, testes unitários, `npm run build` e o orçamento de JavaScript.
 - Nas tarefas do Cinema, um vídeo curto com abrir, avançar três vezes, mudar o volume, abrir cada menu e deixar o OSD sumir.
 
-**Fim do plano:** U1 a U12, C1 a C10 e B1 a B9 resolvidos ou recusados com motivo, escalas da seção 2 no alvo e capturas aprovadas pelo dono.
+**Fim do plano:** U1 a U13, C1 a C10 e B1 a B9 resolvidos ou recusados com motivo, escalas da seção 2 no alvo e capturas aprovadas pelo dono.
 
 **Fora do plano:** funções novas, troca de biblioteca de componentes, mudança de marca, fonte própria e efeitos sonoros.
 

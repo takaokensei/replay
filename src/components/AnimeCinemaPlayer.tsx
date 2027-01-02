@@ -124,8 +124,10 @@ import {
   findActiveSubtitleCues,
   getSubtitleCueListSignature,
   mergeSubtitleCueLists,
+  decodeSubtitleBytes,
   parseSubtitlesToCues,
   partitionActiveSubtitleCues,
+  pickSubtitleOption,
   sliceCompleteSubtitleChunk,
   validateExternalSubtitleFile,
   type SubtitleCue,
@@ -206,6 +208,11 @@ interface AnimeCinemaPlayerProps {
 }
 
 const OSD_HIDE_DELAY_MS = 2800;
+// A resting pointer or keyboard focus delays hiding, but never blocks it.
+const OSD_HIDE_POINTER_OVER_MS = 5000;
+const OSD_HIDE_KEYBOARD_FOCUS_MS = 8000;
+const DOUBLE_CLICK_GRACE_MS = 220;
+const PROBE_RETRY_DELAYS_MS = [2500, 16_000];
 const BUFFERING_GRACE_MS = 350;
 const TRANSCODE_SEEK_DEBOUNCE_MS = 150;
 const FREEZE_FRAME_MAX_MS = 4500;
@@ -278,7 +285,10 @@ export function AnimeCinemaPlayer({
   const lastPointerTypeRef = useRef<string>('mouse');
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const pointerOverControlsRef = useRef(false);
+  // True only when focus reached a control through the keyboard or a TV remote.
   const focusInsideControlsRef = useRef(false);
+  const lastInputRef = useRef<'pointer' | 'keyboard'>('pointer');
+  const clickTimerRef = useRef<number | null>(null);
 
   // Resume & subtitle tracking refs
   // A seek intent is not evidence that a replacement file can be decoded.
@@ -335,6 +345,9 @@ export function AnimeCinemaPlayer({
   const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [subtitleLoadError, setSubtitleLoadError] = useState<string | null>(null);
   const [subtitleReloadNonce, setSubtitleReloadNonce] = useState(0);
+  const [probeStatus, setProbeStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [probeNonce, setProbeNonce] = useState(0);
+  const [subtitleNoticeDismissed, setSubtitleNoticeDismissed] = useState(false);
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
   const [autoSyncBusy, setAutoSyncBusy] = useState(false);
   const [autoSyncStatus, setAutoSyncStatus] = useState<{
@@ -646,7 +659,12 @@ export function AnimeCinemaPlayer({
           const formatParam = codec === 'ass' || codec === 'ssa' ? '?format=ass' : '';
           embedded.push({
             id: `embedded-${track.streamIndex}`,
-            label: formatMediaTrackLabel(track, idx),
+            label:
+              track.isForced && !/forced|for[cç]ad/i.test(track.title ?? '')
+                ? `${formatMediaTrackLabel(track, idx)} · ${t.cinemaPlayer.subtitleForced}`
+                : formatMediaTrackLabel(track, idx),
+            isForced: track.isForced,
+            isDefault: track.isDefault,
             url: `${driveSession.subtitleBaseUrl}/${track.streamIndex}${formatParam}`,
             source: 'embedded',
             language: track.language,
@@ -659,6 +677,7 @@ export function AnimeCinemaPlayer({
     externalSubtitles,
     matchedDriveSidecars,
     subtitleTracks,
+    t.cinemaPlayer.subtitleForced,
   ]);
 
   const hasBitmapOnlySubtitles = useMemo(
@@ -1015,15 +1034,22 @@ export function AnimeCinemaPlayer({
         settingsOpen ||
         shortcutsOpen ||
         streamError ||
-        pointerOverControlsRef.current ||
-        focusInsideControlsRef.current ||
         playbackMode === 'cloud'
       ) {
         return;
       }
+      const delay = focusInsideControlsRef.current
+        ? OSD_HIDE_KEYBOARD_FOCUS_MS
+        : pointerOverControlsRef.current
+          ? OSD_HIDE_POINTER_OVER_MS
+          : OSD_HIDE_DELAY_MS;
       hideTimerRef.current = window.setTimeout(() => {
+        // Never leave focus on an invisible button: Space would trigger it.
+        if (document.activeElement?.closest('[data-cinema-control="true"]')) {
+          containerRef.current?.focus({ preventScroll: true });
+        }
         setOsdVisible(false);
-      }, OSD_HIDE_DELAY_MS);
+      }, delay);
     },
     [
       chaptersOpen,
@@ -1085,17 +1111,7 @@ export function AnimeCinemaPlayer({
     );
     if (preferredTokens.length === 0) return;
 
-    let picked: CinemaSubtitleOption | null = null;
-    for (const token of preferredTokens) {
-      picked =
-        subtitleOptions.find(
-          (opt) =>
-            (opt.language && opt.language.toLowerCase().includes(token)) ||
-            opt.label.toLowerCase().includes(token)
-        ) ?? null;
-      if (picked) break;
-    }
-    const chosen = picked ?? subtitleOptions[0];
+    const chosen = pickSubtitleOption(subtitleOptions, preferredTokens);
     if (chosen) {
       setActiveSubtitleId(chosen.id);
       lastActiveSubtitleIdRef.current = chosen.id;
@@ -1103,9 +1119,31 @@ export function AnimeCinemaPlayer({
   }, [activeSubtitleId, locale, open, profileId, subtitleOptions]);
 
   const handleRetrySubtitles = useCallback(() => {
+    setSubtitleNoticeDismissed(false);
+    if (probeStatus === 'failed') {
+      setProbeNonce((prev) => prev + 1);
+      return;
+    }
     setSubtitleLoadError(null);
     setSubtitleReloadNonce((prev) => prev + 1);
-  }, []);
+  }, [probeStatus]);
+
+  // Subtitles the person expects but cannot see. Null when they turned them off.
+  const subtitleProblem =
+    activeSubtitleId !== null
+      ? loadingSubtitles ? null : subtitleLoadError
+      : probeStatus === 'failed' &&
+          activeEpisode?.source === 'drive' &&
+          playbackMode !== 'cloud' &&
+          subtitleOptions.length === 0
+        ? t.cinemaPlayer.subtitlesUnreadable
+        : null;
+
+  useEffect(() => {
+    if (!subtitleProblem || subtitleNoticeDismissed) return;
+    const timer = window.setTimeout(() => setSubtitleNoticeDismissed(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [subtitleNoticeDismissed, subtitleProblem]);
 
   // Resilient two-phase subtitle loader (external text, Drive sidecar, or embedded MKV WebVTT):
   // - Never wipes already-loaded cues on transient stream disconnects
@@ -1479,6 +1517,8 @@ export function AnimeCinemaPlayer({
     setDriveSession(null);
     setAudioTracks([]);
     setSubtitleTracks([]);
+    setProbeStatus('loading');
+    setSubtitleNoticeDismissed(false);
     setSelectedAudioStream(null);
     setExternalSubtitles([]);
     setActiveSubtitleId(null);
@@ -1707,12 +1747,29 @@ export function AnimeCinemaPlayer({
 
   // Background probe of duration, codec compatibility, embedded chapters, audio tracks, and embedded subtitle tracks
   useEffect(() => {
-    if (!open || !driveSession?.probeUrl) return;
+    if (!open || !driveSession) return;
+    if (!driveSession.probeUrl) {
+      setProbeStatus('failed');
+      return;
+    }
     const controller = new AbortController();
     const url = driveSession.probeUrl;
+    let attempt = 0;
+    let timer = 0;
+    setProbeStatus('loading');
     const loadMetadata = () => void probeDriveMediaInfo(url, controller.signal).then(
       (info) => {
         if (controller.signal.aborted || !info) return;
+        // An unreadable file is not a file without subtitles: try again before saying so.
+        if (info.failed) {
+          const delay = PROBE_RETRY_DELAYS_MS[attempt];
+          attempt += 1;
+          if (delay === undefined) setProbeStatus('failed');
+          else timer = window.setTimeout(loadMetadata, delay);
+          if (attempt > 1) return;
+        } else {
+          setProbeStatus('ready');
+        }
         markPlayback(info.videoCodec ? 'probe' : 'probe-unavailable');
         const currentMode = playbackModeRef.current;
         if (info.duration && info.duration > 0) {
@@ -1758,7 +1815,7 @@ export function AnimeCinemaPlayer({
       }
     );
     // Give native MP4/WebM requests the first access to Drive bandwidth.
-    const timer = window.setTimeout(loadMetadata,
+    timer = window.setTimeout(loadMetadata,
       /\.(mp4|m4v|webm)$/i.test(activeEpisode?.name ?? '') ? 750 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [
@@ -1767,6 +1824,7 @@ export function AnimeCinemaPlayer({
     driveSession?.probeUrl,
     driveSession?.hlsPlaylistUrl,
     driveSession?.transcodeUrl,
+    probeNonce,
     scheduleBufferingIndicator,
     t.cinemaPlayer.transcodingHint,
   ]);
@@ -2137,7 +2195,6 @@ export function AnimeCinemaPlayer({
       shortcutsOpen ||
       streamError ||
       isScrubbing ||
-      focusInsideControlsRef.current ||
       playbackMode === 'cloud'
     ) {
       setOsdVisible(true);
@@ -2269,6 +2326,7 @@ export function AnimeCinemaPlayer({
       if (stallPillTimerRef.current !== null) window.clearTimeout(stallPillTimerRef.current);
       if (transcodeSeekDebounceRef.current !== null) window.clearTimeout(transcodeSeekDebounceRef.current);
       if (autoRetryTimerRef.current !== null) window.clearTimeout(autoRetryTimerRef.current);
+      if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
     };
   }, []);
 
@@ -3176,8 +3234,13 @@ export function AnimeCinemaPlayer({
     const candidate =
       (lastActiveSubtitleIdRef.current &&
         subtitleOptions.find((opt) => opt.id === lastActiveSubtitleIdRef.current)) ||
-      subtitleOptions[0] ||
-      null;
+      pickSubtitleOption(
+        subtitleOptions,
+        resolveSubtitleMatchTokens(
+          loadPlayerPreferences(undefined, profileId).preferredSubtitleLang,
+          locale
+        )
+      );
 
     if (candidate) {
       setActiveSubtitleId(candidate.id);
@@ -3194,6 +3257,8 @@ export function AnimeCinemaPlayer({
     }
   }, [
     activeSubtitleId,
+    locale,
+    profileId,
     revealOsd,
     showTransientFeedback,
     subtitleOptions,
@@ -3229,7 +3294,7 @@ export function AnimeCinemaPlayer({
         return;
       }
       try {
-        const rawText = await file.text();
+        const rawText = decodeSubtitleBytes(await file.arrayBuffer());
         if (parseSubtitlesToCues(rawText).length === 0) {
           showTransientFeedback(
             locale === 'pt-BR'
@@ -3455,12 +3520,8 @@ export function AnimeCinemaPlayer({
       const root = containerRef.current;
       if (!root) return;
       if (!root.contains(document.activeElement)) {
-        const focusables = getVisibleFocusableElements(root);
-        if (focusables.length > 0) {
-          focusables[0].focus({ preventScroll: true });
-        } else {
-          root.focus({ preventScroll: true });
-        }
+        // Not the first button: that is Close, and Space would exit instead of pausing.
+        root.focus({ preventScroll: true });
       }
     });
 
@@ -3979,19 +4040,35 @@ export function AnimeCinemaPlayer({
           if (dist < 4) return;
         }
         lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        lastInputRef.current = 'pointer';
+        focusInsideControlsRef.current = false;
         revealOsd();
       }}
-      onClick={(e) => e.stopPropagation()}
+      onPointerDownCapture={() => {
+        lastInputRef.current = 'pointer';
+        focusInsideControlsRef.current = false;
+      }}
+      onKeyDownCapture={(e) => {
+        lastInputRef.current = 'keyboard';
+        if (focusInsideControlsRef.current && (e.key === 'Enter' || e.key === ' ')) {
+          revealOsd();
+        }
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        // After a mouse click, hand focus back to the player so Space keeps meaning
+        // play/pause. Buttons that open a menu keep it to restore focus on close.
+        const button = (e.target as HTMLElement).closest?.('[data-cinema-control="true"] button');
+        if (e.detail > 0 && button && !button.hasAttribute('aria-expanded')) {
+          containerRef.current?.focus({ preventScroll: true });
+        }
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onFocusCapture={(e) => {
         const target = e.target as HTMLElement | null;
         if (target?.closest('[data-cinema-control="true"]')) {
-          focusInsideControlsRef.current = true;
-          setOsdVisible(true);
-          if (hideTimerRef.current !== null) {
-            window.clearTimeout(hideTimerRef.current);
-            hideTimerRef.current = null;
-          }
+          focusInsideControlsRef.current = lastInputRef.current === 'keyboard';
+          revealOsd();
         }
       }}
       onBlurCapture={(e) => {
@@ -4002,7 +4079,7 @@ export function AnimeCinemaPlayer({
         }
       }}
       className={cn(
-        'fixed inset-0 z-[140] pointer-events-auto flex flex-col overflow-hidden bg-black text-white select-none',
+        'fixed inset-0 z-[140] outline-none pointer-events-auto flex flex-col overflow-hidden bg-black text-white select-none',
         !osdVisible && isPlaying && isNativeOsdMode && 'cursor-none'
       )}
     >
@@ -4059,7 +4136,7 @@ export function AnimeCinemaPlayer({
             onPointerUp={cancelHoldSpeed}
             onPointerCancel={cancelHoldSpeed}
             onPointerLeave={cancelHoldSpeed}
-            onClick={() => {
+            onClick={(e) => {
               if (suppressNextClickRef.current) {
                 suppressNextClickRef.current = false;
                 return;
@@ -4067,6 +4144,10 @@ export function AnimeCinemaPlayer({
               if (settingsOpen) {
                 setSettingsOpen(false);
                 setSettingsView('root');
+                return;
+              }
+              if (chaptersOpen) {
+                setChaptersOpen(false);
                 return;
               }
               if (episodesOpen) {
@@ -4082,7 +4163,22 @@ export function AnimeCinemaPlayer({
                 });
                 return;
               }
-              togglePlay();
+              // A double click seeks or goes fullscreen, so it must not also pause.
+              if (e.detail > 1) {
+                if (e.detail === 2) {
+                  if (clickTimerRef.current !== null) {
+                    window.clearTimeout(clickTimerRef.current);
+                    clickTimerRef.current = null;
+                  } else {
+                    togglePlay();
+                  }
+                }
+                return;
+              }
+              clickTimerRef.current = window.setTimeout(() => {
+                clickTimerRef.current = null;
+                togglePlay();
+              }, DOUBLE_CLICK_GRACE_MS);
             }}
             onDoubleClick={handleStageDoubleClick}
             onPlay={() => {
@@ -4554,7 +4650,7 @@ export function AnimeCinemaPlayer({
 
         {/* Subtle Fallback Notice Banner */}
         <AnimatePresence>
-          {fallbackNotice && !hudFeedback && resumedBannerSeconds === null && !holdSpeedActive && (
+          {fallbackNotice && !(subtitleProblem && !subtitleNoticeDismissed) && !hudFeedback && resumedBannerSeconds === null && !holdSpeedActive && (
             <motion.div
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
               animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
@@ -4565,6 +4661,30 @@ export function AnimeCinemaPlayer({
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Subtitles failed: say so on the picture, not only inside the menu */}
+        {isNativeOsdMode &&
+          subtitleProblem &&
+          !subtitleNoticeDismissed &&
+          !streamError &&
+          activeCinemaOverlay === null && (
+            <div
+              role="status"
+              data-testid="cinema-subtitle-notice"
+              className="replay-cinema-glass pointer-events-auto absolute left-1/2 top-20 z-30 flex max-w-[min(92%,520px)] -translate-x-1/2 items-center gap-3 rounded-full py-1.5 pl-4 pr-1.5 text-[13px] text-white"
+            >
+              <span>{subtitleProblem}</span>
+              {(activeSubtitleId !== null || driveSession?.probeUrl) && (
+                <button
+                  type="button"
+                  onClick={handleRetrySubtitles}
+                  className="min-h-7 shrink-0 cursor-pointer rounded-full bg-white/18 px-3 font-semibold hover:bg-white/28"
+                >
+                  {t.cinemaPlayer.retrySubtitles}
+                </button>
+              )}
+            </div>
+          )}
 
         {/* Directional Double-Tap / Keyboard Seek Burst Overlay */}
         <AnimatePresence>
@@ -5143,7 +5263,7 @@ export function AnimeCinemaPlayer({
                   onClick={toggleSubtitlesShortcut}
                   aria-label={t.cinemaPlayer.subtitles}
                   aria-pressed={Boolean(activeSubtitleOption)}
-                  title={`${t.cinemaPlayer.subtitles} (C)`}
+                  title={subtitleProblem ?? `${t.cinemaPlayer.subtitles} (C)`}
                   data-testid="cinema-cc-button"
                   className={cn(
                     'replay-cinema-press relative inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full cursor-pointer',
@@ -5153,10 +5273,16 @@ export function AnimeCinemaPlayer({
                   )}
                 >
                   <Subtitles className="h-[16.5px] w-[16.5px]" strokeWidth={2} />
-                  {activeSubtitleOption && (
+                  {(activeSubtitleOption || subtitleProblem) && (
                     <span
                       aria-hidden="true"
-                      className="absolute bottom-[3px] left-1/2 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#0A84FF]"
+                      data-testid={subtitleProblem ? 'cinema-cc-problem' : undefined}
+                      className={cn(
+                        'absolute left-1/2 -translate-x-1/2 rounded-full',
+                        subtitleProblem
+                          ? 'bottom-0.5 h-[5px] w-[5px] bg-[#FF9F0A]'
+                          : 'bottom-[3px] h-[3px] w-[3px] bg-[#0A84FF]'
+                      )}
                     />
                   )}
                 </button>
@@ -5252,6 +5378,7 @@ export function AnimeCinemaPlayer({
                     subtitleLoadError={subtitleLoadError}
                     onRetrySubtitles={handleRetrySubtitles}
                     hasBitmapOnlySubtitles={hasBitmapOnlySubtitles}
+                    embeddedSubtitleStatus={activeEpisode.source === 'drive' ? probeStatus : 'ready'}
                     onSelectSubtitle={handleSelectSubtitle}
                     subtitleSize={subtitleSize}
                     onSelectSubtitleSize={handleSelectSubtitleSize}

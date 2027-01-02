@@ -59,6 +59,8 @@ export interface CinemaSubtitleOption {
   language?: string | null;
   driveFileId?: string;
   rawText?: string;
+  isForced?: boolean;
+  isDefault?: boolean;
 }
 
 interface CinemaSettingsMenuProps {
@@ -81,6 +83,7 @@ interface CinemaSettingsMenuProps {
   subtitleLoadError?: string | null;
   onRetrySubtitles?: () => void;
   hasBitmapOnlySubtitles: boolean;
+  embeddedSubtitleStatus?: 'loading' | 'ready' | 'failed';
   onSelectSubtitle: (id: string | null, label: string) => void;
   subtitleSize: SubtitleFontSize;
   onSelectSubtitleSize: (size: SubtitleFontSize) => void;
@@ -245,6 +248,7 @@ export const CinemaSettingsMenu = memo(function CinemaSettingsMenu({
   subtitleLoadError = null,
   onRetrySubtitles,
   hasBitmapOnlySubtitles,
+  embeddedSubtitleStatus = 'ready',
   onSelectSubtitle,
   subtitleSize,
   onSelectSubtitleSize,
@@ -623,9 +627,26 @@ export const CinemaSettingsMenu = memo(function CinemaSettingsMenu({
                       <p className="px-2.5 py-1 text-[11.5px] text-white/50">
                         {hasBitmapOnlySubtitles
                           ? t.cinemaPlayer.bitmapSubtitleNote
-                          : t.cinemaPlayer.subtitlesUnavailable}
+                          : embeddedSubtitleStatus === 'loading'
+                            ? t.cinemaPlayer.subtitlesSearching
+                            : embeddedSubtitleStatus === 'failed'
+                              ? t.cinemaPlayer.subtitlesUnreadable
+                              : t.cinemaPlayer.subtitlesUnavailable}
                       </p>
                     )}
+
+                    {subtitleOptions.length === 0 &&
+                      embeddedSubtitleStatus === 'failed' &&
+                      onRetrySubtitles && (
+                        <button
+                          type="button"
+                          onClick={onRetrySubtitles}
+                          data-testid="cinema-subtitle-probe-retry"
+                          className="mx-2.5 mt-1 rounded-full bg-white/14 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/24 cursor-pointer"
+                        >
+                          {t.cinemaPlayer.retrySubtitles}
+                        </button>
+                      )}
                   </div>
 
                   {/* Simultaneous Subtitle Translation Control */}

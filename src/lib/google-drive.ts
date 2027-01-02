@@ -1,3 +1,4 @@
+import { decodeSubtitleBytes } from './subtitles.ts';
 import { buildApiUrl } from './api.ts';
 import { extractSmartEpisodeNumber } from './drive-episodes.ts';
 
@@ -109,6 +110,8 @@ export interface DriveSubtitleTrack {
   title: string | null;
   codec: string | null;
   isTextBased: boolean;
+  isDefault?: boolean;
+  isForced?: boolean;
 }
 
 export interface DriveMediaChapter {
@@ -125,6 +128,8 @@ export interface DriveMediaProbeResult {
   audioTracks: DriveAudioTrack[];
   subtitleTracks: DriveSubtitleTrack[];
   chapters: DriveMediaChapter[];
+  /** The file could not be read, so empty track lists mean unknown, not absent. */
+  failed?: boolean;
 }
 
 /**
@@ -246,6 +251,7 @@ export async function probeDriveMediaInfo(
     audioTracks: [],
     subtitleTracks: [],
     chapters: [],
+    failed: true,
   };
   if (!probeUrl) {
     return emptyResult;
@@ -629,7 +635,7 @@ export async function fetchDriveSubtitleText(
     throw new Error(`Subtitle download failed (${response.status})`);
   }
 
-  return response.text();
+  return decodeSubtitleBytes(await response.arrayBuffer());
 }
 
 /**
