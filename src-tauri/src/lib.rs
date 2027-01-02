@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+mod updates;
+#[cfg(desktop)]
 mod stream;
 #[cfg(desktop)]
 mod cache;
@@ -494,7 +496,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(stream::Sessions::default())
-        .invoke_handler(tauri::generate_handler![desktop_google_auth_handoff, stream::open_media, stream::close_media])
+        .invoke_handler(tauri::generate_handler![desktop_google_auth_handoff, stream::open_media, stream::close_media, updates::check_desktop_update])
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 

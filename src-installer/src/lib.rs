@@ -98,6 +98,9 @@ fn parse_cli_args() -> CliConfig {
     while i < args.len() {
         let raw = args[i].trim();
         let upper = raw.to_ascii_uppercase();
+        if upper == "/ARGS" {
+            break; // Remaining arguments belong to REPLAY, never the installer.
+        }
         if upper == "/S" || upper == "--SILENT" || upper == "-S" {
             silent = true;
         } else if upper == "/P" || upper == "--PASSIVE" || upper == "-P" {
@@ -398,8 +401,9 @@ where
         return Err("Pacote inválido. Baixe novamente o instalador do REPLAY.".into());
     }
     if options.is_update {
+        // The updater exits after spawning us. Never force-close other sessions.
         emit_progress(&on_progress, "closing_app", 15, None);
-        stop_running_replay_processes();
+        std::thread::sleep(std::time::Duration::from_millis(500));
     } else {
         emit_progress(&on_progress, "preparing", 12, None);
         stop_running_replay_processes();
@@ -647,6 +651,17 @@ pub fn run() {
     let manifest = parse_manifest();
     let (existing_dir, existing_version) = read_existing_install_info();
 
+    // A signed auto-update must stay with the registered custom installation.
+    if cli.silent && cli.mode == "update" {
+        let valid = existing_dir.as_deref().map(Path::new).is_some_and(|dir| {
+            dir.is_absolute() && dir.join(APP_EXE_NAME).is_file()
+                && dir.join(UNINSTALLER_EXE_NAME).is_file()
+        });
+        if !valid || cli.custom_dir.is_some() {
+            eprintln!("Instalação do REPLAY não identificada.");
+            std::process::exit(1);
+        }
+    }
     let resolved_dir = cli
         .custom_dir
         .clone()

@@ -79,12 +79,14 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY",
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "allowDowngrades": false,
       "endpoints": [
         "https://github.com/takaokensei/replay/releases/latest/download/latest.json"
       ],
       "windows": {
-        "installMode": "passive"
+        "installMode": "quiet"
       }
     }
   }

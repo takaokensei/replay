@@ -77,3 +77,21 @@ test('canStartUpdaterAction prevents overlapping checks and duplicate installs',
   assert.equal(canStartUpdaterAction('checking', 'install', true), false);
 });
 
+
+import { updatePreferences, mayDownload, updaterIssue } from './updater';
+test('preview and background transfers require explicit compatible preferences', () => {
+  assert.equal(updatePreferences({ preview: 'true' }).preview, false);
+  assert.equal(updatePreferences(null).automatic, true);
+  assert.equal(updatePreferences({preview:true}).preview, true);
+  for (const connection of [{saveData:true},{type:'cellular'},{effectiveType:'2g'},{metered:true}]) {
+    assert.equal(mayDownload(connection), false);
+  }
+  assert.equal(mayDownload({type:'wifi'}), true);
+});
+test('update failures are classified without echoing transport details', () => {
+  assert.equal(updaterIssue('invalid signature'), 'signature');
+  assert.equal(updaterIssue('os error 112'), 'disk');
+  assert.equal(updaterIssue('manifest'), 'manifest');
+  assert.equal(updaterIssue('error sending request for url'), 'network');
+  assert.equal(updaterIssue('file in use'), 'installFailed');
+});
