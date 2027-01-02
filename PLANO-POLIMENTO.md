@@ -2,7 +2,7 @@
 
 Medido em 2 de janeiro de 2027, no commit `bafe20c`, com build de produção em Chromium. Telas de 1440 × 900 e 1024 × 768, claro e escuro, capas sintéticas e vídeo local. Não foram testados: Drive real, Safari, Windows, Android, TV e leitor de tela.
 
-Este plano cobre só aparência e interação. Reprodução, mídia e publicação continuam em [PLANO-REPLAY.md](PLANO-REPLAY.md). As regras de [AGENTS.md](AGENTS.md) valem acima deste texto.
+Este plano cobre aparência e uso. **O uso vem primeiro:** comece pela [onda 0](#onda-0--defeitos-de-uso). Reprodução, mídia e publicação continuam em [PLANO-REPLAY.md](PLANO-REPLAY.md). As regras de [AGENTS.md](AGENTS.md) valem acima deste texto.
 
 **O objetivo.** O app já tem uma boa base: layout alinhado, dois temas coerentes e nenhuma violação do axe na biblioteca. Por isso **não é um redesenho**. É deixar tudo mais legível, mais calmo e igual em todas as telas. Se alguém notar a interface enquanto assiste a um episódio, ainda há o que tirar.
 
@@ -22,6 +22,29 @@ Os PRs 1 a 35 entraram em 30 de dezembro. Não repita este trabalho.
 **Em andamento.** Os PRs 36 a 48 são rascunhos do app de desktop, e vários dependem um do outro. Eles mexem em `AnimeCinemaPlayer.tsx`, `AnimeWatchDriveModal.tsx`, `SystemSettingsDialog.tsx`, `useTheme.ts` e `useAuth.tsx`. Veja a [ordem](#5-ordem-e-conflitos).
 
 ## 2. O que foi encontrado
+
+### Uso: o que atrapalha quem assiste e organiza
+
+Reproduzido em 2 de janeiro de 2027 no Chromium, com o servidor real, um Drive simulado e vídeos de 10 minutos. Cada linha diz como repetir.
+
+| # | O que acontece | Causa | O que deve acontecer |
+|---|---|---|---|
+| U1 | **O OSD nunca some sozinho.** Abra um vídeo e não toque em nada, ou clique em qualquer botão e solte o mouse. Só some depois de clicar no vídeo | Ao abrir, o foco vai para o botão fechar. `focusInsideControlsRef` bloqueia `scheduleOsdHide` enquanto um controle tem foco, mesmo que o foco venha do mouse | Some após 2,8 s sem mouse nem teclado. Só fica com foco se a pessoa estiver usando Tab ou controle de TV, e mesmo assim some após um tempo maior |
+| U2 | **Espaço ou Enter logo ao abrir fecha o player.** A pessoa quer pausar e perde a tela | O mesmo foco inicial no botão fechar. Espaço é entregue ao botão focado | O foco inicial vai para o player. Espaço pausa. Só Esc e o X fecham |
+| U3 | **Falas sem legenda, caso 1.** Em MKV com "Signs & Songs" ou "Forced" antes da faixa completa, aparece só a tradução de placas | A escolha automática pega a primeira faixa do idioma. O `ffprobe` não pede `disposition`, então não se sabe qual é a padrão ou a forçada | Prefere a faixa completa. Faixa de placas ou forçada só entra se for a única, e o menu diz isso |
+| U4 | **Falas sem legenda, caso 2.** Se a leitura do arquivo falha uma vez, o menu diz "Nenhuma legenda embutida" | `probeDriveMediaInfo` devolve uma lista vazia tanto na falha quanto na ausência, sem nova tentativa | Diferenciar "não tem" de "não consegui ler". Tentar de novo sozinho e oferecer "Tentar de novo" |
+| U5 | **Falas sem legenda, caso 3.** Se a extração falha, o aviso só existe dentro do menu de legendas | `subtitleLoadError` só é mostrado em `CinemaSettingsMenu.tsx` | Aviso curto no vídeo, com "Tentar de novo". O botão de legenda mostra o erro |
+| U6 | **Arquivo `.srt` comum no Brasil aparece como "cora��o".** Em UTF-16 não aparece nada, e sem aviso | `response.text()` lê sempre como UTF-8 | Detectar UTF-8, UTF-16 e Windows-1252. Se nada for lido, dizer |
+| U7 | **Clicar fora dos capítulos pausa o vídeo e deixa o menu aberto.** Nos outros menus, o clique fecha | O clique no vídeo trata ajustes e episódios, mas não `chaptersOpen` | Todo menu fecha com um clique fora, sem pausar |
+| U8 | **Mouse parado em cima de um botão também prende o OSD** | `pointerOverControlsRef` não tem limite de tempo | Parado é inativo: some após 5 s, mesmo sobre um controle |
+| U9 | **Duplo clique na imagem pausa e volta a tocar** antes da ação | Cada clique alterna a reprodução na hora | O duplo clique não mexe na reprodução |
+| U10 | **O cadastro perde o que foi digitado.** Esc ou um clique fora fecha sem perguntar | Os dois eventos não verificam se há texto | Com algo digitado, manter o rascunho ou perguntar |
+| U11 | **Não dá para cadastrar só com o título.** O estúdio é obrigatório | Validação em `GameFormDialog.tsx` | Só o título é obrigatório. O primeiro campo com erro recebe o foco |
+| U12 | **Excluir não tem volta.** Somar um episódio tem "Desfazer" e excluir, não | Só há a confirmação | Oferecer "Desfazer" também ao excluir |
+
+**Funcionou bem:** legenda ASS, SRT e de MP4 em arquivo com uma faixa, também em HEVC convertido, com busca e com conexão lenta. Retomar de onde parou. Toque na tela. Na biblioteca: a rolagem volta ao lugar, o botão voltar fecha o detalhe, a busca vazia oferece limpar e recarregar mantém a tela.
+
+**Falta conferir:** Drive real, app instalado no Windows, legenda de imagem (PGS) e o player incorporado do Drive, que não recebe legenda nem OSD do REPLAY.
 
 ### Cinema e OSD
 
@@ -128,12 +151,22 @@ O REPLAY já segue boa parte disso: barra lateral, grupo central e volume estão
 - **Um só lugar para convites:** pular abertura, próximo episódio e retomar usam o canto de baixo, à direita, um de cada vez. Pular é um botão claro e opaco, que aparece mesmo com o OSD escondido. Prioridade: erro, próximo episódio, pular, retomar.
 - **Fundo:** o escurecimento de baixo sobe até cobrir o título inteiro. É isso que resolve o C1.
 - **Legenda:** sobe só o necessário para não tocar no OSD e volta sem salto. No máximo duas linhas [8].
-- **Tempo para sumir:** manter 2,8 s com o vídeo tocando. Video.js usa 2 s [9]. Continua visível em pausa, com menu aberto ou com foco no controle.
+- **Tempo para sumir:** manter 2,8 s com o vídeo tocando. Video.js usa 2 s [9]. Continua visível em pausa ou com menu aberto. Foco deixado pelo mouse não segura o OSD (U1).
 - **Espera:** indicador só depois de 400 ms. Depois de 10 s, dizer o que houve e oferecer uma saída.
 
 ## 4. Tarefas
 
 Cada tarefa é um PR. "Pronto" inclui os critérios da [seção 7](#7-como-provar-que-ficou-pronto).
+
+### Onda 0 · Defeitos de uso
+
+Vem antes de tudo, porque atrapalha mais que a aparência. São correções pequenas, com teste, que **não esperam** os outros PRs. Mantenha o diff mínimo para facilitar a junção com quem já mexe em `AnimeCinemaPlayer.tsx`.
+
+| Tarefa | Branch | Arquivos | Pronto quando |
+|---|---|---|---|
+| **X1 · Inatividade e foco** | `polish/ux-osd` | `AnimeCinemaPlayer.tsx`, `cinema-shortcuts.ts` | U1, U2, U7, U8 e U9. Teste no navegador: abrir e não tocar em nada, clicar em cada botão, usar Tab, usar toque. O OSD some em todos |
+| **X2 · Legenda que aparece** | `polish/ux-subtitles` | `driveStreamRoutes.ts`, `google-drive.ts`, `subtitles.ts`, `AnimeCinemaPlayer.tsx`, `CinemaSettingsMenu.tsx` | U3 a U6. Teste com MKV de duas faixas, faixa forçada, leitura que falha uma vez e SRT em três codificações. Depois de X1 |
+| **X3 · Cadastro e exclusão** | `polish/ux-form` | `GameFormDialog.tsx`, `App.tsx` | U10, U11 e U12 |
 
 ### Onda 1 · Base e correções visíveis
 
@@ -180,6 +213,7 @@ De `CinemaStageOverlays.tsx`, o player só usa `CinemaUpNextCard`. As telas de e
 3. Confira os arquivos dos PRs abertos. Se um deles mexe no mesmo arquivo, escolha outra tarefa. Não crie uma versão concorrente.
 4. `src/index.css` é de P0. Depois dela, cada tarefa muda só o próprio bloco.
 5. Não junte aparência com mudança de comportamento. Se achar um defeito maior, descreva no PR e siga.
+6. Antes de mudar uma tela, **use-a como uma pessoa usaria**: abra, não toque em nada, clique fora, aperte Esc e Espaço, erre de propósito e volte. Anote no PR o que travou. Captura de tela não mostra esse tipo de defeito.
 
 ## 6. Mockups com IA de imagem
 
@@ -218,7 +252,7 @@ Do not add: new features, extra text, gradients, neon, glow, glass on content, d
 - `npm run lint`, testes unitários, `npm run build` e o orçamento de JavaScript.
 - Nas tarefas do Cinema, um vídeo curto com abrir, avançar três vezes, mudar o volume, abrir cada menu e deixar o OSD sumir.
 
-**Fim do plano:** C1 a C10 e B1 a B9 resolvidos ou recusados com motivo, escalas da seção 2 no alvo e capturas aprovadas pelo dono.
+**Fim do plano:** U1 a U12, C1 a C10 e B1 a B9 resolvidos ou recusados com motivo, escalas da seção 2 no alvo e capturas aprovadas pelo dono.
 
 **Fora do plano:** funções novas, troca de biblioteca de componentes, mudança de marca, fonte própria e efeitos sonoros.
 
