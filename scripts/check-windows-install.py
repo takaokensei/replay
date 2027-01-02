@@ -53,32 +53,16 @@ def inspect(pw, revision=None):
         if skip:
             skip.invoke()
             time.sleep(1)
-        for doc in root.descendants(control_type='Document'):
-            try:
-                print('Document:', doc.iface_value.CurrentValue.split('?')[0][:100], flush=True)
-            except Exception:
-                print('No document value')
         if not revision:
             assert skip, 'Expected welcome screen on first launch'
             return
         assert not skip, 'Upgrade lost the onboarding preference'
+        document = root.descendants(control_type='Document')[0].iface_value.CurrentValue
+        print('Workbox fallback excluded:', document.startswith('http://tauri.localhost/api/replay-'), flush=True)
         send_keys('^,')
         time.sleep(2)
         text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v or revision in v or '1.4.' in v][:8], flush=True)
-        print('Settings fragments:', text[:15], flush=True)
-        print('Dialogs:', [d.window_text()[:120] for d in root.descendants(control_type='Window')], flush=True)
-        if not any(revision in value for value in text):
-            send_keys('^a^c')
-            time.sleep(1)
-            clip = subprocess.check_output(['powershell','-NoProfile','-Command','Get-Clipboard'],text=True,errors='replace')
-            print('Copied settings and revision:', 'Customize REPLAY' in clip, revision in clip, flush=True)
-            send_keys('{ESC}')
-            time.sleep(2)
-            send_keys('^,')
-            time.sleep(3)
-            text = [n.window_text() for n in root.descendants(control_type='Text')]
-            print('Reopened settings:', text[:15], flush=True)
         if not any(revision in value for value in text):
             # Only this synthetic, signed-out settings window. Never capture the auth browser.
             root.capture_as_image().save("settings.png")
@@ -98,9 +82,7 @@ def inspect(pw, revision=None):
         time.sleep(1)
         next(b for b in root.descendants(control_type='Button') if 'Account & Preferences menu' in b.window_text()).click_input()
         time.sleep(1)
-        sign_in = next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text())
-        sign_in.set_focus()
-        send_keys('{ENTER}')
+        next(b for b in root.descendants(control_type='MenuItem') if 'Sign in with Google' in b.window_text()).click_input()
         time.sleep(1)
         legacy = any('TAURI_MOBILE_GUIDE' in v.window_text() for v in root.descendants(control_type='Text'))
         print('Legacy error:', legacy, 'Account menu still open:', bool(root.descendants(control_type='MenuItem')), flush=True)

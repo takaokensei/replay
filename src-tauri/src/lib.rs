@@ -501,14 +501,14 @@ pub fn run() {
     let context = tauri::generate_context!();
     #[cfg(all(target_os = "windows", not(debug_assertions)))]
     let context = {
-        // Tauri strips the query from production asset lookups. A revisioned
-        // path resolves via its SPA fallback to the embedded index.html.
-        // Use a new document URL on upgrade without changing the origin that
-        // owns the user's library, preferences and credentials.
+        // The 1.4.0 Workbox worker serves a precached index for every navigation
+        // except /api/* and /installer.html*. Tauri resolves this local path via
+        // its embedded SPA fallback, bypassing the stale document on first launch
+        // without changing the origin or touching profile storage.
         let mut context = context;
         let revision = option_env!("GITHUB_SHA").unwrap_or(env!("CARGO_PKG_VERSION"));
         if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
-            main.url = tauri::WebviewUrl::App(format!("replay-{revision}.html").into());
+            main.url = tauri::WebviewUrl::App(format!("api/replay-{revision}.html").into());
         }
         context
     };
