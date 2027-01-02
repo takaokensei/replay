@@ -31,15 +31,26 @@ def install(package):
 
 
 def inspect(pw, revision=None):
-    from pywinauto import Application
+    from pywinauto import Desktop
     from pywinauto.keyboard import send_keys
-    app = subprocess.Popen([str(exe)], cwd=base)
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility')
+    app = subprocess.Popen([str(exe)], cwd=base, env=env)
     try:
-        window = Application(backend='uia').connect(process=app.pid, timeout=20).window(title='REPLAY')
+        window = Desktop(backend='uia').window(title='REPLAY', process=app.pid)
         window.wait('ready', timeout=25)
         window.set_focus()
-        time.sleep(5)
-        buttons = window.descendants(control_type='Button')
+        time.sleep(6)
+        root = window.wrapper_object()
+        root.set_focus()
+        send_keys('{TAB}')
+        for _ in range(10):
+            time.sleep(1)
+            buttons = root.descendants(control_type='Button')
+            if len(buttons) > 4:
+                break
+        print('Tree:', [(e.element_info.control_type,e.window_text()[:65]) for e in root.descendants()[:20]],flush=True)
+        subprocess.run(['powershell','-NoProfile','-Command',r''' + "'''" + '''Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object { Write-Host $_.ParentProcessId ($_.CommandLine -match 'force-renderer-accessibility') }''' + "'''" + '''])
+
         print('Start buttons:', [b.window_text() for b in buttons][:10], flush=True)
         skip = next((b for b in buttons if b.window_text() == 'Skip'), None)
         if skip:
@@ -51,7 +62,7 @@ def inspect(pw, revision=None):
         assert not skip, 'Upgrade lost the onboarding preference'
         send_keys('^,')
         time.sleep(2)
-        text = [n.window_text() for n in window.descendants(control_type='Text')]
+        text = [n.window_text() for n in root.descendants(control_type='Text')]
         print('Settings:', [v for v in text if 'REPLAY' in v][:6], flush=True)
         assert any(revision in value for value in text), 'Revision missing after upgrade'
         send_keys('{ESC}')
