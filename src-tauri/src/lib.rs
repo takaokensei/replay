@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+mod cache;
+#[cfg(desktop)]
 mod media;
 use serde::{Deserialize, Serialize};
 
